@@ -345,6 +345,18 @@ pub struct TeamRecord {
     /// tournament. See [`squad_team_id`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tournament_id: Option<String>,
+    /// The sports this team plays, as stored sport tags (the same tags as
+    /// `MatchRecord::match_type`), in the team's own order: the first is its
+    /// default sport. Set by the team's managers on create/edit. Not
+    /// backfilled, so a team made before this existed has an empty list —
+    /// which means "not set", not "plays nothing".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sports: Vec<String>,
+    /// The default for `MatchSideRecord::team_join_enabled` when a match side
+    /// is created from this team without an explicit choice: whether the
+    /// team's accepted members may join that side directly.
+    #[serde(default)]
+    pub members_join_default: bool,
 }
 
 impl TeamRecord {

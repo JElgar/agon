@@ -1017,7 +1017,8 @@ struct CreateMatchSideInput {
     max_players: Option<u32>,
     /// Whether an accepted member of `team_id` may join this side directly,
     /// with no invite or join link. Meaningless without a `team_id`. Omit
-    /// for the default (`false`).
+    /// for the default: the team's `Team.members_join_default` (`false` for
+    /// a side with no team).
     team_join_enabled: Option<bool>,
     /// This side's squad, when the match belongs to a teamless tournament
     /// (`CreateMatchInput.tournament_id` set, and that tournament's
@@ -4679,6 +4680,29 @@ impl Api {
             ))));
         }
 
+        // A team side whose `team_join_enabled` was left out takes its team's
+        // `members_join_default`. Squad sides of a teamless tournament were
+        // already given an explicit `false` above, so they never reach this.
+        let default_join_team_ids: Vec<String> = input
+            .sides
+            .iter()
+            .filter(|s| s.team_join_enabled.is_none())
+            .filter_map(|s| s.team_id.clone())
+            .collect();
+        if !default_join_team_ids.is_empty() {
+            let metas = dao
+                .batch_get_team_metas(&default_join_team_ids)
+                .await
+                .map_err(dao_internal)?;
+            for side in input.sides.iter_mut() {
+                if side.team_join_enabled.is_none()
+                    && let Some(team) = side.team_id.as_ref().and_then(|id| metas.get(id))
+                {
+                    side.team_join_enabled = Some(team.members_join_default);
+                }
+            }
+        }
+
         let now = now_iso();
         let match_id = new_id();
 
@@ -7212,6 +7236,11 @@ impl Api {
                         created_at: now.clone(),
                         colour: Some(label.colour.clone()),
                         tournament_id: Some(tournament_id.clone()),
+                        // A squad's sides set team join explicitly, and
+                        // its sport is the tournament's — neither setting
+                        // is read for a tournament team.
+                        sports: Vec::new(),
+                        members_join_default: false,
                     };
                     squad_teams.push((team, members));
                 }
@@ -9235,6 +9264,11 @@ impl Api {
             None => None,
         };
 
+        let sports = match team_sport_tags(input.sports.as_deref().unwrap_or_default()) {
+            Ok(tags) => tags,
+            Err(msg) => return Ok(CreateTeamResponse::ValidationError(PlainText(msg))),
+        };
+
         let now = now_iso();
         let team = dao::records::TeamRecord {
             id: new_id(),
@@ -9245,6 +9279,8 @@ impl Api {
             created_at: now.clone(),
             colour: None,
             tournament_id: None,
+            sports,
+            members_join_default: input.members_join_default.unwrap_or(false),
         };
         // The creator becomes the first member with the Owner role (already
         // an Agon user, so no invitation to accept) — permanent, since
@@ -9463,11 +9499,18 @@ impl Api {
             None => None,
         };
 
+        let sports = match input.sports.as_deref().map(team_sport_tags).transpose() {
+            Ok(tags) => tags,
+            Err(msg) => return Ok(UpdateTeamResponse::ValidationError(PlainText(msg))),
+        };
+
         match dao
             .update_team(
                 &team_id,
                 input.name.as_deref(),
                 resolved_logo.as_ref().map(|o| o.as_deref()),
+                sports.as_deref(),
+                input.members_join_default,
             )
             .await
         {
@@ -13829,6 +13872,38 @@ fn player_metrics_summary(w: dao::metrics::MetricsSummary) -> PlayerMetricsSumma
     }
 }
 
+/// Validate a team's sport list (`CreateTeamInput.sports` /
+/// `UpdateTeamInput.sports`) into stored sport tags, order kept. The enum
+/// already restricts each entry to a known sport; this refuses duplicates,
+/// since the list is an ordering (first = default) and a repeat makes that
+/// ambiguous.
+fn team_sport_tags(sports: &[MatchType]) -> std::result::Result<Vec<String>, String> {
+    let mut tags: Vec<String> = Vec::with_capacity(sports.len());
+    for sport in sports {
+        let tag = match_type_tag(sport);
+        if tags.iter().any(|t| t == tag) {
+            return Err(format!("sport `{tag}` is listed more than once"));
+        }
+        tags.push(tag.to_string());
+    }
+    Ok(tags)
+}
+
+#[cfg(test)]
+mod team_settings_tests {
+    use super::*;
+
+    #[test]
+    fn team_sports_keep_order_and_refuse_repeats() {
+        assert_eq!(
+            team_sport_tags(&[MatchType::Cricket, MatchType::Football]).unwrap(),
+            vec!["cricket".to_string(), "football".to_string()]
+        );
+        assert!(team_sport_tags(&[]).unwrap().is_empty());
+        assert!(team_sport_tags(&[MatchType::Football, MatchType::Football]).is_err());
+    }
+}
+
 async fn require_uid(dao: &dao::Dao, jwt: &JwtClaims) -> Result<String> {
     check_scope(jwt, None)?;
     dao.get_user_id_by_sub(&jwt.sub)
@@ -14143,6 +14218,8 @@ fn mock_team(id: String, name: String) -> Team {
         is_followed_by_me: false,
         colour: None,
         tournament_id: None,
+        sports: vec![MatchType::Football],
+        members_join_default: false,
     }
 }
 

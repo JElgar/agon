@@ -13,20 +13,19 @@ import {
   type MonthlyActivityPoint,
 } from '@/components/agon/MatchActivityChart'
 import { sportIcon, sportLabel, type MatchType } from '@/lib/sports'
-import { formatWinRate, type BestFigure } from '@/lib/stats'
+import { formatWinRate, playerRecord, type BestFigure } from '@/lib/stats'
 import { formatOvers } from '@/lib/cricketScore'
 import { StatInfo } from '@/components/agon/StatInfo'
 import { RatingCard } from '@/components/agon/RatingCard'
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
 import { useProfileView } from '@/hooks/useProfileView'
+import { useUserSummary } from '@/hooks/useUserSummary'
 import { useRatingHistory } from '@/hooks/useRatingHistory'
 import { placementFor, ratingFor } from '@/lib/rating'
 import { cn } from '@/lib/utils'
 import { sideDisplayName } from '@/lib/members'
 
 type BestBowlingFigures = components['schemas']['BestBowlingFigures']
-type CricketPlayerStats = components['schemas']['CricketPlayerStats']
-type FootballPlayerStats = components['schemas']['FootballPlayerStats']
 type SearchMatch = components['schemas']['SearchMatch']
 type MatchOutcome = components['schemas']['MatchOutcome']
 
@@ -74,6 +73,7 @@ export function SportStatsPage() {
 
   const profileId = profileQuery.data?.profile.id
   const matchType = sport as MatchType
+  const summaryQuery = useUserSummary(profileId, matchType)
 
   // Keyed on the resolved profile id rather than the route's `userId`, which
   // is absent on your own page — so your own chart and someone else's share
@@ -94,15 +94,21 @@ export function SportStatsPage() {
     },
   })
 
-  if (profileQuery.isLoading) {
+  if (profileQuery.isLoading || summaryQuery.isLoading) {
     return <SportStatsSkeleton />
   }
 
-  if (profileQuery.isError || !profileQuery.data || !sport) {
+  if (profileQuery.isError || summaryQuery.isError || !profileQuery.data || !summaryQuery.data || !sport) {
     return (
       <div className="mx-auto flex max-w-xl flex-col items-center gap-4 py-16 text-center">
         <p className="text-muted-foreground">Couldn't load these stats.</p>
-        <Button variant="outline" onClick={() => profileQuery.refetch()}>
+        <Button
+          variant="outline"
+          onClick={() => {
+            profileQuery.refetch()
+            summaryQuery.refetch()
+          }}
+        >
           Retry
         </Button>
       </div>
@@ -110,12 +116,24 @@ export function SportStatsPage() {
   }
 
   const { profile, placements } = profileQuery.data
-  const stats = profile.stats[matchType as keyof typeof profile.stats]
+  const summary = summaryQuery.data
+  const stats = summary.overall.played > 0 ? playerRecord(summary.overall) : undefined
   // Cricket's and football's stats cards key off the sport itself, not off
   // which fields happen to be present — a future sport could easily add its
   // own `assists`-like counter without being football.
-  const cricketStats = matchType === 'cricket' ? (stats as CricketPlayerStats | undefined) : undefined
-  const footballStats = matchType === 'football' ? (stats as FootballPlayerStats | undefined) : undefined
+  const cricketStats =
+    matchType === 'cricket' && stats && summary.stats.cricket
+      ? cricketFigures(summary.stats.cricket, summary.bests.cricket, stats.matches_played)
+      : undefined
+  const footballStats =
+    matchType === 'football' && stats && summary.stats.football
+      ? {
+          ...summary.stats.football,
+          matches_played: stats.matches_played,
+          best_goals: summary.bests.football?.best_goals ?? null,
+          best_goal_contributions: summary.bests.football?.best_goal_contributions ?? null,
+        }
+      : undefined
   const Icon = sportIcon(matchType)
   const matches = matchesQuery.data
   const recentByDate = sortedByDate(matches)
@@ -314,6 +332,23 @@ export function SportStatsPage() {
       )}
     </div>
   )
+}
+
+type CricketCounters = NonNullable<components['schemas']['SportMatchStats']['cricket']>
+type CricketBests = NonNullable<components['schemas']['UserBests']['cricket']>
+
+/** A player's cricket counters with the rates derived from them. A rate is
+ *  `null` when its divisor is zero. */
+function cricketFigures(c: CricketCounters, bests: CricketBests | undefined, matchesPlayed: number) {
+  return {
+    ...c,
+    matches_played: matchesPlayed,
+    batting_average: c.dismissals > 0 ? c.runs / c.dismissals : null,
+    strike_rate: c.balls_faced > 0 ? (c.runs / c.balls_faced) * 100 : null,
+    economy: c.balls_bowled > 0 ? c.runs_conceded / (c.balls_bowled / 6) : null,
+    best_runs: bests?.best_runs ?? null,
+    best_bowling: bests?.best_bowling ?? null,
+  }
 }
 
 function sortedByDate(matches: SearchMatch[] | undefined): SearchMatch[] {

@@ -9,7 +9,7 @@ import {
   sortedByActivity,
   totalMatches,
   totalWins,
-  type UserStats,
+  type UserSummary,
 } from '@/lib/stats'
 import { sportLabel } from '@/lib/sports'
 
@@ -28,7 +28,7 @@ const SEGMENT_TINTS = [
 export interface StatBannerProps {
   name: string
   profileImageUrl?: string
-  stats: UserStats
+  summary: UserSummary
 }
 
 /**
@@ -36,11 +36,11 @@ export interface StatBannerProps {
  * the matches/wins/win-rate headline, and a segmented bar breaking those
  * matches down by sport. See the "Agon redesign" canvas's `LightMain.dc.html`.
  */
-export function StatBanner({ name, profileImageUrl, stats }: StatBannerProps) {
-  const played = totalMatches(stats)
-  const wins = totalWins(stats)
-  const winRate = overallWinRate(stats)
-  const bySport = sortedByActivity(stats).filter((s) => s.stats.matches_played > 0)
+export function StatBanner({ name, profileImageUrl, summary }: StatBannerProps) {
+  const played = totalMatches(summary)
+  const wins = totalWins(summary)
+  const winRate = overallWinRate(summary)
+  const bySport = sortedByActivity(summary).filter((s) => s.stats.matches_played > 0)
 
   return (
     <Card className="border-banner-tint-border bg-banner-tint text-foreground">

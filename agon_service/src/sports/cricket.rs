@@ -802,7 +802,7 @@ fn runs_charged_to_bowler(delivery: &CricketDelivery) -> u32 {
 /// Converts a count of legal balls into whole overs + balls, e.g. 13 balls
 /// -> 2 overs + 1 ball, given how many legal deliveries make an over (6 for
 /// almost everything, 5 for The Hundred).
-fn balls_to_overs(balls: u32, balls_per_over: u32) -> Overs {
+pub(crate) fn balls_to_overs(balls: u32, balls_per_over: u32) -> Overs {
     Overs {
         overs: balls / balls_per_over,
         balls: balls % balls_per_over,

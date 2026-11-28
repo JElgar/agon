@@ -21,7 +21,7 @@ export interface FollowButtonProps
  * /users/{id}/follow` mutation and optimistically flips its own label so the
  * click feels instant, reverting if the request fails. On success it
  * invalidates the target's profile query (and the viewer's own, whose
- * following-count changed) so any mounted `ProfileHeader` counts refresh.
+ * following-count changed) so any mounted profile counts refresh.
  *
  * Reusable across the profile page, search results, follower/following lists
  * and the follow-back action in notifications — each just passes the row's

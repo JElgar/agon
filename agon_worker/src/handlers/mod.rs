@@ -10,7 +10,6 @@
 //! it's delegated to Temporal (see `crate::temporal`). This module is the
 //! inline slice only.
 
-pub mod index;
 pub mod notify;
 pub mod opensearch;
 pub mod push;

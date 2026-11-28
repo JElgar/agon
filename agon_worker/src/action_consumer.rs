@@ -27,7 +27,6 @@ use std::sync::Arc;
 use agon_services_core::dao::Dao;
 use agon_services_core::opensearch::OpenSearchClient;
 use agon_services_core::push::PushClient;
-use agon_services_core::search::SearchClient;
 use aws_sdk_sqs::Client as SqsClient;
 use aws_sdk_sqs::types::Message;
 use chrono::Utc;
@@ -37,7 +36,7 @@ use crate::action::{Action, ActionMessage};
 use crate::config::Config;
 use crate::error::{WorkerError, WorkerResult};
 use crate::event::{ChangeEvent, Envelope};
-use crate::handlers::{self, index, notify, push, rating, stats, tournament};
+use crate::handlers::{self, notify, push, rating, stats, tournament};
 use crate::opensearch_sync;
 
 /// Sends one message per [`Action::ALL`] to the shared actions queue.
@@ -84,11 +83,8 @@ impl ActionProducer {
 pub struct ActionConsumer {
     sqs: SqsClient,
     dao: Dao,
-    search: SearchClient,
     push: Option<PushClient>,
-    /// `None` when OpenSearch syncing isn't configured (e.g. local dev) —
-    /// then `Action::OpenSearchSync` messages are simply acked as no-ops.
-    opensearch: Option<OpenSearchClient>,
+    opensearch: OpenSearchClient,
     queue_url: String,
     config: Arc<Config>,
 }
@@ -97,16 +93,14 @@ impl ActionConsumer {
     pub fn new(
         sqs: SqsClient,
         dao: Dao,
-        search: SearchClient,
         push: Option<PushClient>,
-        opensearch: Option<OpenSearchClient>,
+        opensearch: OpenSearchClient,
         queue_url: String,
         config: Arc<Config>,
     ) -> Self {
         Self {
             sqs,
             dao,
-            search,
             push,
             opensearch,
             queue_url,
@@ -183,7 +177,6 @@ impl ActionConsumer {
         let now = Utc::now().to_rfc3339();
 
         match action {
-            Action::Index => index::handle(&self.dao, &self.search, &ev).await,
             Action::Notify => notify::handle(&self.dao, &ev, &now).await,
             Action::Push => {
                 push::handle(
@@ -197,12 +190,10 @@ impl ActionConsumer {
             Action::Stats => stats::handle(&self.dao, &ev).await,
             Action::Tournament => tournament::handle(&self.dao, &ev).await,
             Action::Rating => rating::handle(&self.dao, &ev, &now).await,
-            Action::OpenSearchSync => {
-                match (handlers::opensearch::target_for(&ev), &self.opensearch) {
-                    (Some(target), Some(os)) => opensearch_sync::sync(&target, &self.dao, os).await,
-                    _ => Ok(()),
-                }
-            }
+            Action::OpenSearchSync => match handlers::opensearch::target_for(&ev) {
+                Some(target) => opensearch_sync::sync(&target, &self.dao, &self.opensearch).await,
+                None => Ok(()),
+            },
         }
     }
 

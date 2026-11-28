@@ -17,7 +17,6 @@ use crate::event::Envelope;
 /// single `handlers::route` call for one event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
-    Index,
     Notify,
     Push,
     Stats,
@@ -28,8 +27,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, fanned out for each stream event.
-    pub const ALL: [Action; 7] = [
-        Action::Index,
+    pub const ALL: [Action; 6] = [
         Action::Notify,
         Action::Push,
         Action::Stats,

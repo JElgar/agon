@@ -3,8 +3,8 @@
 //! Long-polls the SQS events queue (fed by DynamoDB Streams via an EventBridge
 //! Pipe). The main consumer (`consumer.rs`) doesn't run any handler itself: for
 //! each event it fans out onto the shared `agon-actions` queue, one message
-//! per `action::Action` — indexing, notifications, push, stats, tournament,
-//! rating, and OpenSearch syncing. `action_consumer::ActionConsumer` is the
+//! per `action::Action` — notifications, push, stats, tournament, rating,
+//! and OpenSearch syncing. `action_consumer::ActionConsumer` is the
 //! independent poll loop that actually runs those handlers, with its own
 //! retry/DLQ, so a failure in one can never hold up or replay another. See
 //! docs/opensearch.md.
@@ -35,7 +35,6 @@ use crate::action_consumer::{ActionConsumer, ActionProducer};
 use crate::config::Config;
 use crate::consumer::Consumer;
 use agon_services_core::push::PushClient;
-use agon_services_core::search::SearchClient;
 
 #[tokio::main]
 async fn main() {
@@ -68,16 +67,6 @@ async fn main() {
     let aws_config = aws_config::load_from_env().await;
     let sqs = SqsClient::new(&aws_config);
     let dao = Dao::from_env(config.table_name.clone()).await;
-    let search = SearchClient::new(config.meili_url.clone(), config.meili_key.clone());
-
-    // Ensure the search indexes exist with the right filterable / sortable
-    // attributes before we start indexing off the stream. Idempotent, so safe on
-    // every start; fatal if it fails, since indexing would otherwise silently
-    // produce an unqueryable index.
-    if let Err(e) = search.bootstrap().await {
-        tracing::error!(error = %e, "failed to configure search indexes; exiting");
-        std::process::exit(1);
-    }
 
     // Push is opt-in: absent config means "not configured" (e.g. local dev),
     // not a failure. Present-but-invalid is a real misconfiguration, so that
@@ -104,42 +93,27 @@ async fn main() {
         std::sync::Arc::new(config.clone()),
     );
 
-    // OpenSearch: opt-in via OPENSEARCH_URL. Unlike Meilisearch, a failure here
-    // is not fatal, since nothing reads OpenSearch yet; the worker runs
-    // without it and the backfill can catch up later.
+    // OpenSearch is required: the API's search endpoints read what this worker
+    // keeps in sync. Refuse to start without valid settings or if an index
+    // can't be created.
     let opensearch =
         agon_services_core::opensearch::OpenSearchClient::from_env().unwrap_or_else(|e| {
-            tracing::error!(error = %e, "invalid OpenSearch settings; syncing disabled");
-            None
+            tracing::error!(error = %e, "OpenSearch is required, refusing to start");
+            std::process::exit(1);
         });
-    // Also handed to the Temporal worker (for the backfill workflow's
-    // activities) and to the action consumer below — kept outside the `if
-    // let` so it survives the clone each of those takes its own copy from.
-    let mut opensearch_ready = None;
-    if let Some(os) = opensearch {
-        let mut ready = true;
-        for def in agon_services_core::opensearch::all_indices() {
-            if let Err(e) = os.ensure_index(&def).await {
-                tracing::error!(index = %os.write_index(&def), error = %e, "opensearch index setup failed; syncing disabled");
-                ready = false;
-                break;
-            }
+    for def in agon_services_core::opensearch::all_indices() {
+        if let Err(e) = opensearch.ensure_index(&def).await {
+            tracing::error!(index = %opensearch.write_index(&def), error = %e, "opensearch index setup failed; exiting");
+            std::process::exit(1);
         }
-        if ready {
-            tracing::info!("opensearch syncing enabled");
-            opensearch_ready = Some(os);
-        }
-    } else {
-        tracing::info!("OPENSEARCH_URL unset; opensearch syncing disabled");
     }
 
     let config_arc = std::sync::Arc::new(config.clone());
     let action_consumer = ActionConsumer::new(
         sqs.clone(),
         dao.clone(),
-        search.clone(),
         push,
-        opensearch_ready.clone(),
+        opensearch.clone(),
         config.actions_queue_url.clone(),
         config_arc.clone(),
     );
@@ -176,7 +150,7 @@ async fn main() {
     let asset_fut = asset_consumer.run(Box::pin(asset_shutdown));
     let action_fut = action_consumer.run(Box::pin(action_shutdown));
     let temporal_fut = async {
-        if let Err(e) = temporal::worker::run(dao, opensearch_ready).await {
+        if let Err(e) = temporal::worker::run(dao, opensearch).await {
             tracing::error!(error = %e, "temporal worker exited with error");
         }
     };

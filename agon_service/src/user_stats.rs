@@ -287,7 +287,14 @@ impl UserStatsApi {
         let from_str = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         let to_str = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         let (records, recent, next) = tokio::try_join!(
-            us::user_records(os, &user_id, tag, from_str.as_deref(), to_str.as_deref(), &now),
+            us::user_records(
+                os,
+                &user_id,
+                tag,
+                from_str.as_deref(),
+                to_str.as_deref(),
+                &now
+            ),
             us::recent_results(os, &user_id, tag, LAST_N),
             us::next_match(os, &user_id, tag, &now),
         )

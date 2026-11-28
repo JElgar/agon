@@ -501,7 +501,14 @@ impl TeamStatsApi {
         let from_str = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         let to_str = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         let (records, recent, next, fetched_sports) = tokio::try_join!(
-            ts::team_records(os, &team_id, tag, from_str.as_deref(), to_str.as_deref(), &now),
+            ts::team_records(
+                os,
+                &team_id,
+                tag,
+                from_str.as_deref(),
+                to_str.as_deref(),
+                &now
+            ),
             ts::recent_results(os, &team_id, tag, RECENT_RESULTS),
             ts::next_match(os, &team_id, tag, &now),
             async {

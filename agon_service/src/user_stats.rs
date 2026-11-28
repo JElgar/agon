@@ -18,11 +18,11 @@ use poem_openapi::payload::{Json, PlainText};
 use poem_openapi::{ApiResponse, Enum, Object, OpenApi};
 
 use crate::mapping::{
-    dao_internal, match_stats_from_record, match_type_from_tag, match_type_tag, parse_ts,
+    bests_from_record, dao_internal, match_stats_from_record, match_type_from_tag, match_type_tag,
+    parse_ts,
 };
-use crate::sports::cricket::{BestBowlingFigures, balls_to_overs};
 use crate::team_stats::{StatsStore, stats_internal, store};
-use crate::{AuthSchema, BestFigure, MatchType, SportMatchStats, require_uid};
+use crate::{AuthSchema, MatchType, SportBests, SportMatchStats, require_uid};
 
 pub struct UserStatsApi;
 
@@ -93,64 +93,6 @@ pub struct UserSportRecord {
     pub sport: MatchType,
     /// Every kind of match together, squad and pickup included.
     pub record: UserRecord,
-}
-
-/// A player's single-match cricket bests.
-#[derive(Object)]
-pub struct CricketBests {
-    /// Highest score in a single match.
-    pub best_runs: Option<BestFigure>,
-    /// Best single-match bowling spell: most wickets, fewest runs on a tie.
-    pub best_bowling: Option<BestBowlingFigures>,
-}
-
-/// A player's single-match football bests.
-#[derive(Object)]
-pub struct FootballBests {
-    /// Most goals in a single match.
-    pub best_goals: Option<BestFigure>,
-    /// Most goals plus assists in a single match.
-    pub best_goal_contributions: Option<BestFigure>,
-}
-
-/// A player's single-match bests in the chosen sport: one field per sport
-/// that keeps personal bests, only the chosen sport set.
-#[derive(Object, Default)]
-pub struct UserBests {
-    pub cricket: Option<CricketBests>,
-    pub football: Option<FootballBests>,
-}
-
-fn best_figure(b: Option<us::BestCount>) -> Option<BestFigure> {
-    b.map(|b| BestFigure {
-        value: b.value as i32,
-        match_id: b.match_id,
-    })
-}
-
-fn bests(sport: Option<&str>, b: us::UserBests) -> UserBests {
-    match sport {
-        Some("cricket") => UserBests {
-            cricket: Some(CricketBests {
-                best_runs: best_figure(b.cricket_runs),
-                best_bowling: b.cricket_bowling.map(|s| BestBowlingFigures {
-                    wickets: s.wickets as i32,
-                    runs_conceded: s.runs_conceded as i32,
-                    overs: balls_to_overs(s.balls_bowled as u32, 6),
-                    match_id: s.match_id,
-                }),
-            }),
-            football: None,
-        },
-        Some("football") => UserBests {
-            cricket: None,
-            football: Some(FootballBests {
-                best_goals: best_figure(b.football_goals),
-                best_goal_contributions: best_figure(b.football_contributions),
-            }),
-        },
-        _ => UserBests::default(),
-    }
 }
 
 /// Which overview the player gets.
@@ -297,7 +239,7 @@ pub struct UserSummary {
     pub stats: SportMatchStats,
     /// Single-match personal bests in the chosen sport, over `year` or all
     /// time.
-    pub bests: UserBests,
+    pub bests: SportBests,
     /// The last 5 confirmed results, newest first. All time, not affected by
     /// `year`.
     pub form: Vec<UserResultItem>,
@@ -377,7 +319,7 @@ impl UserStatsApi {
             async {
                 match tag {
                     Some(tag) => us::user_bests(os, &user_id, tag, year).await,
-                    None => Ok(us::UserBests::default()),
+                    None => Ok(Default::default()),
                 }
             },
         )
@@ -411,7 +353,7 @@ impl UserStatsApi {
                 })
                 .collect(),
             stats: match_stats_from_record(&records.stats),
-            bests: bests(tag, best),
+            bests: bests_from_record(&best),
             form,
             streak,
             last10,
@@ -455,31 +397,5 @@ mod tests {
                 lost: 1
             }
         );
-    }
-
-    #[test]
-    fn bests_are_typed_per_sport_and_empty_without_one() {
-        let b = us::UserBests {
-            cricket_runs: Some(us::BestCount {
-                value: 54,
-                match_id: "m1".into(),
-            }),
-            cricket_bowling: Some(us::BestSpell {
-                wickets: 3,
-                runs_conceded: 14,
-                balls_bowled: 26,
-                match_id: "m2".into(),
-            }),
-            ..Default::default()
-        };
-        let cricket = bests(Some("cricket"), b.clone());
-        let c = cricket.cricket.expect("cricket bests");
-        assert_eq!(c.best_runs.unwrap().value, 54);
-        let spell = c.best_bowling.unwrap();
-        assert_eq!((spell.overs.overs, spell.overs.balls), (4, 2));
-        assert!(cricket.football.is_none());
-
-        let none = bests(None, b);
-        assert!(none.cricket.is_none() && none.football.is_none());
     }
 }

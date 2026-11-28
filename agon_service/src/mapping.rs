@@ -277,6 +277,15 @@ macro_rules! define_sport_dispatch {
             }
         }
 
+        /// Map a stored `UserBestsRecord` to the public `SportBests`.
+        pub fn bests_from_record(
+            bests: &agon_services_core::sports::UserBestsRecord,
+        ) -> crate::SportBests {
+            crate::SportBests {
+                $( $key: bests.$key.as_ref().map(<agon_services_core::sports::$key::$variant as Sport>::bests_from_record), )+
+            }
+        }
+
         /// Every side id a score references — what a submitted score is
         /// validated against (each must be one of the match's own sides).
         pub fn score_side_ids(score: &Score) -> Vec<&str> {

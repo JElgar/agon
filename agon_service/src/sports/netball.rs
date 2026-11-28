@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 
 use poem_openapi::{Enum, Object, Union};
 
-use agon_services_core::sports::netball::{Netball, NetballSideResultRecord};
+use agon_services_core::sports::netball::{Netball, NetballBestsRecord, NetballSideResultRecord};
 use agon_services_core::sports::netball::{
     NetballFormatRecord, NetballFoulEventRecord, NetballFoulKindRecord, NetballGoalEventRecord,
     NetballLiveEventRecord, NetballMatchStatsRecord, NetballPeriodEventRecord, NetballPeriodRecord,
@@ -24,6 +24,7 @@ impl Sport for Netball {
     type LiveEvent = NetballLiveEvent;
     type PlayerStats = NetballPlayerStats;
     type MatchStats = NetballMatchStats;
+    type Bests = NetballBests;
     type SideResult = NetballSideResult;
 
     fn new_score() -> NetballScore {
@@ -286,6 +287,10 @@ impl Sport for Netball {
             common: generic_stats_from_record(&rec.common),
             goals: rec.goals as i32,
         }
+    }
+
+    fn bests_from_record(_: &NetballBestsRecord) -> NetballBests {
+        NetballBests {}
     }
 
     fn match_stats_from_record(rec: &NetballMatchStatsRecord) -> NetballMatchStats {
@@ -557,6 +562,10 @@ pub struct NetballPlayerStats {
     /// goal counts once here even though it's worth two on the scoreboard.
     pub goals: i32,
 }
+
+/// Netball keeps no personal bests.
+#[derive(Object)]
+pub struct NetballBests {}
 
 /// Netball counters summed over a set of matches, for a team or a player.
 #[derive(Object, Debug, Clone, PartialEq, Eq)]

@@ -40,6 +40,8 @@ pub(crate) trait Sport: SportRecord {
     /// One match's counters, summed for a team or player: its
     /// `SportMatchStats` field.
     type MatchStats: ApiType;
+    /// A player's single-match bests: its `SportBests` field.
+    type Bests: ApiType;
     /// A side's scoreline, summed for a team: its `SportSideResult` field.
     type SideResult: ApiType;
 
@@ -101,5 +103,6 @@ pub(crate) trait Sport: SportRecord {
     fn live_event_from_record(rec: &Self::LiveEventRecord) -> Self::LiveEvent;
     fn stats_from_record(rec: &Self::StatsRecord) -> Self::PlayerStats;
     fn match_stats_from_record(rec: &Self::MatchStatsRecord) -> Self::MatchStats;
+    fn bests_from_record(rec: &Self::BestsRecord) -> Self::Bests;
     fn side_result_from_record(rec: &Self::SideResultRecord) -> Self::SideResult;
 }

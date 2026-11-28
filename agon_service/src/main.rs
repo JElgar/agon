@@ -596,6 +596,14 @@ macro_rules! define_score_and_match_type {
             $( pub(crate) $key: Option<<agon_services_core::sports::$key::$variant as crate::sports::Sport>::MatchStats>, )+
         }
 
+        /// A player's single-match personal bests in one sport: one field per
+        /// modeled sport, only the sport asked about set. Every field is absent
+        /// for a sport without personal bests.
+        #[derive(Object, Default)]
+        pub struct SportBests {
+            $( pub(crate) $key: Option<<agon_services_core::sports::$key::$variant as crate::sports::Sport>::Bests>, )+
+        }
+
         /// A team's scoreline summed over a set of matches, in its sport's
         /// own terms: one field per modeled sport, only the sport asked
         /// about set. Every field is absent for a sport without its own

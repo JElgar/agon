@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use super::client::{OpenSearchClient, OpenSearchResult};
 use super::schema::{MATCH_STATS, MATCHES};
-use crate::sports::MatchStatsRecord;
+use crate::sports::{MatchStatsRecord, UserBestsRecord};
 
 // ── Records ─────────────────────────────────────────────────────────────────
 
@@ -454,185 +454,22 @@ pub async fn next_match(
 
 // ── Best figures ─────────────────────────────────────────────────────────────
 
-/// A personal-best single-match count and the match it came in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BestCount {
-    pub value: u64,
-    pub match_id: String,
-}
-
-/// A personal-best bowling spell: most wickets, fewest runs on a tie.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BestSpell {
-    pub wickets: u64,
-    pub runs_conceded: u64,
-    pub balls_bowled: u64,
-    pub match_id: String,
-}
-
-/// A player's single-match bests in one sport. Each is absent until the
-/// counter has been above zero in a match.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct UserBests {
-    pub cricket_runs: Option<BestCount>,
-    pub cricket_bowling: Option<BestSpell>,
-    pub football_goals: Option<BestCount>,
-    pub football_contributions: Option<BestCount>,
-}
-
-/// A filter matching rows where any of `fields` is above zero.
-fn any_positive(fields: &[&str]) -> Value {
-    json!({ "bool": {
-        "should": fields.iter().map(|f| json!({ "range": { *f: { "gt": 0 } } })).collect::<Vec<_>>(),
-        "minimum_should_match": 1
-    } })
-}
-
-/// One top-1 `match_stats` query for `sport`, sorted by `sort`, restricted to
-/// rows matching `positive`.
-pub fn best_query(
-    user_id: &str,
-    sport: &str,
-    year: Option<i32>,
-    positive: Value,
-    sort: Value,
-) -> Value {
-    let mut filter = vec![
-        json!({ "term": { "user_id": user_id } }),
-        json!({ "term": { "sport": sport } }),
-        positive,
-    ];
-    if let Some(y) = year {
-        filter.push(json!({ "term": { "year": y } }));
-    }
-    json!({
-        "size": 1,
-        "_source": ["match_id", format!("stats.{sport}")],
-        "query": { "bool": { "filter": filter } },
-        "sort": sort
-    })
-}
-
-fn contributions_sort() -> Value {
-    json!([{ "_script": {
-        "type": "number",
-        "order": "desc",
-        "script": { "lang": "painless", "source":
-            "doc['stats.football.goals'].value + doc['stats.football.assists'].value" }
-    } }, { "match_id": "desc" }])
-}
-
-fn top_hit(resp: &Value) -> Option<&Value> {
-    resp["hits"]["hits"]
-        .as_array()?
-        .first()
-        .map(|h| &h["_source"])
-}
-
-fn stat_of(src: &Value, sport: &str, field: &str) -> u64 {
-    src["stats"][sport][field].as_u64().unwrap_or(0)
-}
-
-fn best_count(resp: &Value, value: impl Fn(&Value) -> u64) -> Option<BestCount> {
-    let src = top_hit(resp)?;
-    let value = value(src);
-    (value > 0).then(|| BestCount {
-        value,
-        match_id: src["match_id"].as_str().unwrap_or_default().to_string(),
-    })
-}
-
-/// Read the best-runs response.
-pub fn parse_best_runs(resp: &Value) -> Option<BestCount> {
-    best_count(resp, |s| stat_of(s, "cricket", "runs"))
-}
-
-/// Read the best-goals response.
-pub fn parse_best_goals(resp: &Value) -> Option<BestCount> {
-    best_count(resp, |s| stat_of(s, "football", "goals"))
-}
-
-/// Read the best goal-contributions response.
-pub fn parse_best_contributions(resp: &Value) -> Option<BestCount> {
-    best_count(resp, |s| {
-        stat_of(s, "football", "goals") + stat_of(s, "football", "assists")
-    })
-}
-
-/// Read the best-bowling response.
-pub fn parse_best_spell(resp: &Value) -> Option<BestSpell> {
-    let src = top_hit(resp)?;
-    let wickets = stat_of(src, "cricket", "wickets");
-    (wickets > 0).then(|| BestSpell {
-        wickets,
-        runs_conceded: stat_of(src, "cricket", "runs_conceded"),
-        balls_bowled: stat_of(src, "cricket", "balls_bowled"),
-        match_id: src["match_id"].as_str().unwrap_or_default().to_string(),
-    })
-}
-
-/// The player's single-match bests in `sport`, over `year` or all time.
-/// Empty for a sport with no personal bests.
+/// The player's single-match bests in `sport`, over `year` or all time. Which
+/// bests a sport has, and how they are ranked, is the sport's own business
+/// (see [`SportRecord::best_queries`](crate::sports::SportRecord::best_queries));
+/// empty for a sport without any.
 pub async fn user_bests(
     os: &OpenSearchClient,
     user_id: &str,
     sport: &str,
     year: Option<i32>,
-) -> OpenSearchResult<UserBests> {
+) -> OpenSearchResult<UserBestsRecord> {
     let index = MATCH_STATS.alias(os.prefix());
-    match sport {
-        "cricket" => {
-            let runs = best_query(
-                user_id,
-                sport,
-                year,
-                any_positive(&["stats.cricket.runs"]),
-                json!([{ "stats.cricket.runs": "desc" }, { "match_id": "desc" }]),
-            );
-            let bowling = best_query(
-                user_id,
-                sport,
-                year,
-                any_positive(&["stats.cricket.wickets"]),
-                json!([
-                    { "stats.cricket.wickets": "desc" },
-                    { "stats.cricket.runs_conceded": "asc" },
-                    { "match_id": "desc" }
-                ]),
-            );
-            let runs = os.search(&index, runs).await?;
-            let bowling = os.search(&index, bowling).await?;
-            Ok(UserBests {
-                cricket_runs: parse_best_runs(&runs),
-                cricket_bowling: parse_best_spell(&bowling),
-                ..Default::default()
-            })
-        }
-        "football" => {
-            let goals = best_query(
-                user_id,
-                sport,
-                year,
-                any_positive(&["stats.football.goals"]),
-                json!([{ "stats.football.goals": "desc" }, { "match_id": "desc" }]),
-            );
-            let contributions = best_query(
-                user_id,
-                sport,
-                year,
-                any_positive(&["stats.football.goals", "stats.football.assists"]),
-                contributions_sort(),
-            );
-            let goals = os.search(&index, goals).await?;
-            let contributions = os.search(&index, contributions).await?;
-            Ok(UserBests {
-                football_goals: parse_best_goals(&goals),
-                football_contributions: parse_best_contributions(&contributions),
-                ..Default::default()
-            })
-        }
-        _ => Ok(UserBests::default()),
+    let mut responses = Vec::new();
+    for query in UserBestsRecord::queries(sport, user_id, year) {
+        responses.push(os.search(&index, query).await?);
     }
+    Ok(UserBestsRecord::parse(sport, &responses))
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -823,41 +660,5 @@ mod tests {
             one["aggs"]["scoped"]["aggs"]["stat:goals"],
             json!({ "sum": { "field": "stats.football.goals" } })
         );
-    }
-
-    fn best_hit(sport: &str, stats: Value) -> Value {
-        json!({ "hits": { "hits": [{ "_source": {
-            "match_id": "m7", "stats": { sport: stats }
-        } }] } })
-    }
-
-    #[test]
-    fn bests_read_the_top_hit_and_ignore_empty_ones() {
-        let runs = best_hit("cricket", json!({ "runs": 54 }));
-        assert_eq!(
-            parse_best_runs(&runs),
-            Some(BestCount {
-                value: 54,
-                match_id: "m7".into()
-            })
-        );
-        let spell = best_hit(
-            "cricket",
-            json!({ "wickets": 4, "runs_conceded": 18, "balls_bowled": 24 }),
-        );
-        assert_eq!(
-            parse_best_spell(&spell),
-            Some(BestSpell {
-                wickets: 4,
-                runs_conceded: 18,
-                balls_bowled: 24,
-                match_id: "m7".into()
-            })
-        );
-        let contributions = best_hit("football", json!({ "goals": 1, "assists": 2 }));
-        assert_eq!(parse_best_contributions(&contributions).unwrap().value, 3);
-        let none = json!({ "hits": { "hits": [] } });
-        assert_eq!(parse_best_goals(&none), None);
-        assert_eq!(parse_best_spell(&none), None);
     }
 }

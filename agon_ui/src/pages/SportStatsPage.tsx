@@ -335,7 +335,7 @@ export function SportStatsPage() {
 }
 
 type CricketCounters = NonNullable<components['schemas']['SportMatchStats']['cricket']>
-type CricketBests = NonNullable<components['schemas']['UserBests']['cricket']>
+type CricketBests = NonNullable<components['schemas']['SportBests']['cricket']>
 
 /** A player's cricket counters with the rates derived from them. A rate is
  *  `null` when its divisor is zero. */

@@ -3459,6 +3459,8 @@ async fn list_matches_accepts_filters() {
         None,
         None,
         None,
+        None,
+        None,
         Some("2026-01-01T00:00:00Z".to_string()),
         Some("2026-12-31T00:00:00Z".to_string()),
         None,
@@ -3476,6 +3478,8 @@ async fn list_matches_rejects_inverted_date_range() {
     // `from` after `to` is a 400 with a specific message.
     let response = matches_get(
         &config,
+        None,
+        None,
         None,
         None,
         None,
@@ -3587,6 +3591,8 @@ async fn list_matches_filters_by_team() {
                 None,
                 None,
                 None,
+                None,
+                None,
             )
             .await
             .ok()?;
@@ -3603,6 +3609,8 @@ async fn list_matches_filters_by_team() {
         None,
         Some(vec![team_a.id.clone(), team_b.id.clone()]),
         Some(models::TeamMatchMode::All),
+        None,
+        None,
         None,
         None,
         None,
@@ -3637,6 +3645,8 @@ async fn list_matches_filters_by_team() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .await
     .expect("list matches (all, with an unrelated team)");
@@ -3661,6 +3671,8 @@ async fn list_matches_filters_by_team() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .await
     .expect("list matches (any, with an unrelated team)");
@@ -3675,6 +3687,8 @@ async fn list_matches_filters_by_team() {
         None,
         None,
         Some(vec![unrelated_team.id.clone()]),
+        None,
+        None,
         None,
         None,
         None,

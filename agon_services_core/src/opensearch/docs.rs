@@ -13,7 +13,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{DateTime, Datelike, Utc};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -71,17 +70,6 @@ pub fn match_kind(agg: &MatchAggregate, tournament: Option<&TournamentRecord>) -
     }
 }
 
-/// The calendar year a match belongs to, in UTC — the API is timezone
-/// agnostic and always stores and judges `starts_at` in UTC, a tournament's
-/// own timezone included (that's only ever used to pick the local wall-clock
-/// time a round starts at, never to reinterpret a stored instant).
-pub fn match_year(starts_at: &str) -> Option<i32> {
-    let utc: DateTime<Utc> = DateTime::parse_from_rfc3339(starts_at)
-        .ok()?
-        .with_timezone(&Utc);
-    Some(utc.year())
-}
-
 /// One side of a match, nested in [`MatchDoc`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SideDoc {
@@ -130,8 +118,6 @@ pub struct MatchDoc {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub series_id: Option<String>,
     pub starts_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub year: Option<i32>,
     pub team_ids: Vec<String>,
     pub participant_ids: Vec<String>,
     pub confirmed: bool,
@@ -162,8 +148,6 @@ pub struct PlayerStatDoc {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub series_id: Option<String>,
     pub starts_at: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub year: Option<i32>,
     pub played: u32,
     pub won: u32,
     pub drawn: u32,
@@ -227,7 +211,6 @@ pub fn build_match_docs(
 ) -> MatchDocs {
     let m = &agg.match_;
     let kind = match_kind(agg, tournament);
-    let year = match_year(&m.starts_at);
     let confirmed = m.confirmed_score.as_ref();
     let winner = confirmed.and_then(|c| c.winner_side_id.clone());
 
@@ -312,7 +295,6 @@ pub fn build_match_docs(
                         tournament_round: m.tournament_round.map(|r| r.round),
                         series_id: m.series_id.clone(),
                         starts_at: m.starts_at.clone(),
-                        year,
                         played: 1,
                         won: u32::from(outcome == Outcome::Won),
                         drawn: u32::from(outcome == Outcome::Drawn),
@@ -401,7 +383,6 @@ pub fn build_match_docs(
             .map(|r| r.slot),
         series_id: m.series_id.clone(),
         starts_at: m.starts_at.clone(),
-        year,
         team_ids,
         participant_ids,
         confirmed: confirmed.is_some(),
@@ -559,14 +540,6 @@ mod tests {
         assert_eq!(docs.match_doc.tournament_round, Some(4));
         assert_eq!(docs.match_doc.tournament_slot, None);
         assert_eq!(docs.players[0].tournament_round, Some(4));
-    }
-
-    #[test]
-    fn year_is_always_the_utc_calendar_year() {
-        // 23:30 UTC on 31 Dec is still 31 Dec in UTC, whatever a tournament's
-        // own timezone would make of it.
-        assert_eq!(match_year("2025-12-31T23:30:00Z"), Some(2025));
-        assert_eq!(match_year("not a date"), None);
     }
 
     #[test]

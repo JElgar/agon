@@ -161,10 +161,9 @@ async fn team_stats_reads_against_opensearch() {
     os.bulk_with(&ops, true).await.unwrap();
 
     // Records, all time.
-    let r = ts::team_records(&os, "hw", "football", None, NOW)
+    let r = ts::team_records(&os, "hw", "football", None, None, NOW)
         .await
         .unwrap();
-    assert_eq!(r.years, vec![2026, 2025]);
     assert_eq!(
         (
             r.friendly.played,
@@ -195,13 +194,19 @@ async fn team_stats_reads_against_opensearch() {
     // m1 is more than 12 months before NOW; m2 and m3 are inside.
     assert_eq!(r.ext_last_12_months, 2);
 
-    // Records for 2025 only: just m1. `years` is unaffected.
-    let r25 = ts::team_records(&os, "hw", "football", Some(2025), NOW)
-        .await
-        .unwrap();
+    // Records bounded to 2025: just m1.
+    let r25 = ts::team_records(
+        &os,
+        "hw",
+        "football",
+        Some("2025-01-01T00:00:00Z"),
+        Some("2025-12-31T23:59:59Z"),
+        NOW,
+    )
+    .await
+    .unwrap();
     assert_eq!(r25.ext.played, 1);
     assert_eq!(r25.squad.games, 0);
-    assert_eq!(r25.years, vec![2026, 2025]);
 
     // Recent results: newest first, squad game left out.
     let recent = ts::recent_results(&os, "hw", "football", 10).await.unwrap();
@@ -222,7 +227,7 @@ async fn team_stats_reads_against_opensearch() {
     assert_eq!(next.opponent.unwrap().team_id.as_deref(), Some("leyton"));
 
     // Leaderboard, all: u1 played all four (squad included) and scored 4.
-    let all = ts::leaderboard(&os, "hw", "football", &LeaderboardScope::All, None)
+    let all = ts::leaderboard(&os, "hw", "football", &LeaderboardScope::All, None, None)
         .await
         .unwrap();
     assert_eq!(all[0].user_id, "u1");
@@ -243,24 +248,31 @@ async fn team_stats_reads_against_opensearch() {
         "football",
         &LeaderboardScope::Kind("squad".into()),
         None,
+        None,
     )
     .await
     .unwrap();
     let mut squad_users: Vec<&str> = squad.iter().map(|r| r.user_id.as_str()).collect();
     squad_users.sort();
     assert_eq!(squad_users, vec!["u1", "u2"]);
-    let y25 = ts::leaderboard(&os, "hw", "football", &LeaderboardScope::All, Some(2025))
-        .await
-        .unwrap();
+    let y25 = ts::leaderboard(
+        &os,
+        "hw",
+        "football",
+        &LeaderboardScope::All,
+        Some("2025-01-01T00:00:00Z"),
+        Some("2025-12-31T23:59:59Z"),
+    )
+    .await
+    .unwrap();
     assert_eq!(y25.len(), 2);
     assert!(y25.iter().all(|r| r.played == 1));
 
     // Another sport has nothing.
-    let none = ts::team_records(&os, "hw", "netball", None, NOW)
+    let none = ts::team_records(&os, "hw", "netball", None, None, NOW)
         .await
         .unwrap();
     assert_eq!(none.ext.played, 0);
-    assert!(none.years.is_empty());
 
     for def in all_indices() {
         os.delete_index(&def.physical(&prefix)).await.unwrap();

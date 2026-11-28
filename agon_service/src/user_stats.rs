@@ -200,11 +200,12 @@ fn next_match_item(m: UpcomingMatch) -> UserNextMatch {
 pub struct UserSummary {
     pub user_id: String,
     pub sport: MatchType,
-    /// The year the records cover, or absent for all time.
-    pub year: Option<i32>,
-    /// Every year the player has a confirmed match in this sport, newest
-    /// first. Use it for a year picker. Not affected by `year`.
-    pub years: Vec<i32>,
+    /// Only matches starting at or after this UTC instant count towards
+    /// `record`/`league`/`cup`/`friendly`/`squad`, if given.
+    pub from: Option<chrono::DateTime<chrono::Utc>>,
+    /// Only matches starting at or before this UTC instant count towards
+    /// those same records, if given.
+    pub to: Option<chrono::DateTime<chrono::Utc>>,
     pub layout: UserOverviewLayout,
     /// League + cup + friendly: everything against other teams.
     pub record: UserRecord,
@@ -215,7 +216,7 @@ pub struct UserSummary {
     /// real W/D/L: the player was only ever on one of the two sides.
     pub squad: UserRecord,
     /// The last 5 confirmed results, newest first. All time, not affected by
-    /// `year`.
+    /// `from`/`to`.
     pub form: Vec<UserResultItem>,
     /// The current run of identical results. Absent before the first result.
     pub streak: Option<UserStreak>,
@@ -253,8 +254,8 @@ impl UserStatsApi {
     /// `record` covers league, cup and friendly matches; squad (in-house)
     /// games are counted separately in `squad`, with their own W/D/L — unlike
     /// a team's squad record, a squad game has a real personal outcome for
-    /// the player. `year` limits the records to one year. `form`, `streak`,
-    /// `last10` and `next_match` are always current.
+    /// the player. `from`/`to` bound the records to a `starts_at` range.
+    /// `form`, `streak`, `last10` and `next_match` are always current.
     #[oai(path = "/users/:user_id/summary", method = "get")]
     async fn get_user_summary(
         &self,
@@ -264,8 +265,10 @@ impl UserStatsApi {
         Path(user_id): Path<String>,
         /// The sport to summarise.
         Query(sport): Query<MatchType>,
-        /// Limit the records to this year. Omit for all time.
-        Query(year): Query<Option<i32>>,
+        /// Only matches starting at or after this time. Omit for all time.
+        Query(from): Query<Option<chrono::DateTime<chrono::Utc>>>,
+        /// Only matches starting at or before this time. Omit for all time.
+        Query(to): Query<Option<chrono::DateTime<chrono::Utc>>>,
     ) -> Result<UserSummaryResponse> {
         require_uid(dao, &jwt).await?;
         let os = store(stats)?;
@@ -281,8 +284,10 @@ impl UserStatsApi {
         }
         let tag = match_type_tag(&sport);
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let from_str = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        let to_str = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         let (records, recent, next) = tokio::try_join!(
-            us::user_records(os, &user_id, tag, year, &now),
+            us::user_records(os, &user_id, tag, from_str.as_deref(), to_str.as_deref(), &now),
             us::recent_results(os, &user_id, tag, LAST_N),
             us::next_match(os, &user_id, tag, &now),
         )
@@ -297,8 +302,8 @@ impl UserStatsApi {
         Ok(UserSummaryResponse::Summary(Json(UserSummary {
             user_id,
             sport,
-            year,
-            years: records.years,
+            from,
+            to,
             layout: layout(records.ext_last_12_months),
             record: records.ext.into(),
             league: records.league.into(),

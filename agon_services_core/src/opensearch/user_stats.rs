@@ -46,7 +46,8 @@ impl UserRecordCounts {
     }
 }
 
-/// A player's record in one sport, per kind, optionally for one year.
+/// A player's record in one sport, per kind, optionally bounded to a UTC
+/// `starts_at` range.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserRecords {
     /// League + cup + friendly.
@@ -55,23 +56,40 @@ pub struct UserRecords {
     pub cup: UserRecordCounts,
     pub friendly: UserRecordCounts,
     pub squad: UserRecordCounts,
-    /// Every year this player has a confirmed match in (this sport, any
-    /// kind), newest first. Unaffected by the year filter.
-    pub years: Vec<i32>,
-    /// External matches in the 12 months before `now`. Unaffected by the
-    /// year filter. Drives the overview layout.
+    /// External matches in the 12 months before `now`. Unaffected by
+    /// `from`/`to`. Drives the overview layout.
     pub ext_last_12_months: u64,
 }
 
-/// The `match_stats` query behind [`user_records`]. One request: `years` and
-/// `recent_ext` ignore the year filter; `scoped` applies it and splits by
-/// kind, summing this player's own `played`/`won`/`drawn`/`lost` columns —
-/// each already 0/1 per row, so a `sum` per kind is the per-kind count.
-pub fn user_records_query(user_id: &str, sport: &str, year: Option<i32>, now: &str) -> Value {
-    let scoped_filter = match year {
-        Some(y) => json!({ "term": { "year": y } }),
-        None => json!({ "match_all": {} }),
-    };
+/// A `range` filter on `starts_at` (inclusive both ends), or `match_all` when
+/// neither bound is given. The API is timezone agnostic — `from`/`to` are
+/// plain UTC instants, same as `starts_at` itself.
+fn starts_at_range(from: Option<&str>, to: Option<&str>) -> Value {
+    if from.is_none() && to.is_none() {
+        return json!({ "match_all": {} });
+    }
+    let mut range = serde_json::Map::new();
+    if let Some(from) = from {
+        range.insert("gte".to_string(), json!(from));
+    }
+    if let Some(to) = to {
+        range.insert("lte".to_string(), json!(to));
+    }
+    json!({ "range": { "starts_at": range } })
+}
+
+/// The `match_stats` query behind [`user_records`]. One request: `recent_ext`
+/// ignores `from`/`to`; `scoped` applies them and splits by kind, summing
+/// this player's own `played`/`won`/`drawn`/`lost` columns — each already
+/// 0/1 per row, so a `sum` per kind is the per-kind count.
+pub fn user_records_query(
+    user_id: &str,
+    sport: &str,
+    from: Option<&str>,
+    to: Option<&str>,
+    now: &str,
+) -> Value {
+    let scoped_filter = starts_at_range(from, to);
     json!({
         "size": 0,
         "track_total_hits": false,
@@ -80,7 +98,6 @@ pub fn user_records_query(user_id: &str, sport: &str, year: Option<i32>, now: &s
             { "term": { "sport": sport } }
         ] } },
         "aggs": {
-            "years": { "terms": { "field": "year", "size": 200, "order": { "_key": "desc" } } },
             "recent_ext": { "filter": { "bool": {
                 "filter": [{ "range": { "starts_at": { "gte": format!("{now}||-365d"), "lte": now } } }],
                 "must_not": [{ "term": { "kind": "squad" } }]
@@ -105,11 +122,6 @@ pub fn user_records_query(user_id: &str, sport: &str, year: Option<i32>, now: &s
 pub fn parse_user_records(resp: &Value) -> UserRecords {
     let aggs = &resp["aggregations"];
     let mut out = UserRecords {
-        years: buckets(&aggs["years"])
-            .iter()
-            .filter_map(|b| b["key"].as_i64())
-            .map(|y| y as i32)
-            .collect(),
         ext_last_12_months: count(&aggs["recent_ext"]["doc_count"]),
         ..Default::default()
     };
@@ -136,19 +148,21 @@ pub fn parse_user_records(resp: &Value) -> UserRecords {
     out
 }
 
-/// A player's record in `sport`, per kind. `year` limits the per-kind counts
-/// to one year; `years` and `ext_last_12_months` always cover everything.
+/// A player's record in `sport`, per kind. `from`/`to` (both inclusive, both
+/// optional) limit the per-kind counts to a UTC `starts_at` range;
+/// `ext_last_12_months` always covers everything.
 pub async fn user_records(
     os: &OpenSearchClient,
     user_id: &str,
     sport: &str,
-    year: Option<i32>,
+    from: Option<&str>,
+    to: Option<&str>,
     now: &str,
 ) -> OpenSearchResult<UserRecords> {
     let resp = os
         .search(
             &MATCH_STATS.alias(os.prefix()),
-            user_records_query(user_id, sport, year, now),
+            user_records_query(user_id, sport, from, to, now),
         )
         .await?;
     Ok(parse_user_records(&resp))
@@ -429,7 +443,6 @@ mod tests {
     #[test]
     fn records_split_by_kind_and_sum_into_ext_with_squad_keeping_its_own_wdl() {
         let resp = json!({ "aggregations": {
-            "years": { "buckets": [{ "key": 2026, "doc_count": 9 }, { "key": 2025, "doc_count": 3 }] },
             "recent_ext": { "doc_count": 7 },
             "scoped": { "doc_count": 12, "by_kind": { "buckets": [
                 kind_bucket("league", 5, 3, 1, 1),
@@ -438,7 +451,6 @@ mod tests {
             ] } }
         } });
         let r = parse_user_records(&resp);
-        assert_eq!(r.years, vec![2026, 2025]);
         assert_eq!(r.ext_last_12_months, 7);
         assert_eq!(
             r.league,
@@ -464,18 +476,27 @@ mod tests {
     }
 
     #[test]
-    fn records_query_applies_year_only_to_the_scoped_counts() {
-        let q = user_records_query("u1", "football", Some(2025), "2026-11-15T00:00:00Z");
+    fn records_query_applies_the_date_range_only_to_the_scoped_counts() {
+        let q = user_records_query(
+            "u1",
+            "football",
+            Some("2025-01-01T00:00:00Z"),
+            Some("2025-12-31T23:59:59Z"),
+            "2026-11-15T00:00:00Z",
+        );
         assert_eq!(
             q["aggs"]["scoped"]["filter"],
-            json!({ "term": { "year": 2025 } })
+            json!({ "range": { "starts_at": {
+                "gte": "2025-01-01T00:00:00Z",
+                "lte": "2025-12-31T23:59:59Z"
+            } } })
         );
         let top = q["query"]["bool"]["filter"].to_string();
         assert!(
-            !top.contains("year"),
-            "the year must not filter the whole query"
+            !top.contains("starts_at"),
+            "the date range must not filter the whole query"
         );
-        let q = user_records_query("u1", "football", None, "2026-11-15T00:00:00Z");
+        let q = user_records_query("u1", "football", None, None, "2026-11-15T00:00:00Z");
         assert_eq!(q["aggs"]["scoped"]["filter"], json!({ "match_all": {} }));
     }
 

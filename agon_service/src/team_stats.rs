@@ -222,8 +222,7 @@ pub struct TeamSummary {
     /// aggregation to answer an add-members call.
     ///
     /// This response already requires OpenSearch, so it is the one place
-    /// the field is free. `years` a row below is the same pattern: the
-    /// picker's options, returned with the thing being picked.
+    /// the field is free.
     ///
     /// The limit of that reasoning is worth stating, because it is where
     /// this stops being the right answer. Nothing here helps a *list* of
@@ -233,11 +232,12 @@ pub struct TeamSummary {
     /// maintaining a sport set on the team record, the way it maintains
     /// `follower_count`.
     pub sports: Vec<MatchType>,
-    /// The year the records cover, or absent for all time.
-    pub year: Option<i32>,
-    /// Every year the team has a confirmed match in this sport, newest
-    /// first. Use it for a year picker. Not affected by `year`.
-    pub years: Vec<i32>,
+    /// Only matches starting at or after this UTC instant count towards
+    /// `record`/`league`/`cup`/`friendly`/`squad`, if given.
+    pub from: Option<chrono::DateTime<chrono::Utc>>,
+    /// Only matches starting at or before this UTC instant count towards
+    /// those same records, if given.
+    pub to: Option<chrono::DateTime<chrono::Utc>>,
     pub layout: TeamOverviewLayout,
     /// League + cup + friendly: everything against other teams.
     pub record: TeamRecord,
@@ -247,7 +247,7 @@ pub struct TeamSummary {
     pub squad: TeamSquadRecord,
     /// The last 10 confirmed results against other teams, newest first,
     /// each with its sport's own score. Form is the first 5. All time, not
-    /// affected by `year`.
+    /// affected by `from`/`to`.
     pub recent_results: Vec<TeamResultItem>,
     /// The current run of identical results. Absent before the first result.
     pub streak: Option<TeamStreak>,
@@ -294,7 +294,10 @@ pub struct TeamLeaderboard {
     pub sport: MatchType,
     pub scope: TeamLeaderboardScope,
     pub tournament_id: Option<String>,
-    pub year: Option<i32>,
+    /// Only matches starting at or after this UTC instant count, if given.
+    pub from: Option<chrono::DateTime<chrono::Utc>>,
+    /// Only matches starting at or before this UTC instant count, if given.
+    pub to: Option<chrono::DateTime<chrono::Utc>>,
     /// Most appearances first. Re-sort for other views; it's the whole slice.
     pub rows: Vec<TeamLeaderboardRow>,
 }
@@ -405,8 +408,8 @@ impl TeamStatsApi {
     ///
     /// Counts confirmed matches only. `record` covers league, cup and
     /// friendly matches; squad (in-house) games are counted separately in
-    /// `squad`. `year` limits the records to one year. `recent_results`,
-    /// `streak` and `next_match` are always current.
+    /// `squad`. `from`/`to` bound the records to a `starts_at` range.
+    /// `recent_results`, `streak` and `next_match` are always current.
     ///
     /// `sport` is optional because a client has no way to know what to ask
     /// for: nothing on `Team` says which sports it plays. Omit it and this
@@ -422,8 +425,10 @@ impl TeamStatsApi {
         Path(team_id): Path<String>,
         /// The sport to summarise. Omit for the team's most-played.
         Query(sport): Query<Option<MatchType>>,
-        /// Limit the records to this year. Omit for all time.
-        Query(year): Query<Option<i32>>,
+        /// Only matches starting at or after this time. Omit for all time.
+        Query(from): Query<Option<chrono::DateTime<chrono::Utc>>>,
+        /// Only matches starting at or before this time. Omit for all time.
+        Query(to): Query<Option<chrono::DateTime<chrono::Utc>>>,
     ) -> Result<TeamSummaryResponse> {
         require_uid(dao, &jwt).await?;
         let os = store(stats)?;
@@ -460,8 +465,10 @@ impl TeamStatsApi {
             }
         };
         let tag = match_type_tag(&sport);
+        let from_str = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        let to_str = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         let (records, recent, next, fetched_sports) = tokio::try_join!(
-            ts::team_records(os, &team_id, tag, year, &now),
+            ts::team_records(os, &team_id, tag, from_str.as_deref(), to_str.as_deref(), &now),
             ts::recent_results(os, &team_id, tag, RECENT_RESULTS),
             ts::next_match(os, &team_id, tag, &now),
             async {
@@ -497,8 +504,8 @@ impl TeamStatsApi {
             team_id,
             sport,
             sports,
-            year,
-            years: records.years,
+            from,
+            to,
             layout: layout(records.ext_last_12_months),
             record: TeamRecord::new(records.ext),
             league: TeamRecord::new(records.league),
@@ -534,8 +541,10 @@ impl TeamStatsApi {
         Query(scope): Query<Option<TeamLeaderboardScope>>,
         /// Only this tournament. Overrides `scope`.
         Query(tournament_id): Query<Option<String>>,
-        /// Only this year. Omit for all time.
-        Query(year): Query<Option<i32>>,
+        /// Only matches starting at or after this time. Omit for all time.
+        Query(from): Query<Option<chrono::DateTime<chrono::Utc>>>,
+        /// Only matches starting at or before this time. Omit for all time.
+        Query(to): Query<Option<chrono::DateTime<chrono::Utc>>>,
     ) -> Result<TeamLeaderboardResponse> {
         let uid = require_uid(dao, &jwt).await?;
         let os = store(stats)?;
@@ -550,12 +559,15 @@ impl TeamStatsApi {
             )));
         }
         let scope = scope.unwrap_or(TeamLeaderboardScope::All);
+        let from_str = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        let to_str = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         let rows = ts::leaderboard(
             os,
             &team_id,
             match_type_tag(&sport),
             &scope_of(scope, tournament_id.as_deref()),
-            year,
+            from_str.as_deref(),
+            to_str.as_deref(),
         )
         .await
         .map_err(stats_internal)?;
@@ -597,7 +609,8 @@ impl TeamStatsApi {
                 sport,
                 scope,
                 tournament_id,
-                year,
+                from,
+                to,
                 rows,
             },
         )))

@@ -130,8 +130,8 @@ export function SportStatsPage() {
       ? {
           ...summary.stats.football,
           matches_played: stats.matches_played,
-          best_goals: summary.bests.football?.best_goals ?? null,
-          best_goal_contributions: summary.bests.football?.best_goal_contributions ?? null,
+          best_goals: summary.bests.football?.best_goals ?? undefined,
+          best_goal_contributions: summary.bests.football?.best_goal_contributions ?? undefined,
         }
       : undefined
   const Icon = sportIcon(matchType)
@@ -346,8 +346,8 @@ function cricketFigures(c: CricketCounters, bests: CricketBests | undefined, mat
     batting_average: c.dismissals > 0 ? c.runs / c.dismissals : null,
     strike_rate: c.balls_faced > 0 ? (c.runs / c.balls_faced) * 100 : null,
     economy: c.balls_bowled > 0 ? c.runs_conceded / (c.balls_bowled / 6) : null,
-    best_runs: bests?.best_runs ?? null,
-    best_bowling: bests?.best_bowling ?? null,
+    best_runs: bests?.best_runs ?? undefined,
+    best_bowling: bests?.best_bowling ?? undefined,
   }
 }
 

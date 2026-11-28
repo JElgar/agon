@@ -1,23 +1,31 @@
-# OpenSearch: match, per-player stats and users store
+# OpenSearch: match, per-player stats, users and teams store
 
-**Status: synced, with four read endpoints.** The worker keeps OpenSearch in
+**Status: synced, with seven read endpoints.** The worker keeps OpenSearch in
 sync. `GET /teams/{id}/summary` and `GET /teams/{id}/leaderboard` read the
 match data (see [Reads](#reads)) — the UI doesn't call them yet; switch it
 over once the backfill has run. The whole admin panel's user resource —
 `GET /admin/stats` (total-users count) and `GET /admin/users` (search/browse)
-— reads the `users` index; Meilisearch's `users` index is no longer in the
-admin panel's path (the user-facing `GET /users/search` is separate and still
-on Meilisearch). DynamoDB is the source of truth throughout, and every index
+— reads the `users` index, and so does the user-facing `GET /users/search`. `GET /teams/search` reads the
+`teams` index.
+DynamoDB is the source of truth throughout, and every index
 here can be rebuilt from it at any time.
 
 ## What's stored
 
 | Index (read alias) | One document per | Used for |
 |---|---|---|
-| `matches` | match, any status: kind, tournament with round (and bracket slot for cups). Each side is nested: team, roster (account holders), outcome, its scoreline under `sides.result.<sport>` (football goals for/against, cricket runs and wickets for/against), and the sport's own counters under `sides.stats.<sport>` (its players' `match_stats.stats` summed; football's `clean_sheets` is the side's, once) | team records, scorelines for/against, recent results, head-to-head, match lists, per-side sport breakdowns (cricket wickets, football assists, ...) |
+| `matches` | match, any status: kind, tournament with round (and bracket slot for cups), whether it has an open-join policy (`open`) and currently has room for another individual arrival (`open_has_space`, same approximation as `agon_services_core::dao::open_join::open_has_space`). Each side is nested: team, roster (account holders), outcome, its scoreline under `sides.result.<sport>` (football goals for/against, cricket runs and wickets for/against), and the sport's own counters under `sides.stats.<sport>` (its players' `match_stats.stats` summed; football's `clean_sheets` is the side's, once) | team records, scorelines for/against, recent results, head-to-head, match lists, per-side sport breakdowns (cricket wickets, football assists, ...) |
 | `match_stats` | player per **confirmed** match: team, opponent teams, kind, tournament, round and series, sport, ranked, W/D/L, the sport's own counters under `stats.<sport>` | leaderboards, top performers, any per-player slice |
 | `users` | user: id, name (text), email (text), creation time, admin flag | the admin panel's total-users count and its user search/browse (`GET /admin/stats`, `GET /admin/users`, `agon_service/src/admin/mod.rs`) |
+| `teams` | searchable team: id, name (text), creation time. Tournament squad teams are never indexed | `GET /teams/search` (`agon_service/src/main.rs`) |
 
+- `open`/`open_has_space` and the roster/outcome id lists (`roster_ids`,
+  `winning_/losing_/drawing_participant_ids`) exist for `GET /matches`.
+  `roster_ids` holds every player id and user id on the roster whatever the
+  invitation status (so the `participant` filter finds a match by either id),
+  while `participant_ids` is only account holders who took a spot. The outcome
+  lists let a hit report whether the queried participant won, lost or drew
+  without a second lookup.
 - The document builders are in `agon_services_core/src/opensearch/docs.rs`, with their
   unit tests.
 - The mappings are in `agon_services_core/src/opensearch/schema.rs`.
@@ -64,7 +72,9 @@ counters, the handler skips the match without reading anything.
 
 The same handler also runs on every user `#PROFILE` write, rebuilding that
 user's `users` document (`agon_services_core::opensearch::sync_user`) — just
-an index, no player rows or stale-row cleanup to do.
+an index, no player rows or stale-row cleanup to do. A team's `#META` write
+rebuilds its `teams` document the same way (`sync_team`), removing it if the
+team is gone or is a tournament squad.
 
 A failure is logged (`opensearch: match/user sync failed`) and **not
 retried**: an outage mustn't hold up the stream, and `GET /admin/stats` and
@@ -74,12 +84,10 @@ repair. **Revisit this before the UI switches to the team-stats read
 endpoints:** a missed write would then show as a stale record until the next
 change to that match.
 
-The shadow write is on when `OPENSEARCH_URL` is set. Optional settings:
-`OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD` and `OPENSEARCH_INDEX_PREFIX`.
-`agon_service` needs this too now (not just `agon_worker`), since `GET
-/admin/stats` reads the `users` index directly — it reports 503 while
-`OPENSEARCH_URL` is unset, same convention as the other optional integrations
-(device pairing, YouTube).
+`OPENSEARCH_URL` is required by both `agon_worker` and `agon_service`: either
+refuses to start without a valid one (the worker also exits if an index can't
+be created). Optional settings: `OPENSEARCH_USERNAME`, `OPENSEARCH_PASSWORD`
+and `OPENSEARCH_INDEX_PREFIX`.
 
 ## Running it
 
@@ -134,11 +142,11 @@ agon_worker backfill-opensearch --match m_123 --match m_456   # repair specific 
 ```
 
 ```bash
-agon_worker backfill-opensearch --resume <cursor> --resume-users <cursor>   # continue from logged cursors
+agon_worker backfill-opensearch --resume <cursor> --resume-users <cursor> --resume-teams <cursor>   # continue from logged cursors
 ```
 
 Other flags:
-- `--concurrency N`: matches and users synced in parallel (each has its own pool). Default 8.
+- `--concurrency N`: matches, users and teams synced in parallel (each has its own pool). Default 8.
 - `--page-size N`: ids per page read from the entity index. Default 500.
 - `--no-swap`: fill the indices without moving the aliases.
 - `--delete-old`: after the swap, delete the superseded index versions.
@@ -147,14 +155,14 @@ Other flags:
 yet, since nothing has needed to repair one user's document in isolation.
 
 It needs only `AGON_TABLE_NAME`, AWS credentials and the `OPENSEARCH_*`
-variables, not the worker's SQS, Meilisearch or Temporal settings.
+variables, not the worker's SQS or Temporal settings.
 - **In the cluster:** run it as a one-off pod from the worker image, with the
   same `aws-credentials` secret and `OPENSEARCH_URL`.
 - **Locally:** `make backfill-opensearch-local` reads DynamoDB Local. Plain
   `cargo run -p agon_worker -- backfill-opensearch` reads whatever DynamoDB the
   `AWS_*` settings point at.
 
-It lists matches and users from the entity index (GSI4), not a table scan. On
+It lists matches, users and teams from the entity index (GSI4), not a table scan. On
 a table that predates the index, run the entity-index migration first
 (`claude/entity-index-migration`), or items without index keys are skipped.
 `--match` reads matches directly and doesn't need the index.
@@ -176,18 +184,23 @@ cluster in `tests/opensearch_team_stats.rs`. Callers never build query JSON.
 |---|---|---|
 | `GET /teams/{id}/summary?sport=&from=&to=` (`agon_service/src/team_stats.rs`) | `matches` | One aggregation for the record per kind (league, cup, friendly, plus `record` = all three, and squad games), each kind's `sides.result.<sport>` scoreline summed into `result` and `sides.stats.<sport>` counters into `stats` (bounded to `from`/`to` when given), and external matches in the last 12 months (picks `layout`: `standard` from 3, else `squad`). Two small searches for the last 10 results (`recent_results` and streak; each result's score is read from DynamoDB in its sport's own shape, as on the feed) and the next scheduled match |
 | `GET /teams/{id}/leaderboard?sport=&scope=&tournament_id=&from=&to=` (`agon_service/src/team_stats.rs`) | `match_stats` | A `terms` aggregation per player summing W/D/L and the sport's `stats.<sport>` counters. Names and avatars from `batch_get_users`, and `is_member` from the member list (non-members are ringers) |
+| `GET /matches?q=&participant=&team_id=&team_match=&match_type=&status=&open=&open_has_space=&kind=&tournament_id=&from=&to=&sort=&cursor=&limit=` (`agon_service/src/main.rs`) | `matches` | One filtered search (`agon_services_core::opensearch::matches::search_query`). `q` is a typo-tolerant name match: `bool_prefix` with `fuzziness: AUTO` (every word but the last is fuzzy, the last is a prefix) OR'd with a plain fuzzy `match` (a typo in a fully typed last word). `participant` is a term on `roster_ids`; `team_id` is a `terms` filter, or one `term` per team with `team_match=all` (head-to-head); `from`/`to` bound `starts_at`; newest first unless `sort=asc`, with `match_id` as the tie-break. Reads back only the ids (and, with `participant`, the outcome lists); the matches are hydrated from DynamoDB. Offset pagination. |
+| `GET /teams/{id}/head-to-head/{other_id}?sport=` (`agon_service/src/team_stats.rs`) | `matches` | One aggregation over confirmed, non-squad matches in the sport with both teams in `team_ids`: a nested aggregation on the first team's side gives W/D/L, its `result.<sport>` scoreline and `stats.<sport>` counters (the same `TeamRecord` as the summary). The meetings themselves are `GET /matches?team_id=<a>&team_id=<b>&team_match=all` |
 | `GET /users/{id}/summary?sport=&from=&to=` (`agon_service/src/user_stats.rs`) | `match_stats` | A player's own record per kind, summed straight off `match_stats` (one row per confirmed match for that player already) — no nested aggregation needed, unlike the team version. `matches` is used only for the next scheduled match |
-| `GET /admin/users?q=&cursor=&limit=` (`agon_service/src/admin/mod.rs`) | `users` | A `multi_match` over `name`/`email` (prefix on the last term, `bool_prefix`), or `match_all` for an empty `q`, sorted newest-first; offset pagination like the old Meilisearch-backed version |
+| `GET /users/search?q=` (`agon_service/src/main.rs`) | `users` | The same typo-tolerant prefix query as the match search (`opensearch::text::typo_tolerant_prefix`), over `name` only (never `email`), then profiles hydrated from DynamoDB. One page at the default limit |
+| `GET /teams/search?q=&cursor=&limit=` (`agon_service/src/main.rs`) | `teams` | The same typo-tolerant prefix query over `name`, then team rows hydrated from DynamoDB. Offset cursor |
+| `GET /admin/users?q=&cursor=&limit=` (`agon_service/src/admin/mod.rs`) | `users` | The same typo-tolerant prefix query over `name`/`email`, or `match_all` for an empty `q`, sorted newest-first |
 | `GET /admin/stats` (`agon_service/src/admin/mod.rs`) | `users` | An exact `_count` for the total-users figure |
 
 Only confirmed matches count. Squad games are left out of a team's `record`,
-form and last 10, but count on the leaderboard's `all` scope. For a player's
-own summary, squad games keep a real W/D/L (they were only ever on one of the
-two sides), but are still kept out of `record`/form/last10, same convention
-as the team version. There's no per-player leaderboard — a leaderboard is
-inherently team-scoped — and no personal goals-for/against or clean sheets,
-since those are side-level, not individually attributable. The API pod gets
-`OPENSEARCH_URL` like the worker; without it every one of these answers 503.
+form, last 10 and head-to-head, but count on the leaderboard's `all` scope.
+For a player's own summary, squad games keep a real W/D/L (they were
+only ever on one of the two sides), but are still kept out of
+`record`/form/last10, same convention as the team version. There's no
+per-player leaderboard — a leaderboard is inherently team-scoped — and no
+personal goals-for/against or clean sheets, since those are side-level, not
+individually attributable. The API pod gets
+`OPENSEARCH_URL` like the worker.
 
 ## Changing the schema
 
@@ -225,6 +238,9 @@ make test-opensearch-local
 - `opensearch_roundtrip` needs only OpenSearch. It creates prefixed indices,
   writes a friendly and a squad game, runs a leaderboard aggregation and a
   nested team-record aggregation, and cleans up.
+- `opensearch_team_stats` needs only OpenSearch. It indexes one team's
+  history and runs every `team_stats` read against it: records, recent
+  results, next match, leaderboards and head-to-head from both sides.
 - `opensearch_dynamodb_sync` also needs DynamoDB Local. It writes a confirmed
   match through the DAO and runs `sync_match` three times: once to index it,
   again after a player leaves (their row must go), and again after the match

@@ -271,7 +271,7 @@ impl UserStatsApi {
         Query(to): Query<Option<chrono::DateTime<chrono::Utc>>>,
     ) -> Result<UserSummaryResponse> {
         require_uid(dao, &jwt).await?;
-        let os = store(stats)?;
+        let os = store(stats);
         if dao
             .get_user(&user_id)
             .await

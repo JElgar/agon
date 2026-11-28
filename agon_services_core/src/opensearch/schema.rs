@@ -36,8 +36,8 @@ impl IndexDef {
 }
 
 /// Every index the worker keeps in sync, in creation order.
-pub fn all_indices() -> [IndexDef; 3] {
-    [MATCHES, MATCH_STATS, USERS]
+pub fn all_indices() -> [IndexDef; 4] {
+    [MATCHES, MATCH_STATS, USERS, TEAMS]
 }
 
 /// Single node: one shard (exact aggregations) and no replicas (there's nowhere
@@ -53,7 +53,7 @@ fn settings() -> Value {
 /// One document per match. See [`crate::opensearch::docs::MatchDoc`].
 pub const MATCHES: IndexDef = IndexDef {
     name: "matches",
-    version: 3,
+    version: 4,
     body: matches_body,
 };
 
@@ -77,8 +77,14 @@ fn matches_body() -> Value {
                 "year": { "type": "integer" },
                 "team_ids": { "type": "keyword" },
                 "participant_ids": { "type": "keyword" },
+                "roster_ids": { "type": "keyword" },
+                "winning_participant_ids": { "type": "keyword" },
+                "losing_participant_ids": { "type": "keyword" },
+                "drawing_participant_ids": { "type": "keyword" },
                 "confirmed": { "type": "boolean" },
                 "winner_side_id": { "type": "keyword" },
+                "open": { "type": "boolean" },
+                "open_has_space": { "type": "boolean" },
                 "sides": {
                     "type": "nested",
                     "properties": {
@@ -164,9 +170,8 @@ fn per_sport_mapping(sports: Vec<(&'static str, &'static [&'static str])>) -> Va
 }
 
 /// One document per user. See [`crate::opensearch::docs::UserDoc`]. Backs
-/// the admin panel's "total users" count and its `GET /admin/users`
-/// search/browse (`agon_services_core::opensearch::users`) — the admin
-/// panel reads only this, not Meilisearch. `name`/`email` are analyzed text
+/// `GET /users/search`, the admin panel's "total users" count and its
+/// `GET /admin/users` search/browse (`agon_services_core::opensearch::users`). `name`/`email` are analyzed text
 /// (not just keyword) so a `multi_match` can match a search term as a
 /// prefix against either.
 pub const USERS: IndexDef = IndexDef {
@@ -192,15 +197,39 @@ fn users_body() -> Value {
     })
 }
 
+/// One document per searchable team. See [`crate::opensearch::docs::TeamDoc`].
+/// Backs `GET /teams/search`. A tournament's squad teams are never indexed.
+pub const TEAMS: IndexDef = IndexDef {
+    name: "teams",
+    version: 1,
+    body: teams_body,
+};
+
+fn teams_body() -> Value {
+    json!({
+        "settings": settings(),
+        "mappings": {
+            "dynamic": "strict",
+            "properties": {
+                "team_id": { "type": "keyword" },
+                "name": { "type": "text", "fields": { "raw": { "type": "keyword", "ignore_above": 256 } } },
+                "created_at": { "type": "date" },
+                "indexed_at": { "type": "date" }
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn physical_and_alias_names_include_prefix_and_version() {
-        assert_eq!(MATCHES.physical(""), "matches_v3");
+        assert_eq!(MATCHES.physical(""), "matches_v4");
         assert_eq!(MATCHES.alias("staging_"), "staging_matches");
         assert_eq!(MATCH_STATS.physical("x_"), "x_match_stats_v3");
+        assert_eq!(TEAMS.physical(""), "teams_v1");
     }
 
     #[test]

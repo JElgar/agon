@@ -41,6 +41,10 @@ fn backfill_status_from_run(run: Option<backfill::BackfillRun>) -> models::Backf
             users_indexed: 0,
             users_removed: 0,
             users_failed: 0,
+            team_pages: 0,
+            teams_indexed: 0,
+            teams_removed: 0,
+            teams_failed: 0,
             error: None,
         };
     };
@@ -64,6 +68,10 @@ fn backfill_status_from_run(run: Option<backfill::BackfillRun>) -> models::Backf
         users_indexed: run.progress.users_indexed,
         users_removed: run.progress.users_removed,
         users_failed: run.progress.users_failed,
+        team_pages: run.progress.team_pages,
+        teams_indexed: run.progress.teams_indexed,
+        teams_removed: run.progress.teams_removed,
+        teams_failed: run.progress.teams_failed,
         error,
     }
 }
@@ -119,10 +127,6 @@ fn admin_user_from_record(record: &dao::records::UserRecord) -> models::User {
 enum GetStatsResponse {
     #[oai(status = 200)]
     Stats(Json<models::Stats>),
-
-    /// `OPENSEARCH_URL` isn't set on this deployment.
-    #[oai(status = 503)]
-    NotConfigured(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -133,10 +137,6 @@ enum ListUsersResponse {
     /// The `cursor` query parameter isn't a valid offset.
     #[oai(status = 400)]
     ValidationError(PlainText<String>),
-
-    /// `OPENSEARCH_URL` isn't set on this deployment.
-    #[oai(status = 503)]
-    NotConfigured(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -147,10 +147,6 @@ enum ListMatchesResponse {
     /// The `cursor` query parameter isn't a valid offset.
     #[oai(status = 400)]
     ValidationError(PlainText<String>),
-
-    /// `OPENSEARCH_URL` isn't set on this deployment.
-    #[oai(status = 503)]
-    NotConfigured(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -180,7 +176,7 @@ enum StartBackfillResponse {
     #[oai(status = 409)]
     AlreadyRunning(PlainText<String>),
 
-    /// `OPENSEARCH_URL` isn't set on this deployment.
+    /// Temporal isn't reachable on this deployment.
     #[oai(status = 503)]
     NotConfigured(PlainText<String>),
 }
@@ -194,22 +190,15 @@ enum GetBackfillStatusResponse {
 #[OpenApi]
 impl AdminApi {
     /// Admin panel: usage aggregates shown at the top of each resource page.
-    /// Reads the `users`/`matches` OpenSearch indices, not Meilisearch: an
-    /// exact document count via OpenSearch's own `_count` endpoint, not
-    /// coupled to Meilisearch's stats response shape (which varies enough
-    /// across versions to break a naive count). `GET /admin/users` and `GET
-    /// /admin/matches` below read the same indices too; the user-facing
-    /// search endpoints are separate and still on Meilisearch.
+    /// Reads the `users`/`matches` OpenSearch indices: an exact document
+    /// count via OpenSearch's own `_count` endpoint. `GET /admin/users` and
+    /// `GET /admin/matches` below read the same indices too.
     #[oai(path = "/admin/stats", method = "get")]
     async fn get_stats(
         &self,
         Data(stats): Data<&crate::team_stats::StatsStore>,
     ) -> Result<GetStatsResponse> {
-        let Some(os) = &stats.0 else {
-            return Ok(GetStatsResponse::NotConfigured(PlainText(
-                "stats are not configured on this deployment (OPENSEARCH_URL is unset)".into(),
-            )));
-        };
+        let os = &stats.0;
         let total_users = os
             .count(&agon_services_core::opensearch::USERS.alias(os.prefix()))
             .await
@@ -248,11 +237,7 @@ impl AdminApi {
         Query(cursor): Query<Option<String>>,
         Query(limit): Query<Option<u32>>,
     ) -> Result<ListMatchesResponse> {
-        let Some(os) = &stats.0 else {
-            return Ok(ListMatchesResponse::NotConfigured(PlainText(
-                "stats are not configured on this deployment (OPENSEARCH_URL is unset)".into(),
-            )));
-        };
+        let os = &stats.0;
         let offset = match search_offset(cursor.as_deref()) {
             Ok(o) => o,
             Err(()) => {
@@ -262,21 +247,23 @@ impl AdminApi {
             }
         };
         let limit = page_limit(limit);
-        let sport = sport.as_ref().map(crate::mapping::match_type_tag);
+        let sports: Vec<&str> = sport.iter().map(crate::mapping::match_type_tag).collect();
         let status = status.as_ref().map(crate::mapping::match_status_str);
         let from = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         let to = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         let filters = agon_services_core::opensearch::matches::MatchFilters {
             q: query.as_deref(),
-            sport,
+            sports: &sports,
             status,
             from: from.as_deref(),
             to: to.as_deref(),
+            ..Default::default()
         };
-        let (rows, total) =
+        let (hits, total) =
             agon_services_core::opensearch::matches::search_matches(os, filters, offset, limit)
                 .await
                 .map_err(opensearch_internal)?;
+        let rows: Vec<_> = hits.into_iter().map(|h| h.row).collect();
 
         let consumed = offset.saturating_add(rows.len() as u32);
         let next_offset = ((consumed as u64) < total).then_some(consumed);
@@ -288,7 +275,7 @@ impl AdminApi {
 
     /// Admin panel: list/search every user, full account detail. Reads the
     /// `users` OpenSearch index (`agon_services_core::opensearch::users`),
-    /// not Meilisearch — an empty `q` browses everyone, newest first.
+    /// an empty `q` browses everyone, newest first.
     /// Series/teams get their own `/admin/...` list endpoints as those
     /// resources are added to the panel.
     #[oai(path = "/admin/users", method = "get")]
@@ -303,11 +290,7 @@ impl AdminApi {
         Query(cursor): Query<Option<String>>,
         Query(limit): Query<Option<u32>>,
     ) -> Result<ListUsersResponse> {
-        let Some(os) = &stats.0 else {
-            return Ok(ListUsersResponse::NotConfigured(PlainText(
-                "stats are not configured on this deployment (OPENSEARCH_URL is unset)".into(),
-            )));
-        };
+        let os = &stats.0;
         let offset = match search_offset(cursor.as_deref()) {
             Ok(o) => o,
             Err(()) => {
@@ -317,10 +300,15 @@ impl AdminApi {
             }
         };
         let limit = page_limit(limit);
-        let (ids, total) =
-            agon_services_core::opensearch::search_users(os, query.as_deref(), offset, limit)
-                .await
-                .map_err(opensearch_internal)?;
+        let (ids, total) = agon_services_core::opensearch::search_users(
+            os,
+            query.as_deref(),
+            agon_services_core::opensearch::UserSearchFields::NameAndEmail,
+            offset,
+            limit,
+        )
+        .await
+        .map_err(opensearch_internal)?;
 
         let records = dao.batch_get_users(&ids).await.map_err(dao_internal)?;
         let items = ids
@@ -409,15 +397,9 @@ impl AdminApi {
     #[oai(path = "/admin/opensearch/backfill", method = "post")]
     async fn start_opensearch_backfill(
         &self,
-        Data(stats): Data<&crate::team_stats::StatsStore>,
         Data(temporal): Data<&Option<BackfillClient>>,
         input: Json<models::StartBackfillInput>,
     ) -> Result<StartBackfillResponse> {
-        if stats.0.is_none() {
-            return Ok(StartBackfillResponse::NotConfigured(PlainText(
-                "stats are not configured on this deployment (OPENSEARCH_URL is unset)".into(),
-            )));
-        }
         let Some(temporal) = temporal else {
             return Ok(StartBackfillResponse::NotConfigured(PlainText(
                 "Temporal is not reachable on this deployment".into(),

@@ -1830,7 +1830,7 @@ struct FeedPage {
 }
 
 /// A queried `participant`'s result in a match — resolved from the search
-/// index's outcome buckets (see `agon_services_core::search::SearchClient::search_matches`),
+/// index's outcome buckets (see `agon_services_core::opensearch::matches::search_matches`),
 /// no extra lookup.
 #[derive(Enum)]
 #[oai(rename_all = "snake_case")]
@@ -3745,29 +3745,29 @@ impl Api {
     async fn search_users(
         &self,
         Data(dao): Data<&dao::Dao>,
-        Data(search): Data<&agon_services_core::search::SearchClient>,
+        Data(stats): Data<&crate::team_stats::StatsStore>,
         AuthSchema(jwt_data): AuthSchema,
         #[oai(name = "q")] Query(query): Query<String>,
     ) -> Result<SearchUsersResponse> {
         let uid = self.require_uid(dao, &jwt_data).await?;
         info!("Searching users with query: {}", query);
 
-        // Search the users index for matching ids, then hydrate full profiles
-        // from DynamoDB (the index stores only id/name). This response is a plain
-        // list (no cursor), so we return one page at the default limit.
-        let q = agon_services_core::search::SearchQuery {
-            q: query,
-            limit: page_limit(None),
-            ..Default::default()
-        };
-        let hits = search
-            .search(agon_services_core::search::Index::Users, &q)
-            .await
-            .map_err(search_internal)?;
+        // Search the OpenSearch users index by name for matching ids, then
+        // hydrate full profiles from DynamoDB (the index stores only a few
+        // fields). This response is a plain list (no cursor), so we return one
+        // page at the default limit. Never matches on email.
+        let os = crate::team_stats::store(stats);
+        let (ids, _total) = agon_services_core::opensearch::search_users(
+            os,
+            Some(&query),
+            agon_services_core::opensearch::UserSearchFields::Name,
+            0,
+            page_limit(None),
+        )
+        .await
+        .map_err(opensearch_internal)?;
 
-        let profiles = self
-            .hydrate_user_profiles(dao, &hits.ids, Some(&uid))
-            .await?;
+        let profiles = self.hydrate_user_profiles(dao, &ids, Some(&uid)).await?;
         Ok(SearchUsersResponse::Users(Json(profiles)))
     }
 
@@ -3977,7 +3977,7 @@ impl Api {
     async fn list_matches(
         &self,
         Data(dao): Data<&dao::Dao>,
-        Data(search): Data<&agon_services_core::search::SearchClient>,
+        Data(stats): Data<&crate::team_stats::StatsStore>,
         Data(assets): Data<&Assets>,
         AuthSchema(jwt_data): AuthSchema,
         /// Free-text query over match name / participants.
@@ -4018,6 +4018,11 @@ impl Api {
         /// open_has_space`'s doc comment on what this approximates. Ignored
         /// (not applied) unless `open` is also `true`.
         Query(open_has_space): Query<Option<bool>>,
+        /// Only matches of this kind (a team's friendlies, league fixtures,
+        /// squad games, ...).
+        Query(kind): Query<Option<crate::team_stats::TeamMatchKind>>,
+        /// Only matches in this tournament (a league season or a cup).
+        Query(tournament_id): Query<Option<String>>,
         /// Only matches at or after this time (inclusive).
         Query(from): Query<Option<chrono::DateTime<chrono::Utc>>>,
         /// Only matches at or before this time (inclusive).
@@ -4038,7 +4043,7 @@ impl Api {
             .require_uid_scoped(dao, &jwt_data, SCOPE_LIVE_SCORING)
             .await?;
 
-        // Match discovery is served by the search index (Meilisearch), NOT
+        // Match discovery is served by the OpenSearch `matches` index, NOT
         // DynamoDB — it supports arbitrary combinations of text / participant /
         // team / sport / date-range with date sorting. This is distinct from
         // GET /feed (the caller's social feed). Powers the profile "recent
@@ -4062,81 +4067,40 @@ impl Api {
             }
         };
 
-        // Build the Meilisearch filter from the supplied facets. The date range
-        // filters on `starts_at_ts` (a numeric Unix timestamp), because
-        // Meilisearch's `>=` / `<=` operators are numeric-only — they can't
-        // compare the ISO-8601 `starts_at` string (that raised
-        // `invalid_search_filter: invalid float literal`).
-        let mut clauses: Vec<String> = Vec::new();
-        if !match_types.is_empty() {
-            // Same OR-join pattern as `team_ids` below: any one of the
-            // requested sports matches.
-            let sport_clause = match_types
-                .iter()
-                .map(|mt| format!("sport = \"{}\"", match_type_tag(mt)))
-                .collect::<Vec<_>>()
-                .join(" OR ");
-            clauses.push(format!("({sport_clause})"));
-        }
-        if let Some(s) = &status {
-            clauses.push(format!("status = \"{}\"", match_status_str(s)));
-        }
-        if let Some(p) = &participant {
-            clauses.push(format!("participant_ids = \"{p}\""));
-        }
-        if !team_ids.is_empty() {
-            // `team_ids` is a filterable array attribute, so each `team_ids =
-            // "<id>"` clause independently asks "does this match's team_ids
-            // array contain <id>". ANDing several such clauses together
-            // therefore requires the array to contain *every* id — exactly
-            // head-to-head ("both these teams played in this match") — while
-            // ORing requires just one — "either of these teams played".
-            let op = match team_match {
-                Some(TeamMatchMode::All) => "AND",
-                Some(TeamMatchMode::Any) | None => "OR",
-            };
-            let team_clause = team_ids
-                .iter()
-                .map(|t| format!("team_ids = \"{t}\""))
-                .collect::<Vec<_>>()
-                .join(&format!(" {op} "));
-            // Parenthesize so this doesn't interact with the top-level `AND`
-            // joining it to the other facets below.
-            clauses.push(format!("({team_clause})"));
-        }
-        if let Some(from) = from {
-            clauses.push(format!("starts_at_ts >= {}", from.timestamp()));
-        }
-        if let Some(to) = to {
-            clauses.push(format!("starts_at_ts <= {}", to.timestamp()));
-        }
-        if let Some(open) = open {
-            clauses.push(format!("open = {open}"));
-            if open && open_has_space == Some(true) {
-                clauses.push("open_has_space = true".to_string());
-            }
-        }
-        let filter = (!clauses.is_empty()).then(|| clauses.join(" AND "));
-
-        let sort_dir = match sort {
-            Some(SortOrder::Asc) => "asc",
-            Some(SortOrder::Desc) | None => "desc",
+        let os = crate::team_stats::store(stats);
+        let from = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        let to = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        let sports: Vec<&str> = match_types.iter().map(match_type_tag).collect();
+        let team_id_refs: Vec<&str> = team_ids.iter().map(String::as_str).collect();
+        let status_tag = status.as_ref().map(match_status_str);
+        let filters = agon_services_core::opensearch::matches::MatchFilters {
+            q: query.as_deref(),
+            sports: &sports,
+            status: status_tag,
+            from: from.as_deref(),
+            to: to.as_deref(),
+            participant: participant.as_deref(),
+            team_ids: &team_id_refs,
+            all_teams: matches!(team_match, Some(TeamMatchMode::All)),
+            kind: kind.map(crate::team_stats::kind_tag),
+            tournament_id: tournament_id.as_deref(),
+            open,
+            open_has_space: open_has_space == Some(true),
+            ascending: matches!(sort, Some(SortOrder::Asc)),
         };
-        let q = agon_services_core::search::SearchQuery {
-            q: query.unwrap_or_default(),
-            filter,
-            sort: vec![format!("starts_at_ts:{sort_dir}")],
+        // `participant` doubles as the outcome subject: the same id scoping
+        // the filter is who each hit's won/lost/draw is resolved for.
+        let (hits, total) = agon_services_core::opensearch::matches::search_matches(
+            os,
+            filters,
             offset,
-            limit: page_limit(limit),
-        };
-        // `participant` doubles as the outcome subject: the same id already
-        // scoping the filter is who `search_matches` resolves won/lost/draw
-        // for, off the same hit — no second lookup.
-        let hits = search
-            .search_matches(&q, participant.as_deref())
-            .await
-            .map_err(search_internal)?;
-        let match_ids: Vec<String> = hits.items.iter().map(|h| h.id.clone()).collect();
+            page_limit(limit),
+        )
+        .await
+        .map_err(opensearch_internal)?;
+        let consumed = offset.saturating_add(hits.len() as u32);
+        let next_offset = ((consumed as u64) < total).then_some(consumed);
+        let match_ids: Vec<String> = hits.iter().map(|h| h.row.match_id.clone()).collect();
 
         // Hydrate each match's meta + sides (never players — search results
         // don't render the full roster, see `SearchMatch`) and this caller's
@@ -4169,10 +4133,10 @@ impl Api {
         let tournaments =
             tournaments_for_matches(dao, summaries.values().map(|s| &s.match_)).await?;
 
-        let mut items: Vec<SearchMatch> = Vec::with_capacity(hits.items.len());
-        for hit in &hits.items {
-            if let Some(summary) = summaries.get(&hit.id) {
-                let i_liked = liked.contains(&hit.id);
+        let mut items: Vec<SearchMatch> = Vec::with_capacity(hits.len());
+        for hit in &hits {
+            if let Some(summary) = summaries.get(&hit.row.match_id) {
+                let i_liked = liked.contains(&hit.row.match_id);
                 let mut m = search_match_from_records(
                     &summary.match_,
                     &summary.sides,
@@ -4200,7 +4164,7 @@ impl Api {
 
         Ok(ListMatchesResponse::Matches(Json(MatchPage {
             items,
-            next_cursor: search_cursor(hits.next_offset),
+            next_cursor: search_cursor(next_offset),
         })))
     }
 
@@ -8725,7 +8689,7 @@ impl Api {
     async fn search_teams(
         &self,
         Data(dao): Data<&dao::Dao>,
-        Data(search): Data<&agon_services_core::search::SearchClient>,
+        Data(stats): Data<&crate::team_stats::StatsStore>,
         AuthSchema(_jwt_data): AuthSchema,
         #[oai(name = "q")] Query(query): Query<String>,
         /// Opaque cursor from the previous page's `next_cursor`.
@@ -8744,29 +8708,27 @@ impl Api {
                 })));
             }
         };
-        let q = agon_services_core::search::SearchQuery {
-            q: query,
-            offset,
-            limit: page_limit(limit),
-            ..Default::default()
-        };
-        let hits = search
-            .search(agon_services_core::search::Index::Teams, &q)
-            .await
-            .map_err(search_internal)?;
+        let limit = page_limit(limit);
+        let os = crate::team_stats::store(stats);
+        let (ids, total) =
+            agon_services_core::opensearch::search_teams(os, Some(&query), offset, limit)
+                .await
+                .map_err(opensearch_internal)?;
+        let consumed = offset.saturating_add(ids.len() as u32);
+        let next_offset = (u64::from(consumed) < total && !ids.is_empty()).then_some(consumed);
 
         // Hydrate team meta (name + follower count) for each hit. Being able to
         // find a team via search doesn't imply the caller follows it.
         // TODO: BatchGet these (N+1 for now).
-        let mut items = Vec::with_capacity(hits.ids.len());
-        for id in &hits.ids {
+        let mut items = Vec::with_capacity(ids.len());
+        for id in &ids {
             if let Some(team) = dao.get_team_meta(id).await.map_err(dao_internal)? {
                 items.push(team_list_item_from_record(&team, false));
             }
         }
         Ok(ListTeamsResponse::Teams(Json(TeamPage {
             items,
-            next_cursor: search_cursor(hits.next_offset),
+            next_cursor: search_cursor(next_offset),
         })))
     }
 
@@ -13808,7 +13770,7 @@ fn feed_page_limit(limit: Option<u32>) -> u32 {
 }
 
 /// Decode a search-endpoint cursor into a zero-based offset. Search pagination
-/// is offset-based (Meilisearch), so unlike the DynamoDB `LastEvaluatedKey`
+/// is offset-based, so unlike the DynamoDB `LastEvaluatedKey`
 /// cursors elsewhere, the cursor is simply the stringified next offset. An
 /// absent cursor means the first page; a malformed one is an error the caller
 /// surfaces as a 400.
@@ -13825,14 +13787,8 @@ fn search_cursor(next_offset: Option<u32>) -> Option<String> {
     next_offset.map(|o| o.to_string())
 }
 
-/// Map an `agon_services_core` search error to a 500 (an index outage is our problem, not
-/// the client's).
-fn search_internal(err: agon_services_core::error::SearchError) -> poem::Error {
-    error!("search error: {err}");
-    poem::Error::from_status(StatusCode::INTERNAL_SERVER_ERROR)
-}
-
-/// Map an OpenSearch error to a 500, same rationale as `search_internal`.
+/// Map an OpenSearch error to a 500 (an index outage is our problem, not the
+/// client's).
 fn opensearch_internal(err: agon_services_core::opensearch::OpenSearchError) -> poem::Error {
     error!("opensearch error: {err}");
     poem::Error::from_status(StatusCode::INTERNAL_SERVER_ERROR)
@@ -14108,22 +14064,15 @@ async fn main() {
                     .unwrap_or_else(|| "http://localhost:5173".to_string()),
             );
 
-            // Meilisearch client for discovery endpoints (users/teams/matches
-            // search). Indexes are kept in sync by the async worker; the API only
-            // queries them and hydrates results from DynamoDB.
-            let meili_url =
-                std::env::var("MEILI_URL").unwrap_or_else(|_| "http://localhost:7700".to_string());
-            let meili_key = std::env::var("MEILI_MASTER_KEY").unwrap_or_default();
-            let search = agon_services_core::search::SearchClient::new(meili_url, meili_key);
-
-            // OpenSearch, for the team stats reads (`team_stats`) and the
-            // admin "total users" count (`admin::get_stats`, the `users`
-            // index). Optional: without OPENSEARCH_URL those endpoints
-            // answer 503 and nothing else changes.
+            // OpenSearch, for the search endpoints (matches, users, teams),
+            // the team/user stats reads and the admin panel. Indexes are kept
+            // in sync by the async worker; the API only queries them and
+            // hydrates results from DynamoDB. Required: the service refuses
+            // to start without valid OpenSearch settings.
             let stats_store = team_stats::StatsStore(
                 agon_services_core::opensearch::OpenSearchClient::from_env().unwrap_or_else(|e| {
-                    error!("invalid OpenSearch settings; team/admin stats disabled: {e}");
-                    None
+                    error!("OpenSearch is required, refusing to start: {e}");
+                    std::process::exit(1);
                 }),
             );
 
@@ -14131,8 +14080,8 @@ async fn main() {
             // and queries the `BackfillOpenSearch` workflow that
             // `agon_worker`'s Temporal worker actually runs (see
             // `admin::backfill`'s doc comment). Optional, same convention as
-            // OpenSearch/Meilisearch above: unreachable just means those two
-            // endpoints answer 503 rather than the whole service failing to
+            // OpenSearch above: unreachable just means that
+            // endpoint answers 503 rather than the whole service failing to
             // start over an admin-only feature.
             let backfill_temporal = match admin::BackfillClient::connect().await {
                 Ok(client) => Some(client),
@@ -14193,7 +14142,6 @@ async fn main() {
                 .with(cors)
                 .around(admin_auth_middleware)
                 .data(dao)
-                .data(search)
                 .data(stats_store)
                 .data(backfill_temporal)
                 .data(verifier)

@@ -2863,6 +2863,10 @@ enum AddInvitationsResponse {
     /// The team or match being invited to was not found.
     #[oai(status = 404)]
     NotFound(PlainText<String>),
+
+    /// The request invites the caller to their own match.
+    #[oai(status = 400)]
+    BadRequest(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -4581,6 +4585,19 @@ impl Api {
                 invitation: None,
                 joined_via: None,
             });
+        }
+        // Playing in your own match is `creator_side_client_id`, not an invite to
+        // yourself: a self-invite would sit pending in the creator's own inbox and
+        // never count them as a player.
+        if input
+            .invites
+            .iter()
+            .any(|invite| invite.invited_user_ids.contains(&uid))
+        {
+            return Ok(CreateMatchResponse::ValidationError(PlainText(
+                "you can't invite yourself to a match; set creator_side_client_id to play in it"
+                    .into(),
+            )));
         }
         for invite in &input.invites {
             let side_id = invite
@@ -9279,6 +9296,13 @@ impl Api {
                 )));
             }
         };
+
+        // Joining your own match goes through the join endpoint, not an invite.
+        if input.invited_user_ids.contains(&uid) {
+            return Ok(AddInvitationsResponse::BadRequest(PlainText(
+                "you can't invite yourself to a match; join it instead".into(),
+            )));
+        }
 
         // A match admin may invite anyone, to any side (or unassigned); a
         // side admin may only invite to their own side.

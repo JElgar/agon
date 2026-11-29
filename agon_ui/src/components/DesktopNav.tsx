@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { useCurrentUserProfile } from '@/hooks/useCurrentUserProfile'
 import { useIsAdmin } from '@/hooks/useIsAdmin'
 import { totalMatches } from '@/lib/stats'
+import { useUserSummary } from '@/hooks/useUserSummary'
 
 const NAV_ITEMS = [
   { to: '/feed', label: 'Home', icon: Home },
@@ -37,6 +38,7 @@ export function DesktopNav({
   const location = useLocation()
   const navigate = useNavigate()
   const profile = useCurrentUserProfile()
+  const { data: summary } = useUserSummary(profile?.id)
   const isAdmin = useIsAdmin()
 
   const isActive = (to: string) =>
@@ -96,7 +98,7 @@ export function DesktopNav({
           <div className="flex min-w-0 flex-col">
             <span className="truncate text-[15px] font-bold">{profile?.name}</span>
             <span className="text-[13px] text-muted-foreground">
-              {profile ? `${totalMatches(profile.stats)} matches` : ' '}
+              {summary ? `${totalMatches(summary)} matches` : ' '}
             </span>
           </div>
         </div>

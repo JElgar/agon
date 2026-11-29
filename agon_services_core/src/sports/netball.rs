@@ -188,6 +188,9 @@ impl SportRecord for Netball {
         }
     }
 
+    /// Netball keeps no personal bests.
+    type BestsRecord = NetballBestsRecord;
+
     type MatchStatsRecord = NetballMatchStatsRecord;
     const MATCH_STATS_FIELDS: &'static [&'static str] = &["goals"];
 
@@ -232,6 +235,10 @@ pub struct NetballSideResultRecord {
     #[serde(default)]
     pub goals_against: u64,
 }
+
+/// Netball's single-match personal bests: none.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetballBestsRecord {}
 
 /// One match's netball counters (see [`SportRecord::MatchStatsRecord`]),
 /// for one player or summed for a side.

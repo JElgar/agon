@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use super::client::{OpenSearchClient, OpenSearchResult};
 use super::schema::{MATCH_STATS, MATCHES};
+use crate::sports::{MatchStatsRecord, UserBestsRecord};
 
 // ── Records ─────────────────────────────────────────────────────────────────
 
@@ -46,7 +47,7 @@ impl UserRecordCounts {
     }
 }
 
-/// A player's record in one sport, per kind, optionally for one year.
+/// A player's record, per kind, optionally for one sport and one year.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UserRecords {
     /// League + cup + friendly.
@@ -55,6 +56,15 @@ pub struct UserRecords {
     pub cup: UserRecordCounts,
     pub friendly: UserRecordCounts,
     pub squad: UserRecordCounts,
+    /// Pickup games (no teams).
+    pub pickup: UserRecordCounts,
+    /// Every kind together: external, squad and pickup.
+    pub overall: UserRecordCounts,
+    /// The record in each sport played, by sport tag, most games first.
+    pub by_sport: Vec<(String, UserRecordCounts)>,
+    /// The chosen sport's own counters, summed over every kind. Empty when
+    /// no sport was chosen or the sport keeps no counters.
+    pub stats: MatchStatsRecord,
     /// Every year this player has a confirmed match in (this sport, any
     /// kind), newest first. Unaffected by the year filter.
     pub years: Vec<i32>,
@@ -65,44 +75,69 @@ pub struct UserRecords {
 
 /// The `match_stats` query behind [`user_records`]. One request: `years` and
 /// `recent_ext` ignore the year filter; `scoped` applies it and splits by
-/// kind, summing this player's own `played`/`won`/`drawn`/`lost` columns —
-/// each already 0/1 per row, so a `sum` per kind is the per-kind count.
-pub fn user_records_query(user_id: &str, sport: &str, year: Option<i32>, now: &str) -> Value {
+/// kind and by sport, summing this player's own `played`/`won`/`drawn`/`lost`
+/// columns — each already 0/1 per row, so a `sum` per bucket is the count.
+/// `sport` of `None` covers every sport; the sport's own counters are only
+/// summed when one is chosen.
+pub fn user_records_query(
+    user_id: &str,
+    sport: Option<&str>,
+    year: Option<i32>,
+    now: &str,
+) -> Value {
     let scoped_filter = match year {
         Some(y) => json!({ "term": { "year": y } }),
         None => json!({ "match_all": {} }),
     };
+    let mut filter = vec![json!({ "term": { "user_id": user_id } })];
+    if let Some(sport) = sport {
+        filter.push(json!({ "term": { "sport": sport } }));
+    }
+    let wdl = || {
+        json!({
+            "played": { "sum": { "field": "played" } },
+            "won": { "sum": { "field": "won" } },
+            "drawn": { "sum": { "field": "drawn" } },
+            "lost": { "sum": { "field": "lost" } }
+        })
+    };
+    let mut scoped_aggs = json!({
+        "by_kind": { "terms": { "field": "kind", "size": 10 }, "aggs": wdl() },
+        "by_sport": { "terms": { "field": "sport", "size": 50 }, "aggs": wdl() }
+    });
+    if let Some(sport) = sport {
+        for f in MatchStatsRecord::fields(sport) {
+            scoped_aggs[format!("stat:{f}")] =
+                json!({ "sum": { "field": format!("stats.{sport}.{f}") } });
+        }
+    }
     json!({
         "size": 0,
         "track_total_hits": false,
-        "query": { "bool": { "filter": [
-            { "term": { "user_id": user_id } },
-            { "term": { "sport": sport } }
-        ] } },
+        "query": { "bool": { "filter": filter } },
         "aggs": {
             "years": { "terms": { "field": "year", "size": 200, "order": { "_key": "desc" } } },
             "recent_ext": { "filter": { "bool": {
                 "filter": [{ "range": { "starts_at": { "gte": format!("{now}||-365d"), "lte": now } } }],
                 "must_not": [{ "term": { "kind": "squad" } }]
             } } },
-            "scoped": {
-                "filter": scoped_filter,
-                "aggs": { "by_kind": {
-                    "terms": { "field": "kind", "size": 10 },
-                    "aggs": {
-                        "played": { "sum": { "field": "played" } },
-                        "won": { "sum": { "field": "won" } },
-                        "drawn": { "sum": { "field": "drawn" } },
-                        "lost": { "sum": { "field": "lost" } }
-                    }
-                } }
-            }
+            "scoped": { "filter": scoped_filter, "aggs": scoped_aggs }
         }
     })
 }
 
-/// Read a [`user_records_query`] response.
-pub fn parse_user_records(resp: &Value) -> UserRecords {
+fn record_of(bucket: &Value) -> UserRecordCounts {
+    UserRecordCounts {
+        played: sum(&bucket["played"]),
+        won: sum(&bucket["won"]),
+        drawn: sum(&bucket["drawn"]),
+        lost: sum(&bucket["lost"]),
+    }
+}
+
+/// Read a [`user_records_query`] response; `sport` is the one it was built
+/// for.
+pub fn parse_user_records(resp: &Value, sport: Option<&str>) -> UserRecords {
     let aggs = &resp["aggregations"];
     let mut out = UserRecords {
         years: buckets(&aggs["years"])
@@ -111,19 +146,32 @@ pub fn parse_user_records(resp: &Value) -> UserRecords {
             .map(|y| y as i32)
             .collect(),
         ext_last_12_months: count(&aggs["recent_ext"]["doc_count"]),
+        stats: sport
+            .map(|s| MatchStatsRecord::from_sums(s, |f| sum(&aggs["scoped"][format!("stat:{f}")])))
+            .unwrap_or_default(),
         ..Default::default()
     };
+    for b in buckets(&aggs["scoped"]["by_sport"]) {
+        if let Some(tag) = b["key"].as_str() {
+            out.by_sport.push((tag.to_string(), record_of(&b)));
+        }
+    }
+    out.by_sport
+        .sort_by(|a, b| b.1.played.cmp(&a.1.played).then_with(|| a.0.cmp(&b.0)));
     for kind in buckets(&aggs["scoped"]["by_kind"]) {
-        let rec = UserRecordCounts {
-            played: sum(&kind["played"]),
-            won: sum(&kind["won"]),
-            drawn: sum(&kind["drawn"]),
-            lost: sum(&kind["lost"]),
-        };
+        let rec = record_of(&kind);
         match kind["key"].as_str() {
-            Some("squad") => out.squad = rec,
+            Some("squad") => {
+                out.overall.add(&rec);
+                out.squad = rec;
+            }
+            Some("pickup") => {
+                out.overall.add(&rec);
+                out.pickup = rec;
+            }
             Some(k @ ("league" | "cup" | "friendly")) => {
                 out.ext.add(&rec);
+                out.overall.add(&rec);
                 match k {
                     "league" => out.league = rec,
                     "cup" => out.cup = rec,
@@ -136,12 +184,13 @@ pub fn parse_user_records(resp: &Value) -> UserRecords {
     out
 }
 
-/// A player's record in `sport`, per kind. `year` limits the per-kind counts
-/// to one year; `years` and `ext_last_12_months` always cover everything.
+/// A player's record, per kind. `sport` limits it to one sport (and sums that
+/// sport's own counters); `year` limits the counts to one year; `years` and
+/// `ext_last_12_months` always cover everything.
 pub async fn user_records(
     os: &OpenSearchClient,
     user_id: &str,
-    sport: &str,
+    sport: Option<&str>,
     year: Option<i32>,
     now: &str,
 ) -> OpenSearchResult<UserRecords> {
@@ -151,7 +200,7 @@ pub async fn user_records(
             user_records_query(user_id, sport, year, now),
         )
         .await?;
-    Ok(parse_user_records(&resp))
+    Ok(parse_user_records(&resp, sport))
 }
 
 // ── Recent results ──────────────────────────────────────────────────────────
@@ -196,15 +245,16 @@ pub struct UserResult {
 }
 
 /// The `match_stats` query behind [`recent_results`]: not squad, newest first.
-pub fn recent_results_query(user_id: &str, sport: &str, limit: u32) -> Value {
+pub fn recent_results_query(user_id: &str, sport: Option<&str>, limit: u32) -> Value {
+    let mut filter = vec![json!({ "term": { "user_id": user_id } })];
+    if let Some(sport) = sport {
+        filter.push(json!({ "term": { "sport": sport } }));
+    }
     json!({
         "size": limit,
         "_source": STAT_SOURCE_FIELDS,
         "query": { "bool": {
-            "filter": [
-                { "term": { "user_id": user_id } },
-                { "term": { "sport": sport } }
-            ],
+            "filter": filter,
             "must_not": [{ "term": { "kind": "squad" } }]
         } },
         "sort": [{ "starts_at": "desc" }, { "match_id": "desc" }]
@@ -264,7 +314,7 @@ pub fn streak(results: &[UserResult]) -> Option<(String, u32)> {
 pub async fn recent_results(
     os: &OpenSearchClient,
     user_id: &str,
-    sport: &str,
+    sport: Option<&str>,
     limit: u32,
 ) -> OpenSearchResult<Vec<UserResult>> {
     let resp = os
@@ -332,16 +382,19 @@ pub struct UpcomingMatch {
 
 /// The `matches` query behind [`next_match`]: scheduled, from `now`, soonest
 /// first. Squad games count: it's still the player's next fixture.
-pub fn next_match_query(user_id: &str, sport: &str, now: &str) -> Value {
+pub fn next_match_query(user_id: &str, sport: Option<&str>, now: &str) -> Value {
+    let mut filter = vec![
+        json!({ "term": { "participant_ids": user_id } }),
+        json!({ "term": { "status": "scheduled" } }),
+        json!({ "range": { "starts_at": { "gte": now } } }),
+    ];
+    if let Some(sport) = sport {
+        filter.push(json!({ "term": { "sport": sport } }));
+    }
     json!({
         "size": 1,
         "_source": MATCH_SOURCE_FIELDS,
-        "query": { "bool": { "filter": [
-            { "term": { "participant_ids": user_id } },
-            { "term": { "sport": sport } },
-            { "term": { "status": "scheduled" } },
-            { "range": { "starts_at": { "gte": now } } }
-        ] } },
+        "query": { "bool": { "filter": filter } },
         "sort": [{ "starts_at": "asc" }, { "match_id": "asc" }]
     })
 }
@@ -387,7 +440,7 @@ pub fn parse_next_match(resp: &Value, user_id: &str) -> Option<UpcomingMatch> {
 pub async fn next_match(
     os: &OpenSearchClient,
     user_id: &str,
-    sport: &str,
+    sport: Option<&str>,
     now: &str,
 ) -> OpenSearchResult<Option<UpcomingMatch>> {
     let resp = os
@@ -397,6 +450,26 @@ pub async fn next_match(
         )
         .await?;
     Ok(parse_next_match(&resp, user_id))
+}
+
+// ── Best figures ─────────────────────────────────────────────────────────────
+
+/// The player's single-match bests in `sport`, over `year` or all time. Which
+/// bests a sport has, and how they are ranked, is the sport's own business
+/// (see [`SportRecord::best_queries`](crate::sports::SportRecord::best_queries));
+/// empty for a sport without any.
+pub async fn user_bests(
+    os: &OpenSearchClient,
+    user_id: &str,
+    sport: &str,
+    year: Option<i32>,
+) -> OpenSearchResult<UserBestsRecord> {
+    let index = MATCH_STATS.alias(os.prefix());
+    let mut responses = Vec::new();
+    for query in UserBestsRecord::queries(sport, user_id, year) {
+        responses.push(os.search(&index, query).await?);
+    }
+    Ok(UserBestsRecord::parse(sport, &responses))
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -437,7 +510,7 @@ mod tests {
                 kind_bucket("squad", 4, 2, 1, 1),
             ] } }
         } });
-        let r = parse_user_records(&resp);
+        let r = parse_user_records(&resp, None);
         assert_eq!(r.years, vec![2026, 2025]);
         assert_eq!(r.ext_last_12_months, 7);
         assert_eq!(
@@ -465,7 +538,7 @@ mod tests {
 
     #[test]
     fn records_query_applies_year_only_to_the_scoped_counts() {
-        let q = user_records_query("u1", "football", Some(2025), "2026-11-15T00:00:00Z");
+        let q = user_records_query("u1", Some("football"), Some(2025), "2026-11-15T00:00:00Z");
         assert_eq!(
             q["aggs"]["scoped"]["filter"],
             json!({ "term": { "year": 2025 } })
@@ -475,7 +548,7 @@ mod tests {
             !top.contains("year"),
             "the year must not filter the whole query"
         );
-        let q = user_records_query("u1", "football", None, "2026-11-15T00:00:00Z");
+        let q = user_records_query("u1", Some("football"), None, "2026-11-15T00:00:00Z");
         assert_eq!(q["aggs"]["scoped"]["filter"], json!({ "match_all": {} }));
     }
 
@@ -537,6 +610,55 @@ mod tests {
         assert_eq!(
             parse_next_match(&json!({ "hits": { "hits": [] } }), "u1"),
             None
+        );
+    }
+
+    #[test]
+    fn records_include_pickup_overall_per_sport_and_summed_counters() {
+        let resp = json!({ "aggregations": {
+            "years": { "buckets": [] },
+            "recent_ext": { "doc_count": 0 },
+            "scoped": {
+                "doc_count": 9,
+                "by_kind": { "buckets": [
+                    kind_bucket("league", 5, 3, 1, 1),
+                    kind_bucket("pickup", 2, 1, 0, 1),
+                    kind_bucket("squad", 2, 0, 1, 1),
+                ] },
+                "by_sport": { "buckets": [
+                    kind_bucket("football", 3, 1, 1, 1),
+                    kind_bucket("cricket", 6, 3, 0, 3),
+                ] },
+                "stat:goals": { "value": 7.0 },
+                "stat:assists": { "value": 2.0 },
+                "stat:clean_sheets": { "value": 1.0 }
+            }
+        } });
+        let r = parse_user_records(&resp, Some("football"));
+        assert_eq!(r.pickup.played, 2);
+        assert_eq!(r.overall.played, 9);
+        assert_eq!(r.overall.won, 4);
+        assert_eq!(r.ext.played, 5);
+        let sports: Vec<_> = r
+            .by_sport
+            .iter()
+            .map(|(s, c)| (s.as_str(), c.played))
+            .collect();
+        assert_eq!(sports, vec![("cricket", 6), ("football", 3)]);
+        let f = r.stats.football.expect("football counters");
+        assert_eq!((f.goals, f.assists, f.clean_sheets), (7, 2, 1));
+        assert!(parse_user_records(&resp, None).stats.football.is_none());
+    }
+
+    #[test]
+    fn records_query_only_sums_counters_for_a_chosen_sport() {
+        let all = user_records_query("u1", None, None, "2026-11-15T00:00:00Z");
+        assert!(!all["query"]["bool"]["filter"].to_string().contains("sport"));
+        assert!(all["aggs"]["scoped"]["aggs"].get("stat:goals").is_none());
+        let one = user_records_query("u1", Some("football"), None, "2026-11-15T00:00:00Z");
+        assert_eq!(
+            one["aggs"]["scoped"]["aggs"]["stat:goals"],
+            json!({ "sum": { "field": "stats.football.goals" } })
         );
     }
 }

@@ -7,6 +7,7 @@ import { StatBanner } from '@/components/agon/StatBanner'
 import { UpcomingMatchCard } from '@/components/agon/UpcomingMatchCard'
 import { Button } from '@/components/ui/button'
 import { useNavigate } from 'react-router-dom'
+import { useUserSummary } from '@/hooks/useUserSummary'
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
 import { currentUserQuery } from '@/hooks/useCurrentUser'
 import { useIsDesktop } from '@/hooks/use-mobile'
@@ -52,6 +53,8 @@ export function FeedPage() {
     select: (user) => user?.profile ?? null,
   })
 
+  const summaryQuery = useUserSummary(profileQuery.data?.id)
+
   const query = useInfiniteQuery({
     queryKey: ['feed'],
     initialPageParam: undefined as string | undefined,
@@ -85,11 +88,11 @@ export function FeedPage() {
 
   // The stats banner only needs the profile to have loaded; it doesn't block
   // on (or get blocked by) the feed query below.
-  const banner = profileQuery.data && (
+  const banner = profileQuery.data && summaryQuery.data && (
     <StatBanner
       name={profileQuery.data.name}
       profileImageUrl={profileQuery.data.profile_image?.image_url}
-      stats={profileQuery.data.stats}
+      summary={summaryQuery.data}
     />
   )
 

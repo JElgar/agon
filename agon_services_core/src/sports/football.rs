@@ -233,19 +233,21 @@ impl SportRecord for Football {
 
     type BestsRecord = FootballBestsRecord;
 
-    fn best_queries(user_id: &str, year: Option<i32>) -> Vec<Value> {
+    fn best_queries(user_id: &str, from: Option<&str>, to: Option<&str>) -> Vec<Value> {
         vec![
             top_hit_query(
                 user_id,
                 "football",
-                year,
+                from,
+                to,
                 any_positive(&["stats.football.goals"]),
                 json!([{ "stats.football.goals": "desc" }, { "match_id": "desc" }]),
             ),
             top_hit_query(
                 user_id,
                 "football",
-                year,
+                from,
+                to,
                 any_positive(&["stats.football.goals", "stats.football.assists"]),
                 json!([{ "_script": {
                     "type": "number",

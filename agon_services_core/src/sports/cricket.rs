@@ -425,19 +425,21 @@ impl SportRecord for Cricket {
 
     type BestsRecord = CricketBestsRecord;
 
-    fn best_queries(user_id: &str, year: Option<i32>) -> Vec<Value> {
+    fn best_queries(user_id: &str, from: Option<&str>, to: Option<&str>) -> Vec<Value> {
         vec![
             top_hit_query(
                 user_id,
                 "cricket",
-                year,
+                from,
+                to,
                 any_positive(&["stats.cricket.runs"]),
                 json!([{ "stats.cricket.runs": "desc" }, { "match_id": "desc" }]),
             ),
             top_hit_query(
                 user_id,
                 "cricket",
-                year,
+                from,
+                to,
                 any_positive(&["stats.cricket.wickets"]),
                 json!([
                     { "stats.cricket.wickets": "desc" },

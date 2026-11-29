@@ -24,11 +24,12 @@ pub fn any_positive(fields: &[&str]) -> Value {
 }
 
 /// One top-1 `match_stats` query for `sport`, sorted by `sort`, restricted to
-/// rows matching `positive`, over `year` or all time.
+/// rows matching `positive`, within the UTC `from`/`to` range or all time.
 pub fn top_hit_query(
     user_id: &str,
     sport: &str,
-    year: Option<i32>,
+    from: Option<&str>,
+    to: Option<&str>,
     positive: Value,
     sort: Value,
 ) -> Value {
@@ -37,9 +38,7 @@ pub fn top_hit_query(
         json!({ "term": { "sport": sport } }),
         positive,
     ];
-    if let Some(y) = year {
-        filter.push(json!({ "term": { "year": y } }));
-    }
+    filter.push(crate::opensearch::team_stats::starts_at_range(from, to));
     json!({
         "size": 1,
         "_source": ["match_id", format!("stats.{sport}")],

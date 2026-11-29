@@ -297,7 +297,9 @@ impl YoutubeApi {
             .await
             .map_err(google_error)?;
         if !token_res.status().is_success() {
+            let status = token_res.status();
             let body = token_res.text().await.unwrap_or_default();
+            tracing::warn!(%status, %body, "token exchange failed");
             return Ok(YoutubeConnectResponse::GoogleError(PlainText(format!(
                 "token exchange failed: {body}"
             ))));
@@ -319,13 +321,16 @@ impl YoutubeApi {
             .await
             .map_err(google_error)?;
         if !channels_res.status().is_success() {
+            let status = channels_res.status();
             let body = channels_res.text().await.unwrap_or_default();
+            tracing::warn!(%status, %body, "channel lookup failed");
             return Ok(YoutubeConnectResponse::GoogleError(PlainText(format!(
                 "channel lookup failed: {body}"
             ))));
         }
         let channels: YoutubeChannelsResponse = channels_res.json().await.map_err(google_error)?;
         let Some(channel) = channels.items.into_iter().next() else {
+            tracing::warn!("no YouTube channel found on this Google account");
             return Ok(YoutubeConnectResponse::GoogleError(PlainText(
                 "no YouTube channel found on this Google account".into(),
             )));

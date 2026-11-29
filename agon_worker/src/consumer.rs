@@ -105,7 +105,7 @@ impl Consumer {
         if messages.is_empty() {
             return Ok(());
         }
-        tracing::debug!(count = messages.len(), "received batch");
+        tracing::info!(count = messages.len(), "received batch");
 
         // Process the batch concurrently; each message ACKs itself on success.
         let futures = messages.iter().map(|m| self.process_and_ack(m));

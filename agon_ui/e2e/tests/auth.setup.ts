@@ -32,7 +32,7 @@ setup('log in as the fixed e2e test user', async ({ page }) => {
 
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign In', exact: true }).click()
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
   // A brand-new Supabase account has no Agon profile yet — `CreateProfileForm`
   // gates on it (see App.tsx's `AuthenticatedApp`). Only the very first sign-in

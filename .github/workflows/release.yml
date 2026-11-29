@@ -8,6 +8,14 @@ permissions:
   contents: write
   packages: write
 
+# One release at a time: a run that is already going keeps going, and while it
+# does at most one newer run waits (a newer push replaces the waiting one).
+# `deploy` commits to the stack config and runs `pulumi up`, which must not
+# overlap with another run's.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   changes:
     # Same-repo relative path (not `JElgar/agon/...@main`): this file must
@@ -15,6 +23,8 @@ jobs:
     # is on main, otherwise a change to changes.yml itself only takes effect
     # one release after it merges.
     uses: ./.github/workflows/changes.yml
+    with:
+      since-deployed: true
 
   build-service:
     needs: changes
@@ -100,6 +110,29 @@ jobs:
     secrets:
       pulumi-access-token: ${{ secrets.PULUMI_ACCESS_TOKEN }}
 
+  # Prod gets exactly the images staging is running (read from the staging
+  # config on main, which `deploy` just updated), not only the ones this run
+  # built: a component built by an earlier run whose tests failed is promoted
+  # by the next run that passes.
+  staging-images:
+    needs: [test, test-ui-e2e]
+    if: always() && needs.test.result == 'success' && needs.test-ui-e2e.result == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      service: ${{ steps.images.outputs.service }}
+      worker: ${{ steps.images.outputs.worker }}
+      ui: ${{ steps.images.outputs.ui }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - id: images
+        run: |
+          for component in service worker ui; do
+            image=$(sed -n "s|^ *agon_infra:agon.*Image: \(ghcr.io/jelgar/agon_${component}:.*\)$|\1|p" agon_infra/Pulumi.staging.yaml | head -1)
+            echo "$component=$image" >> "$GITHUB_OUTPUT"
+          done
+
   # Deploys the same images to the `prod` Pulumi stack once staging is up and
   # its tests pass. Gated on the `prod` GitHub Environment: deploy.yml sets
   # `environment: name: ${{ inputs.stack-name }}`, so this pauses for manual
@@ -108,12 +141,12 @@ jobs:
   # suite runs against prod: unlike staging, it holds real user data, and the
   # e2e bot account / test fixtures aren't something we want created there.
   deploy-prod:
-    needs: [changes, publish-service, publish-worker, publish-ui, test, test-ui-e2e]
-    if: always() && needs.test.result == 'success' && needs.test-ui-e2e.result == 'success'
+    needs: [staging-images]
+    if: always() && needs.staging-images.result == 'success'
     uses: JElgar/agon/.github/workflows/deploy.yml@main
     secrets: inherit
     with:
-      agon-service-image: ${{ needs.publish-service.outputs.image }}
-      agon-worker-image: ${{ needs.publish-worker.outputs.image }}
-      agon-ui-image: ${{ needs.publish-ui.outputs.image }}
+      agon-service-image: ${{ needs.staging-images.outputs.service }}
+      agon-worker-image: ${{ needs.staging-images.outputs.worker }}
+      agon-ui-image: ${{ needs.staging-images.outputs.ui }}
       stack-name: prod

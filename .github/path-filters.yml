@@ -1,0 +1,24 @@
+# agon_core and agon_services_core are path-dependencies of both binaries, and
+# Cargo.lock / root Cargo.toml changes (a bumped shared dep, a new workspace
+# member) can affect either build, so both `service` and `worker` list those
+# paths too. (YAML anchors don't flatten list items, so this is spelled out
+# per-filter rather than shared.)
+service:
+  - 'agon_core/**'
+  - 'agon_services_core/**'
+  - 'Cargo.toml'
+  - 'Cargo.lock'
+  - 'agon_service/**'
+worker:
+  - 'agon_core/**'
+  - 'agon_services_core/**'
+  - 'Cargo.toml'
+  - 'Cargo.lock'
+  - 'agon_worker/**'
+ui:
+  - 'agon_ui/**'
+  - 'agon_core/**'
+  - 'agon_core_wasm/**'
+garmin:
+  - 'agon_garmin_app/**'
+  - '.github/workflows/build-garmin.yml'

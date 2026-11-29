@@ -32,7 +32,7 @@ setup('log in as the fixed e2e test user', async ({ page }) => {
 
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign In', exact: true }).click()
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
   // A brand-new Supabase account has no Agon profile yet — `CreateProfileForm`
   // gates on it (see App.tsx's `AuthenticatedApp`). Only the very first sign-in
@@ -40,11 +40,11 @@ setup('log in as the fixed e2e test user', async ({ page }) => {
   // straight on the feed. Handled here (not per-test) since it's a one-time
   // account setup step, not part of what any individual test is verifying.
   // Both the desktop sidebar and the mobile bottom nav render their own
-  // "Feed" link (only one is visible at a given viewport — see
+  // "Home" link (only one is visible at a given viewport — see
   // `AppSidebar`/`MobileBottomNav`), so scope to one to avoid a strict-mode
   // violation from Playwright matching both.
   const profileHeading = page.getByRole('heading', { name: 'Complete your profile' })
-  const feedLink = page.getByRole('link', { name: 'Feed' }).first()
+  const feedLink = page.getByRole('link', { name: 'Home', exact: true }).first()
   await expect(profileHeading.or(feedLink)).toBeVisible({ timeout: 20_000 })
 
   if (await profileHeading.isVisible()) {

@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dao::records::{MatchFormatRecord, ScoreRecord};
 
+pub mod bests;
 pub mod cricket;
 pub mod football;
 pub mod netball;
@@ -205,6 +206,27 @@ pub trait SportRecord {
         side: &Self::SideResultRecord,
     ) -> Self::MatchStatsRecord;
 
+    /// This sport's single-match personal bests for one player, as found in
+    /// the stats store: the typed result of [`SportRecord::parse_bests`].
+    type BestsRecord: RecordType + Default + Eq;
+
+    /// The top-1 `match_stats` searches that find a player's bests (see
+    /// [`bests`]), within the UTC `from`/`to` range or all time. Empty for a sport without
+    /// personal bests.
+    fn best_queries(
+        _user_id: &str,
+        _from: Option<&str>,
+        _to: Option<&str>,
+    ) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+
+    /// The bests from the responses to [`SportRecord::best_queries`], in the
+    /// same order.
+    fn parse_bests(_responses: &[serde_json::Value]) -> Self::BestsRecord {
+        Self::BestsRecord::default()
+    }
+
     /// Adds `other` into `totals`.
     fn add_match_stats(totals: &mut Self::MatchStatsRecord, other: &Self::MatchStatsRecord);
 
@@ -272,6 +294,40 @@ macro_rules! define_contribution {
                     }
                 )+
                 _ => SportContribution::default(),
+            }
+        }
+
+        /// A player's single-match personal bests in their sport, as the stats
+        /// store finds them: one field per modeled sport, only the asked-for
+        /// sport set. Empty for a generic sport.
+        #[derive(Debug, Clone, Default, PartialEq, Eq)]
+        pub struct UserBestsRecord {
+            $( pub $key: Option<<$key::$variant as SportRecord>::BestsRecord>, )+
+        }
+
+        impl UserBestsRecord {
+            /// The searches that find `sport`'s bests. Empty for a generic
+            /// sport.
+            pub fn queries(
+                sport: &str,
+                user_id: &str,
+                from: Option<&str>,
+                to: Option<&str>,
+            ) -> Vec<serde_json::Value> {
+                match sport {
+                    $( $tag => <$key::$variant as SportRecord>::best_queries(user_id, from, to), )+
+                    _ => Vec::new(),
+                }
+            }
+
+            /// `sport`'s bests from the responses to [`UserBestsRecord::queries`].
+            pub fn parse(sport: &str, responses: &[serde_json::Value]) -> Self {
+                let mut out = Self::default();
+                match sport {
+                    $( $tag => out.$key = Some(<$key::$variant as SportRecord>::parse_bests(responses)), )+
+                    _ => {}
+                }
+                out
             }
         }
 

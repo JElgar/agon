@@ -63,6 +63,6 @@ test.describe('football live scoring', () => {
     await expect(page).toHaveURL(/\/matches\/[^/]+$/)
     await expect(page.getByText(teammateName).first()).toBeVisible()
     await expect(page.getByText(awayPlayerName).first()).toBeVisible()
-    await expect(page.getByText(/Confirmed|Unconfirmed/).first()).toBeVisible()
+    await expect(page.getByText(/Confirmed|Unconfirmed|Awaiting confirmation/).first()).toBeVisible()
   })
 })

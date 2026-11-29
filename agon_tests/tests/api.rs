@@ -174,16 +174,18 @@ fn create_match_input(invited_user_id: &str) -> models::CreateMatchInput {
     }
 }
 
-/// A two-sided match wiring specific users onto each side as invited players.
-/// Every invited user carries a `user_id` from creation, so all of them are
-/// fan-out participants immediately (before any acceptance) — which is what the
-/// feed-scenario tests rely on. `side_a`/`side_b` are the user ids to put on
+/// A two-sided match wiring specific users onto each side. The first id on
+/// `side_a`, when there is one, is the creator: they play in their own match via
+/// `creator_side_client_id` (a self-invite is rejected). Everyone else is an
+/// invited player. Every user carries a `user_id` from creation, so all of them
+/// are fan-out participants immediately (before any acceptance) — which is what
+/// the feed-scenario tests rely on. `side_a`/`side_b` are the user ids to put on
 /// sides "a" and "b" respectively.
-///
-/// A creator wanting their *own* followers to receive the match simply includes
-/// their own id in one of the sides (self-invite): on this surface a participant
-/// is any player with a linked user id, and there's no self-invite guard.
 fn match_between(name: &str, side_a: &[&str], side_b: &[&str]) -> models::CreateMatchInput {
+    let (creator_plays, invited_a) = match side_a.split_first() {
+        Some((_creator, rest)) => (true, rest),
+        None => (false, side_a),
+    };
     let invite_side = |client_id: &str, ids: &[&str]| models::CreateMatchInviteInput {
         reserve_spot: None,
         side_client_id: Some(client_id.to_string()),
@@ -217,8 +219,8 @@ fn match_between(name: &str, side_a: &[&str], side_b: &[&str]) -> models::Create
                 team_join_enabled: None,
             },
         ],
-        invites: vec![invite_side("a", side_a), invite_side("b", side_b)],
-        creator_side_client_id: None,
+        invites: vec![invite_side("a", invited_a), invite_side("b", side_b)],
+        creator_side_client_id: creator_plays.then(|| "a".to_string()),
         score: None,
         winner_side_id: None,
         header_photo_asset_ids: None,
@@ -2474,7 +2476,7 @@ async fn cancelling_a_match_removes_it_from_the_feed() {
 //
 // Note on the creator's followers: the creator themselves is always in the
 // audience (see above), but that doesn't fan out to their followers unless
-// they're also a player (a self-invite via `match_between`) — a non-playing
+// they're also a player (the creator plays via `match_between`) — a non-playing
 // creator's followers are not in the audience.
 // ---------------------------------------------------------------------------
 
@@ -2482,7 +2484,7 @@ async fn cancelling_a_match_removes_it_from_the_feed() {
 /// creates a match against a fourth user, and a fifth user follows nobody.
 ///
 /// Expected feed membership:
-///   - poster (participant via self-invite): yes
+///   - poster (plays as the creator): yes
 ///   - opponent (participant): yes
 ///   - the poster's two followers: yes
 ///   - the unrelated fifth user (follows nobody involved): no
@@ -2502,7 +2504,7 @@ async fn match_fans_out_to_poster_and_their_followers_but_not_strangers() {
         .await
         .expect("follower2 follows poster");
 
-    // Poster creates a match, putting themselves on side "a" (self-invite makes
+    // Poster creates a match, putting themselves on side "a" (playing makes
     // them a participant so their followers are fanned out to) and the opponent
     // on side "b".
     let created = matches_post(
@@ -2657,7 +2659,7 @@ async fn match_with_a_team_side_fans_out_to_team_followers() {
         .expect("follow team");
 
     // A match with the team on side "a" and an individual opponent on side "b".
-    // The owner self-invites onto the team side so the match has a real player,
+    // The owner plays on the team side so the match has a real player,
     // and side "a" carries the team id so team followers are in the audience.
     let mut input = match_between(
         "Team Fanout Match",
@@ -3459,6 +3461,8 @@ async fn list_matches_accepts_filters() {
         None,
         None,
         None,
+        None,
+        None,
         Some("2026-01-01T00:00:00Z".to_string()),
         Some("2026-12-31T00:00:00Z".to_string()),
         None,
@@ -3476,6 +3480,8 @@ async fn list_matches_rejects_inverted_date_range() {
     // `from` after `to` is a 400 with a specific message.
     let response = matches_get(
         &config,
+        None,
+        None,
         None,
         None,
         None,
@@ -3587,6 +3593,8 @@ async fn list_matches_filters_by_team() {
                 None,
                 None,
                 None,
+                None,
+                None,
             )
             .await
             .ok()?;
@@ -3603,6 +3611,8 @@ async fn list_matches_filters_by_team() {
         None,
         Some(vec![team_a.id.clone(), team_b.id.clone()]),
         Some(models::TeamMatchMode::All),
+        None,
+        None,
         None,
         None,
         None,
@@ -3637,6 +3647,8 @@ async fn list_matches_filters_by_team() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .await
     .expect("list matches (all, with an unrelated team)");
@@ -3661,6 +3673,8 @@ async fn list_matches_filters_by_team() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .await
     .expect("list matches (any, with an unrelated team)");
@@ -3675,6 +3689,8 @@ async fn list_matches_filters_by_team() {
         None,
         None,
         Some(vec![unrelated_team.id.clone()]),
+        None,
+        None,
         None,
         None,
         None,
@@ -3752,6 +3768,42 @@ async fn creating_a_match_with_a_named_empty_side_succeeds() {
         })
         .expect("one side has no players");
     assert_eq!(side_b.name.as_deref(), Some("Side B"));
+}
+
+/// Playing in your own match goes through `creator_side_client_id` (or the join
+/// endpoint later), never an invite to yourself: a self-invite would sit pending
+/// in the creator's own inbox and never count them as a player.
+#[tokio::test]
+async fn inviting_yourself_to_a_match_is_rejected() {
+    let (config, user) = new_user().await;
+    let (_other_config, other) = new_user().await;
+
+    // At creation.
+    let mut input = match_between("Self Invite", &[], &[&other.profile.id]);
+    input.invites.push(invite_users("a", &[&user.profile.id]));
+    assert_bad_request(matches_post(&config, input).await);
+
+    // On an existing match.
+    let created = matches_post(
+        &config,
+        match_between("Self Invite", &[&user.profile.id], &[&other.profile.id]),
+    )
+    .await
+    .expect("create match");
+    assert_bad_request(
+        matches_match_id_invitations_post(
+            &config,
+            &created.id,
+            models::AddInvitationsInput {
+                reserve_spot: None,
+                invited_user_ids: vec![user.profile.id.clone()],
+                invited_external_names: vec![],
+                side_id: None,
+                role: None,
+            },
+        )
+        .await,
+    );
 }
 
 /// Same rule, projected forward at edit time: a request that would both clear
@@ -4883,10 +4935,11 @@ where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Option<T>>,
 {
-    // ~20s total: async fan-out via SQS long-poll + worker processing can take a
-    // few seconds; generous so CI isn't flaky, bounded so a broken pipeline fails
-    // rather than hangs.
-    const ATTEMPTS: u32 = 20;
+    // ~60s total: async fan-out via SQS long-poll + worker processing can take a
+    // few seconds, and the accept saga chains several Temporal activities, which
+    // can take tens of seconds when the whole suite fires at once; generous so CI
+    // isn't flaky, bounded so a broken pipeline fails rather than hangs.
+    const ATTEMPTS: u32 = 60;
     for attempt in 1..=ATTEMPTS {
         if let Some(v) = f().await {
             return v;

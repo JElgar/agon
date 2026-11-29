@@ -90,7 +90,7 @@ pub struct TeamRecords {
 /// A `range` filter on `starts_at` (inclusive both ends), or `match_all` when
 /// neither bound is given. The API is timezone agnostic — `from`/`to` are
 /// plain UTC instants, same as `starts_at` itself.
-fn starts_at_range(from: Option<&str>, to: Option<&str>) -> Value {
+pub fn starts_at_range(from: Option<&str>, to: Option<&str>) -> Value {
     if from.is_none() && to.is_none() {
         return json!({ "match_all": {} });
     }

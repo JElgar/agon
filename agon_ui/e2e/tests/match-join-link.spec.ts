@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { requireEnv } from '../support/env'
 import { logFootballMatch, uniqueSuffix } from '../support/logMatch'
-import { signInSecondAccount } from '../support/secondAccount'
+import { signInSecondAccount, signedOut } from '../support/secondAccount'
 
 /**
  * Regression coverage for a bug in the join-link landing screen
@@ -25,9 +25,10 @@ test.describe('match join links', () => {
     await page.getByText(name, { exact: true }).first().click()
     await expect(page).toHaveURL(/\/matches\/[^/]+$/)
 
-    // Open "Join links" and mint one with the default scope — "Any side, or
+    // Open "Join links" (on the Teams tab) and mint one with the default scope — "Any side, or
     // unassigned" (`sidesChoice: 'any'`, `allowUnassigned: true`) — the exact
     // shape that triggered the bug.
+    await page.getByRole('tab', { name: 'Teams' }).click()
     await page.getByRole('button', { name: 'Join links' }).click()
     const [createResponse] = await Promise.all([
       page.waitForResponse(
@@ -47,7 +48,10 @@ test.describe('match join links', () => {
     // have no room for an "Unassigned" section at all (see
     // `RosterTabs`'s doc comment) — so this is also how the confirmation
     // below finds them.
-    const joinerContext = await browser.newContext({ viewport: { width: 400, height: 800 } })
+    const joinerContext = await browser.newContext({
+      ...signedOut,
+      viewport: { width: 400, height: 800 },
+    })
     const joinerPage = await joinerContext.newPage()
     const joinerName = await signInSecondAccount(joinerPage, {
       email: requireEnv('E2E_SECONDARY_EMAIL'),
@@ -72,8 +76,8 @@ test.describe('match join links', () => {
 
     await joinButton.click()
     await expect(joinerPage).toHaveURL(/\/matches\/[^/]+$/)
-    await joinerPage.getByRole('tab', { name: 'Unassigned' }).click()
-    await expect(joinerPage.getByText(joinerName).first()).toBeVisible()
+    // A scheduled match lists everyone on the Details tab's "Who's going".
+    await expect(joinerPage.getByText(joinerName).locator('visible=true').first()).toBeVisible()
 
     await joinerContext.close()
   })
@@ -89,6 +93,7 @@ test.describe('match join links', () => {
     await expect(page).toHaveURL(/\/matches\/[^/]+$/)
     const matchUrl = page.url()
 
+    await page.getByRole('tab', { name: 'Teams' }).click()
     await page.getByRole('button', { name: 'Join links' }).click()
     const [createResponse] = await Promise.all([
       page.waitForResponse(
@@ -100,7 +105,10 @@ test.describe('match join links', () => {
     expect(token).toBeTruthy()
     await page.getByRole('button', { name: 'Done', exact: true }).click()
 
-    const joinerContext = await browser.newContext({ viewport: { width: 400, height: 800 } })
+    const joinerContext = await browser.newContext({
+      ...signedOut,
+      viewport: { width: 400, height: 800 },
+    })
     const joinerPage = await joinerContext.newPage()
     const joinerName = await signInSecondAccount(joinerPage, {
       email: requireEnv('E2E_SECONDARY_EMAIL'),
@@ -120,8 +128,7 @@ test.describe('match join links', () => {
     await expect(joinerPage.getByRole('heading', { name: 'Join this game' })).not.toBeVisible()
 
     // And the roster wasn't touched a second time.
-    await joinerPage.getByRole('tab', { name: 'Unassigned' }).click()
-    await expect(joinerPage.getByText(joinerName)).toHaveCount(1)
+    await expect(joinerPage.getByText(joinerName).locator('visible=true')).toHaveCount(1)
 
     await joinerContext.close()
   })

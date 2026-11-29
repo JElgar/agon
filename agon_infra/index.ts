@@ -1567,18 +1567,6 @@ const otlpEndpoint = "http://alloy.observability:4317";
 const grafanaDomain = `grafana.${baseDomain}`;
 const grafanaServiceName = "kube-prometheus-stack-grafana";
 
-const grafanaCertificate = new k8s.apiextensions.CustomResource("grafana-cert", {
-	apiVersion: "cert-manager.io/v1",
-	kind: "Certificate",
-	metadata: { namespace: "default", name: "grafana-cert" },
-	spec: {
-		secretName: "grafana-cert",
-		issuerRef: { name: issuer.metadata.name, kind: "ClusterIssuer" },
-		commonName: grafanaDomain,
-		dnsNames: [grafanaDomain],
-	},
-}, { provider: k8sProvider });
-
 new k8s.networking.v1.Ingress("grafana-ingress", {
 	metadata: {
 		namespace: "default",
@@ -1969,18 +1957,6 @@ const uiService = new k8s.core.v1.Service("agon-ui-service", {
 
 const fullDomain = uiHostname;
 
-const certificate = new k8s.apiextensions.CustomResource("agon-cert", {
-	apiVersion: "cert-manager.io/v1",
-	kind: "Certificate",
-	metadata: { namespace: 'default', name: "agon-cert" },
-	spec: {
-		secretName: "agon-cert",
-		issuerRef: { name: issuer.metadata.name, kind: "ClusterIssuer" },
-		commonName: fullDomain,
-		dnsNames: [fullDomain],
-	},
-}, { provider: k8sProvider });
-
 new k8s.networking.v1.Ingress("agon-ingress", {
 	metadata: {
 		namespace: "default",
@@ -2020,14 +1996,9 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 		annotations: {
 			"kubernetes.io/ingress.class": "nginx",
 			// No cluster-issuer annotation here: this ingress shares its TLS
-			// secret (`agon-cert`) with `agon-ingress`, which already carries
-			// the annotation. Annotating both triggers cert-manager's
-			// ingress-shim controller to separately reconcile the *same*
-			// Certificate object from two different Ingresses, which races
-			// with the explicit `certificate` CustomResource above over
-			// ownership of `.spec.dnsNames` (Server-Side Apply field
-			// conflict) — most visible on a brand-new cluster's first apply,
-			// before ownership has settled.
+			// secret (`agon-cert`) with `agon-ingress`, which carries it.
+			// Annotating both makes cert-manager's ingress-shim reconcile the
+			// same Certificate from two Ingresses.
 			"nginx.ingress.kubernetes.io/rewrite-target": "/$2",
 			"nginx.ingress.kubernetes.io/use-regex": "true",
 		},
@@ -2058,18 +2029,6 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 }, { provider: k8sProvider, dependsOn: [ctrl] });
 
 export const temporalDomain = `temporal.${baseDomain}`;
-const temporalCertificate = new k8s.apiextensions.CustomResource("temporal-cert", {
-	apiVersion: "cert-manager.io/v1",
-	kind: "Certificate",
-	metadata: { namespace: 'default', name: "temporal-cert" },
-	spec: {
-		secretName: "temporal-cert",
-		issuerRef: { name: issuer.metadata.name, kind: "ClusterIssuer" },
-		commonName: temporalDomain,
-		dnsNames: [temporalDomain],
-	},
-}, { provider: k8sProvider });
-
 const temporalIngress = new k8s.networking.v1.Ingress("temporal-ingress", {
 	metadata: {
 		namespace: "default",

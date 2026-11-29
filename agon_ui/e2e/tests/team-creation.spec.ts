@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { requireEnv } from '../support/env'
 import { uniqueSuffix } from '../support/logMatch'
-import { signInSecondAccount } from '../support/secondAccount'
+import { signInSecondAccount, signedOut } from '../support/secondAccount'
 
 /**
  * Regression coverage for a bug where clicking a *real* Agon user in
@@ -29,7 +29,7 @@ test.describe('team creation — real user search', () => {
     // it never touches the primary account's saved storage state. Shares the
     // primary account's password — see e2e/README.md's "Provisioning the
     // secondary account".
-    const targetContext = await browser.newContext()
+    const targetContext = await browser.newContext(signedOut)
     const targetPage = await targetContext.newPage()
     const targetName = await signInSecondAccount(targetPage, {
       email: requireEnv('E2E_SECONDARY_EMAIL'),

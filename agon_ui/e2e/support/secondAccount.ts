@@ -29,7 +29,7 @@ export async function signInSecondAccount(
 
   await page.getByLabel('Email').fill(email)
   await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Sign In', exact: true }).click()
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
   const profileHeading = page.getByRole('heading', { name: 'Complete your profile' })
   const feedLink = page.getByRole('link', { name: 'Feed' }).first()

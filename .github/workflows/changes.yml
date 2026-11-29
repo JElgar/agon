@@ -2,10 +2,10 @@ on:
   workflow_call:
     outputs:
       service:
-        description: 'agon_service (or a shared agon_core/workspace-manifest) changed'
+        description: 'agon_service (or a shared agon_core/agon_services_core/workspace-manifest) changed'
         value: ${{ jobs.changes.outputs.service }}
       worker:
-        description: 'agon_worker (or a shared agon_core/workspace-manifest) changed'
+        description: 'agon_worker (or a shared agon_core/agon_services_core/workspace-manifest) changed'
         value: ${{ jobs.changes.outputs.worker }}
       ui:
         description: 'agon_ui (or the agon_core it runs as wasm) changed'
@@ -28,7 +28,8 @@ jobs:
       - uses: dorny/paths-filter@v3
         id: filter
         with:
-          # agon_core is a path-dependency of both binaries, and Cargo.lock /
+          # agon_core and agon_services_core are path-dependencies of both
+          # binaries, and Cargo.lock /
           # root Cargo.toml changes (a bumped shared dep, a new workspace
           # member) can affect either build — so both `service` and `worker`
           # list those paths too. (YAML anchors don't flatten list items, so
@@ -36,11 +37,13 @@ jobs:
           filters: |
             service:
               - 'agon_core/**'
+              - 'agon_services_core/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'agon_service/**'
             worker:
               - 'agon_core/**'
+              - 'agon_services_core/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'agon_worker/**'

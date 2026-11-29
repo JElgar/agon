@@ -50,6 +50,24 @@ use aws_sdk_dynamodb::error::SdkError;
 use aws_sdk_dynamodb::operation::transact_write_items::TransactWriteItemsError;
 use aws_sdk_dynamodb::operation::update_item::UpdateItemError;
 
+/// A readable message for a failed `TransactWriteItems`. `SdkError`'s own
+/// `Display` is just "service error", which hides why a transaction was
+/// cancelled (a `ConditionalCheckFailed` versus a `TransactionConflict` with
+/// another in-flight transaction, say); this lists each cancellation reason.
+pub(crate) fn describe_transact_error(err: &SdkError<TransactWriteItemsError>) -> String {
+    if let SdkError::ServiceError(se) = err {
+        if let TransactWriteItemsError::TransactionCanceledException(e) = se.err() {
+            let reasons: Vec<String> = e
+                .cancellation_reasons()
+                .iter()
+                .map(|r| r.code().unwrap_or("None").to_string())
+                .collect();
+            return format!("transaction canceled: [{}]", reasons.join(", "));
+        }
+    }
+    err.to_string()
+}
+
 /// True if a `TransactWriteItems` failure was caused by a condition check (one
 /// of our `attribute_(not_)exists` guards) rather than a transient error.
 /// Shared by every op that runs a guarded transaction.

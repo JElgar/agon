@@ -65,14 +65,54 @@ and `query_range` routes work normally (no app metrics, but
 `kube_pod_container_status_restarts_total{container="agon-worker"}` etc. are
 useful for ruling out crash-looping).
 
-## Known gap this surfaced (2026-11-29)
+## Querying AWS directly (when given read-only creds)
 
-Both consumer loops in `agon_worker` (`consumer.rs`, `asset_consumer.rs`) only
-logged a received SQS batch at `debug`, which never reaches Loki in staging
-(the deployed level is INFO). That made it impossible to tell, after the
-fact, whether the `agon-events-<stack>` queue was even delivering messages
-during an incident — the logs looked identical whether the queue was idle or
-the EventBridge Pipe feeding it from DynamoDB Streams had stopped delivering.
-Bumped both to `info` so a future investigation can distinguish "no messages
-arrived" from "messages arrived and were handled silently" directly from
-Loki, without needing AWS console/CLI access.
+Grafana alone (Loki/Prometheus/Tempo) couldn't fully diagnose the incident
+below — there's no CloudWatch datasource and no app-level SQS metrics
+exported, so queue depth, age and the EventBridge Pipe's own state were
+invisible from Grafana. James can hand a session read-only AWS credentials
+(`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`/`AWS_REGION` for an IAM user
+with read-only access) as a faster path than asking him to check the AWS
+console himself. With those (`pip install boto3` if it isn't already
+available), the useful calls for this worker/queue setup are:
+
+- `boto3.client("pipes").describe_pipe(Name="agon-events-<stack>")` — the
+  EventBridge Pipe's `CurrentState`/`StateReason` and its `Source` stream ARN
+  (compare against `boto3.client("dynamodb").describe_table(TableName=...)`'s
+  `LatestStreamArn` to catch stream-ARN drift after a table recreation).
+- `boto3.client("sqs").get_queue_attributes(..., AttributeNames=["All"])` on
+  `agon-events-<stack>` and `agon-events-dlq-<stack>` for current depth —
+  cheap, but only tells you the state *right now*, not during a past incident.
+- `boto3.client("cloudwatch").get_metric_statistics(Namespace="AWS/SQS", ...)`
+  for `ApproximateNumberOfMessagesVisible`, `ApproximateAgeOfOldestMessage`,
+  `NumberOfMessagesSent/Received/Deleted` with `Dimensions=[{"Name":
+  "QueueName", "Value": "agon-events-<stack>"}]` — this is the one that
+  actually shows what happened *during* a specific time window, at 1-minute
+  granularity. This is how the backlog below was actually found; the DLQ's
+  current contents and the Pipe's own state both looked fine in isolation.
+
+## Incident: CI-burst backlog on `agon-events-staging` (2026-11-29)
+
+16 `agon_tests` failures on staging (all 20s `eventually()` timeouts on feed
+fan-out, notifications and stat contributions, run #429) turned out not to be
+a delivery failure, a crash, or a code bug in the handlers — every one of
+those looked healthy. The actual cause, found via the CloudWatch SQS metrics
+above for the exact failing window (2026-11-28 19:02–19:09 UTC):
+`ApproximateNumberOfMessagesVisible` on `agon-events-staging` climbed to
+**1203** and `ApproximateAgeOfOldestMessage` to **127s**, both from 0, while
+~150 integration tests fired in quick succession. `agon-worker`'s Deployment
+runs a single replica (`agon_infra/index.ts`'s `agon-worker-deployment`,
+`replicas: 1`), and its one `Consumer::run` loop can have at most
+`batch_size` (10, an SQS hard limit) messages in flight at a time — nowhere
+near enough throughput to drain a CI-sized burst inside a 20s test budget,
+even though every message was eventually processed successfully (none ended
+up in the DLQ; `NumberOfMessagesDeleted` tracked `NumberOfMessagesReceived`
+throughout, just minutes behind `NumberOfMessagesSent`).
+
+Fixed by running several `Consumer::run` loops concurrently against the same
+queue in-process (`AGON_WORKER_CONCURRENCY`, default 4 — see `main.rs`),
+multiplying the in-flight ceiling without needing more replicas. Also bumped
+both consumer loops' received-batch log from `debug` to `info` (invisible at
+staging's deployed INFO level otherwise), which is what made it possible to
+first rule out "nothing is arriving" before the CloudWatch metrics found the
+real shape of the problem.

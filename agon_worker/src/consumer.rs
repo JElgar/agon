@@ -10,6 +10,11 @@
 //!
 //! Messages within a single receive batch are processed concurrently and each
 //! is independently ACKed, so one poison message never blocks its neighbours.
+//!
+//! `main` runs several `Consumer::run` loops concurrently against the same
+//! queue (`AGON_WORKER_CONCURRENCY`, default 4) — one loop can have at most
+//! `batch_size` (<=10) messages in flight, which isn't enough throughput to
+//! drain a CI-sized burst within the budget an `eventually()` test polls for.
 
 use std::sync::Arc;
 

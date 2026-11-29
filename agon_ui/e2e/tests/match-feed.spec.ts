@@ -17,6 +17,8 @@ test.describe('creating a match', () => {
     await card.click()
     await expect(page).toHaveURL(/\/matches\/[^/]+$/)
     await expect(page.getByText(name, { exact: true }).first()).toBeVisible()
+    // A scheduled match's side names live on its Teams tab.
+    await page.getByRole('tab', { name: 'Teams' }).click()
     await expect(page.getByText(opponentName, { exact: true }).first()).toBeVisible()
   })
 })

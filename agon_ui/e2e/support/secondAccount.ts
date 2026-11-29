@@ -41,7 +41,7 @@ export async function signInSecondAccount(
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
   const profileHeading = page.getByRole('heading', { name: 'Complete your profile' })
-  const feedLink = page.getByRole('link', { name: 'Home', exact: true }).first()
+  const feedLink = page.getByRole('link', { name: /^(Home|Feed)$/ }).first()
   await expect(profileHeading.or(feedLink)).toBeVisible({ timeout: 20_000 })
 
   if (await profileHeading.isVisible()) {
@@ -55,7 +55,7 @@ export async function signInSecondAccount(
   // first/last name combine into `profile.name` — same reasoning as
   // `logMatch.ts`'s `selfName`.
   await page.goto('/profile')
-  const heading = page.locator('h1').first()
+  const heading = page.locator('h2:visible').first()
   await expect(heading).toBeVisible()
   return (await heading.innerText()).trim()
 }

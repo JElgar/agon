@@ -76,8 +76,8 @@ test.describe('match join links', () => {
 
     await joinButton.click()
     await expect(joinerPage).toHaveURL(/\/matches\/[^/]+$/)
-    await joinerPage.getByRole('tab', { name: 'Unassigned' }).click()
-    await expect(joinerPage.getByText(joinerName).first()).toBeVisible()
+    // A scheduled match lists everyone on the Details tab's "Who's going".
+    await expect(joinerPage.getByText(joinerName).locator('visible=true').first()).toBeVisible()
 
     await joinerContext.close()
   })
@@ -128,8 +128,7 @@ test.describe('match join links', () => {
     await expect(joinerPage.getByRole('heading', { name: 'Join this game' })).not.toBeVisible()
 
     // And the roster wasn't touched a second time.
-    await joinerPage.getByRole('tab', { name: 'Unassigned' }).click()
-    await expect(joinerPage.getByText(joinerName)).toHaveCount(1)
+    await expect(joinerPage.getByText(joinerName).locator('visible=true')).toHaveCount(1)
 
     await joinerContext.close()
   })

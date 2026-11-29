@@ -1061,6 +1061,15 @@ const fcmApi = new gcp.projects.Service("fcm-api", {
 	disableOnDestroy: false,
 });
 
+// "Connect YouTube" looks up the channel via the YouTube Data API
+// (youtube.rs); without this enabled the lookup is a 403 and the connect
+// fails with a 502 even though Google's consent succeeded.
+const youtubeApi = new gcp.projects.Service("youtube-api", {
+	project: gcpProjectId,
+	service: "youtube.googleapis.com",
+	disableOnDestroy: false,
+});
+
 const firebaseApi = new gcp.projects.Service("firebase-api", {
 	project: gcpProjectId,
 	service: "firebase.googleapis.com",

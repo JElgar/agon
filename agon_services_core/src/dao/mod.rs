@@ -55,15 +55,15 @@ use aws_sdk_dynamodb::operation::update_item::UpdateItemError;
 /// cancelled (a `ConditionalCheckFailed` versus a `TransactionConflict` with
 /// another in-flight transaction, say); this lists each cancellation reason.
 pub(crate) fn describe_transact_error(err: &SdkError<TransactWriteItemsError>) -> String {
-    if let SdkError::ServiceError(se) = err {
-        if let TransactWriteItemsError::TransactionCanceledException(e) = se.err() {
-            let reasons: Vec<String> = e
-                .cancellation_reasons()
-                .iter()
-                .map(|r| r.code().unwrap_or("None").to_string())
-                .collect();
-            return format!("transaction canceled: [{}]", reasons.join(", "));
-        }
+    if let SdkError::ServiceError(se) = err
+        && let TransactWriteItemsError::TransactionCanceledException(e) = se.err()
+    {
+        let reasons: Vec<String> = e
+            .cancellation_reasons()
+            .iter()
+            .map(|r| r.code().unwrap_or("None").to_string())
+            .collect();
+        return format!("transaction canceled: [{}]", reasons.join(", "));
     }
     err.to_string()
 }

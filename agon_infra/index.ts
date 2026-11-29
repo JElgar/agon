@@ -1564,34 +1564,21 @@ const otlpEndpoint = "http://alloy.observability:4317";
 // ── Grafana ingress ──────────────────────────────────────────────────────────
 // Public TLS ingress at grafana.<stack>.get-agon.com, mirroring the agon /
 // temporal ingresses. Grafana's Service is created by kube-prometheus-stack.
+// TLS certificates are not declared here. Each Ingress below carries a
+// cert-manager.io/cluster-issuer annotation and a `tls` block, and
+// cert-manager's ingress-shim creates and renews the Certificate (named after
+// the TLS secret) from that. Declaring the same Certificate in Pulumi as well
+// made the two fight over ownership of .spec.dnsNames (a Server-Side Apply
+// field conflict) whenever a hostname changed.
 const grafanaDomain = `grafana.${baseDomain}`;
 const grafanaServiceName = "kube-prometheus-stack-grafana";
-
-// The Certificates below are declared here, and their Ingresses deliberately
-// carry no cert-manager.io/cluster-issuer annotation: with it, cert-manager's
-// ingress-shim reconciles the same Certificate and takes ownership of fields
-// such as .spec.dnsNames, so the next change to a hostname fails with a
-// Server-Side Apply field conflict. patchForce makes Pulumi take those fields
-// back if the shim already owns them on an existing cluster.
-const patchForce = { "pulumi.com/patchForce": "true" };
-
-const grafanaCertificate = new k8s.apiextensions.CustomResource("grafana-cert", {
-	apiVersion: "cert-manager.io/v1",
-	kind: "Certificate",
-	metadata: { namespace: "default", name: "grafana-cert", annotations: patchForce },
-	spec: {
-		secretName: "grafana-cert",
-		issuerRef: { name: issuer.metadata.name, kind: "ClusterIssuer" },
-		commonName: grafanaDomain,
-		dnsNames: [grafanaDomain],
-	},
-}, { provider: k8sProvider });
 
 new k8s.networking.v1.Ingress("grafana-ingress", {
 	metadata: {
 		namespace: "default",
 		annotations: {
 			"kubernetes.io/ingress.class": "nginx",
+			"cert-manager.io/cluster-issuer": issuer.metadata.name,
 		},
 	},
 	spec: {
@@ -1976,23 +1963,12 @@ const uiService = new k8s.core.v1.Service("agon-ui-service", {
 
 const fullDomain = uiHostname;
 
-const certificate = new k8s.apiextensions.CustomResource("agon-cert", {
-	apiVersion: "cert-manager.io/v1",
-	kind: "Certificate",
-	metadata: { namespace: 'default', name: "agon-cert", annotations: patchForce },
-	spec: {
-		secretName: "agon-cert",
-		issuerRef: { name: issuer.metadata.name, kind: "ClusterIssuer" },
-		commonName: fullDomain,
-		dnsNames: [fullDomain],
-	},
-}, { provider: k8sProvider });
-
 new k8s.networking.v1.Ingress("agon-ingress", {
 	metadata: {
 		namespace: "default",
 		annotations: {
 			"kubernetes.io/ingress.class": "nginx",
+			"cert-manager.io/cluster-issuer": issuer.metadata.name,
 		},
 	},
 	spec: {
@@ -2025,9 +2001,10 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 		namespace: "default",
 		annotations: {
 			"kubernetes.io/ingress.class": "nginx",
-			// No cluster-issuer annotation: this ingress shares its TLS secret
-			// (`agon-cert`) with `agon-ingress`, whose Certificate is declared
-			// above (see `patchForce`).
+			// No cluster-issuer annotation here: this ingress shares its TLS
+			// secret (`agon-cert`) with `agon-ingress`, which carries it.
+			// Annotating both makes cert-manager's ingress-shim reconcile the
+			// same Certificate from two Ingresses.
 			"nginx.ingress.kubernetes.io/rewrite-target": "/$2",
 			"nginx.ingress.kubernetes.io/use-regex": "true",
 		},
@@ -2058,23 +2035,12 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 }, { provider: k8sProvider, dependsOn: [ctrl] });
 
 export const temporalDomain = `temporal.${baseDomain}`;
-const temporalCertificate = new k8s.apiextensions.CustomResource("temporal-cert", {
-	apiVersion: "cert-manager.io/v1",
-	kind: "Certificate",
-	metadata: { namespace: 'default', name: "temporal-cert", annotations: patchForce },
-	spec: {
-		secretName: "temporal-cert",
-		issuerRef: { name: issuer.metadata.name, kind: "ClusterIssuer" },
-		commonName: temporalDomain,
-		dnsNames: [temporalDomain],
-	},
-}, { provider: k8sProvider });
-
 const temporalIngress = new k8s.networking.v1.Ingress("temporal-ingress", {
 	metadata: {
 		namespace: "default",
 		annotations: {
 			"kubernetes.io/ingress.class": "nginx",
+			"cert-manager.io/cluster-issuer": issuer.metadata.name,
 		},
 	},
 	spec: {

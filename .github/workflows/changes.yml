@@ -1,5 +1,15 @@
 on:
   workflow_call:
+    inputs:
+      # Diff against the commit last deployed to staging (the
+      # `deployed-staging` tag, moved by deploy.yml) rather than the previous
+      # push. Release runs are queued and a waiting run can be replaced by a
+      # newer one, so "what changed in this push" would lose the replaced
+      # run's changes; "what changed since the last deploy" does not.
+      since-deployed:
+        required: false
+        type: boolean
+        default: false
     outputs:
       service:
         description: 'agon_service (or a shared agon_core/agon_services_core/workspace-manifest) changed'
@@ -24,10 +34,23 @@ jobs:
       garmin: ${{ steps.filter.outputs.garmin }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Find the last deployed commit
+        id: deployed
+        if: inputs.since-deployed
+        run: |
+          sha=$(git rev-parse -q --verify 'refs/tags/deployed-staging^{commit}' || true)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
       - uses: dorny/paths-filter@v3
         id: filter
         with:
+          # Empty when there is no tag yet (or this is not a release run),
+          # which falls back to the action's default base.
+          base: ${{ steps.deployed.outputs.sha }}
           # agon_core and agon_services_core are path-dependencies of both
           # binaries, and Cargo.lock /
           # root Cargo.toml changes (a bumped shared dep, a new workspace

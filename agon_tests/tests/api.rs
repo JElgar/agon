@@ -4897,10 +4897,11 @@ where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Option<T>>,
 {
-    // ~20s total: async fan-out via SQS long-poll + worker processing can take a
-    // few seconds; generous so CI isn't flaky, bounded so a broken pipeline fails
-    // rather than hangs.
-    const ATTEMPTS: u32 = 20;
+    // ~60s total: async fan-out via SQS long-poll + worker processing can take a
+    // few seconds, and the accept saga chains several Temporal activities, which
+    // can take tens of seconds when the whole suite fires at once; generous so CI
+    // isn't flaky, bounded so a broken pipeline fails rather than hangs.
+    const ATTEMPTS: u32 = 60;
     for attempt in 1..=ATTEMPTS {
         if let Some(v) = f().await {
             return v;

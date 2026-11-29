@@ -1883,6 +1883,9 @@ async fn cricket_stats_track_batting_bowling_fielding_and_derived_rates() {
     let created = matches_post(&owner_config, input)
         .await
         .expect("create match");
+    // The creator is listed as an invitee, so their own invitation is pending until
+    // they accept it; only accepted players count as having played.
+    accept_match_invitation(&owner_config, &created.id).await;
     accept_match_invitation(&opponent_config, &created.id).await;
 
     let side_a = side_id_for_user(&created, &owner.profile.id);
@@ -2127,6 +2130,9 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
     let created = matches_post(&owner_config, input)
         .await
         .expect("create match");
+    // The creator is listed as an invitee, so their own invitation is pending until
+    // they accept it; only accepted players count as having played.
+    accept_match_invitation(&owner_config, &created.id).await;
     accept_match_invitation(&teammate_config, &created.id).await;
     accept_match_invitation(&opponent_config, &created.id).await;
 
@@ -2229,6 +2235,9 @@ async fn netball_stats_track_goals_scored() {
     let created = matches_post(&owner_config, input)
         .await
         .expect("create match");
+    // The creator is listed as an invitee, so their own invitation is pending until
+    // they accept it; only accepted players count as having played.
+    accept_match_invitation(&owner_config, &created.id).await;
     accept_match_invitation(&teammate_config, &created.id).await;
     accept_match_invitation(&opponent_config, &created.id).await;
 
@@ -2322,6 +2331,9 @@ async fn a_drawn_match_credits_draws_not_wins_or_losses() {
     )
     .await
     .expect("create match");
+    // The creator is listed as an invitee, so their own invitation is pending until
+    // they accept it; only accepted players count as having played.
+    accept_match_invitation(&owner_config, &created.id).await;
     accept_match_invitation(&opponent_config, &created.id).await;
 
     let side_a = side_id_for_user(&created, &owner.profile.id);
@@ -5085,6 +5097,9 @@ async fn play_cricket_bowling_match(
     let created = matches_post(bowler_config, input)
         .await
         .expect("create match");
+    // The bowler is listed as an invitee, so their own invitation is pending until
+    // they accept it; only accepted players count as having played.
+    accept_match_invitation(bowler_config, &created.id).await;
     accept_match_invitation(&batter_config, &created.id).await;
 
     let side_a = side_id_for_user(&created, bowler_id);

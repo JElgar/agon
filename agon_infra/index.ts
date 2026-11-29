@@ -1564,12 +1564,6 @@ const otlpEndpoint = "http://alloy.observability:4317";
 // ── Grafana ingress ──────────────────────────────────────────────────────────
 // Public TLS ingress at grafana.<stack>.get-agon.com, mirroring the agon /
 // temporal ingresses. Grafana's Service is created by kube-prometheus-stack.
-// TLS certificates are not declared here. Each Ingress below carries a
-// cert-manager.io/cluster-issuer annotation and a `tls` block, and
-// cert-manager's ingress-shim creates and renews the Certificate (named after
-// the TLS secret) from that. Declaring the same Certificate in Pulumi as well
-// made the two fight over ownership of .spec.dnsNames (a Server-Side Apply
-// field conflict) whenever a hostname changed.
 const grafanaDomain = `grafana.${baseDomain}`;
 const grafanaServiceName = "kube-prometheus-stack-grafana";
 

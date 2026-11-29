@@ -1,6 +1,15 @@
 import { type Page, expect } from '@playwright/test'
 
 /**
+ * Context options for a browser context that starts signed out. The project's
+ * `storageState` (the primary account's session) is applied to every
+ * `browser.newContext()` too, so a second account's context has to opt out of
+ * it explicitly or `signInSecondAccount` lands already signed in as the
+ * primary account and never sees the login form.
+ */
+export const signedOut = { storageState: { cookies: [], origins: [] } }
+
+/**
  * Signs in as a second, independent Supabase test account — distinct from
  * the primary `E2E_TEST_EMAIL`/`E2E_TEST_PASSWORD` account the suite's
  * `setup` project logs in as — and returns their Agon display name.

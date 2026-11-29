@@ -2,6 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use serde_json::{Value, json};
+
+use super::bests::{
+    BestCount, any_positive, best_count, match_id_of, stat_of, top_hit, top_hit_query,
+};
 use super::{PersonalBest, SportRecord};
 use crate::dao::records::{BestFigureRecord, GenericSportStatsRecord, default_true};
 
@@ -418,6 +423,48 @@ impl SportRecord for Cricket {
         stats
     }
 
+    type BestsRecord = CricketBestsRecord;
+
+    fn best_queries(user_id: &str, year: Option<i32>) -> Vec<Value> {
+        vec![
+            top_hit_query(
+                user_id,
+                "cricket",
+                year,
+                any_positive(&["stats.cricket.runs"]),
+                json!([{ "stats.cricket.runs": "desc" }, { "match_id": "desc" }]),
+            ),
+            top_hit_query(
+                user_id,
+                "cricket",
+                year,
+                any_positive(&["stats.cricket.wickets"]),
+                json!([
+                    { "stats.cricket.wickets": "desc" },
+                    { "stats.cricket.runs_conceded": "asc" },
+                    { "match_id": "desc" }
+                ]),
+            ),
+        ]
+    }
+
+    fn parse_bests(responses: &[Value]) -> CricketBestsRecord {
+        let nth = |i: usize| responses.get(i).unwrap_or(&Value::Null);
+        let bowling = top_hit(nth(1)).and_then(|src| {
+            let wickets = stat_of(src, "cricket", "wickets");
+            (wickets > 0).then(|| BestSpell {
+                wickets,
+                runs_conceded: stat_of(src, "cricket", "runs_conceded"),
+                balls_bowled: stat_of(src, "cricket", "balls_bowled"),
+                match_id: match_id_of(src),
+            })
+        });
+        CricketBestsRecord {
+            runs: best_count(nth(0), |s| stat_of(s, "cricket", "runs")),
+            bowling,
+        }
+    }
+
     type MatchStatsRecord = CricketMatchStatsRecord;
     const MATCH_STATS_FIELDS: &'static [&'static str] = &[
         "runs",
@@ -501,6 +548,24 @@ pub struct CricketSideResultRecord {
     pub runs_against: u64,
     #[serde(default)]
     pub wickets_taken: u64,
+}
+
+/// A player's single-match cricket bests.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CricketBestsRecord {
+    /// Highest score in a match.
+    pub runs: Option<BestCount>,
+    /// Best bowling spell: most wickets, fewest runs on a tie.
+    pub bowling: Option<BestSpell>,
+}
+
+/// A best bowling spell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BestSpell {
+    pub wickets: u64,
+    pub runs_conceded: u64,
+    pub balls_bowled: u64,
+    pub match_id: String,
 }
 
 /// One match's cricket counters (see [`SportRecord::MatchStatsRecord`]),
@@ -623,5 +688,47 @@ mod tests {
         assert_eq!(cricket.runs, 0);
         assert_eq!(cricket.balls_faced, 0);
         assert_eq!(cricket.balls_bowled, 0);
+    }
+}
+
+#[cfg(test)]
+mod bests_tests {
+    use super::*;
+
+    fn hit(stats: Value) -> Value {
+        json!({ "hits": { "hits": [{ "_source": { "match_id": "m7", "stats": { "cricket": stats } } }] } })
+    }
+
+    #[test]
+    fn bests_read_the_top_hit_of_each_search() {
+        let runs = hit(json!({ "runs": 54 }));
+        let spell = hit(json!({ "wickets": 4, "runs_conceded": 18, "balls_bowled": 24 }));
+        let b = Cricket::parse_bests(&[runs, spell]);
+        assert_eq!(
+            b.runs,
+            Some(BestCount {
+                value: 54,
+                match_id: "m7".into()
+            })
+        );
+        assert_eq!(
+            b.bowling,
+            Some(BestSpell {
+                wickets: 4,
+                runs_conceded: 18,
+                balls_bowled: 24,
+                match_id: "m7".into()
+            })
+        );
+    }
+
+    #[test]
+    fn no_hits_means_no_bests() {
+        let none = json!({ "hits": { "hits": [] } });
+        assert_eq!(
+            Cricket::parse_bests(&[none.clone(), none]),
+            CricketBestsRecord::default()
+        );
+        assert_eq!(Cricket::parse_bests(&[]), CricketBestsRecord::default());
     }
 }

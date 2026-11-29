@@ -2,7 +2,6 @@ import { useNavigate } from 'react-router-dom'
 import type { components } from '@/types/api'
 import { Avatar } from './Avatar'
 import { FollowButton } from './FollowButton'
-import { totalMatches } from '@/lib/stats'
 
 type UserProfile = components['schemas']['UserProfile']
 
@@ -13,7 +12,7 @@ export interface UserCardProps {
 }
 
 /**
- * A single-line user row: avatar, name, a follower / matches summary, and a
+ * A single-line user row: avatar, name, a follower count, and a
  * follow toggle. Clicking the row (anywhere but the button) opens the user's
  * profile. Shared by the search page and the follower/following lists, so all
  * three render identically and stay in sync via the shared `FollowButton`.
@@ -21,7 +20,6 @@ export interface UserCardProps {
 export function UserCard({ user, currentUserId }: UserCardProps) {
   const navigate = useNavigate()
   const isSelf = currentUserId === user.id
-  const matches = totalMatches(user.stats)
 
   return (
     <div className="flex items-center gap-3 px-4 py-3.5">
@@ -39,8 +37,7 @@ export function UserCard({ user, currentUserId }: UserCardProps) {
           <div className="truncate text-sm font-semibold">{user.name}</div>
           <div className="truncate text-xs text-muted-foreground">
             {user.follower_count.toLocaleString()}{' '}
-            {user.follower_count === 1 ? 'follower' : 'followers'} · {matches}{' '}
-            {matches === 1 ? 'match' : 'matches'}
+            {user.follower_count === 1 ? 'follower' : 'followers'}
           </div>
         </div>
       </button>

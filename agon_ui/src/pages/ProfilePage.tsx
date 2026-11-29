@@ -26,7 +26,8 @@ import { useAuth } from '@/hooks/useAuth'
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
 import { useMatchesTogether } from '@/hooks/useMatchesTogether'
 import { useProfileView } from '@/hooks/useProfileView'
-import { sortedByActivity, totalMatches, overallWinRate, formatWinRate } from '@/lib/stats'
+import { sortedByActivity, totalMatches, totalWins, overallWinRate, formatWinRate } from '@/lib/stats'
+import { useUserSummary } from '@/hooks/useUserSummary'
 import { sportLabel, type MatchType } from '@/lib/sports'
 import {
   canBeRanked,
@@ -223,9 +224,11 @@ function OwnProfile({
   const filtered = useMemo(() => filterMatches(matches, filter, q), [matches, filter, q])
   const narrowed = filter !== 'all' || q.trim() !== ''
 
-  const matches_played = totalMatches(profile.stats)
-  const winRate = overallWinRate(profile.stats)
-  const sportRows = sortedByActivity(profile.stats)
+  const { data: summary } = useUserSummary(profile.id)
+  const matches_played = summary ? totalMatches(summary) : 0
+  const wins = summary ? totalWins(summary) : 0
+  const winRate = summary ? overallWinRate(summary) : null
+  const sportRows = summary ? sortedByActivity(summary) : []
 
   return (
     <div className="flex flex-col gap-4 xl:mx-auto xl:max-w-[1080px]">
@@ -281,7 +284,7 @@ function OwnProfile({
             aria-label="All sports"
             stats={[
               { value: matches_played, label: 'Matches' },
-              { value: totalWins(profile), label: 'Wins' },
+              { value: wins, label: 'Wins' },
               { value: formatWinRate(winRate), label: 'Win rate' },
             ]}
           />
@@ -401,11 +404,6 @@ function UnratedSportsNote({ sports }: { sports: MatchType[] }) {
   )
 }
 
-function totalWins(profile: UserProfile): number {
-  const stats = profile.stats
-  return sortedByActivity(stats).reduce((sum, s) => sum + s.stats.wins, 0)
-}
-
 const H2H_FILTERS: { id: string; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'against', label: 'As opponents' },
@@ -438,9 +436,11 @@ function OtherProfile({
     [together, filter],
   )
 
-  const matches_played = totalMatches(profile.stats)
-  const winRate = overallWinRate(profile.stats)
-  const sportRows = sortedByActivity(profile.stats)
+  const { data: summary } = useUserSummary(profile.id)
+  const matches_played = summary ? totalMatches(summary) : 0
+  const wins = summary ? totalWins(summary) : 0
+  const winRate = summary ? overallWinRate(summary) : null
+  const sportRows = summary ? sortedByActivity(summary) : []
 
   return (
     <div className="flex flex-col gap-4 xl:mx-auto xl:max-w-[1080px]">
@@ -489,7 +489,7 @@ function OtherProfile({
             aria-label={`${profile.name}'s overall stats`}
             stats={[
               { value: matches_played, label: 'Matches' },
-              { value: totalWins(profile), label: 'Wins' },
+              { value: wins, label: 'Wins' },
               { value: formatWinRate(winRate), label: 'Win rate' },
             ]}
           />

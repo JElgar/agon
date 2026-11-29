@@ -22,6 +22,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '
 import { Avatar } from './Avatar'
 
 type UserProfile = components['schemas']['UserProfile']
+type UserRecord = components['schemas']['UserRecord']
+type MatchType = components['schemas']['MatchType']
 type SquadLabel = components['schemas']['SquadLabel']
 
 /** One person in the pool, however the surface keys them. */
@@ -70,25 +72,37 @@ function pct(x: number) {
 
 const CERTAINTY_TEXT = ['', 'Little history', 'Some history', 'Solid'] as const
 
-/** Profiles for every pool member with an account — the public rating and
- *  win/loss record the split is estimated from. Shares its cache key with
- *  nothing else on purpose: it's the full profile, fetched once per sheet. */
-function usePoolProfiles(userIds: string[]) {
+/** A pool member's public profile and their record in the sport being
+ *  split — what the split is estimated from. */
+interface PoolEntry {
+  profile: UserProfile
+  record: UserRecord | undefined
+}
+
+/** Profiles and sport records for every pool member with an account. Shares
+ *  its cache keys with nothing else on purpose: it's fetched once per sheet. */
+function usePoolProfiles(userIds: string[], sport: string) {
   const unique = [...new Set(userIds)]
   const results = useQueries({
     queries: unique.map((id) => ({
-      queryKey: ['auto-assign-profile', id],
+      queryKey: ['auto-assign-profile', id, sport],
       staleTime: 60_000,
-      queryFn: async (): Promise<UserProfile> => {
-        const { data, error } = await fetchClient.GET('/users/{user_id}', {
-          params: { path: { user_id: id } },
-        })
-        if (error || !data) throw new Error('Could not load a player')
-        return data as UserProfile
+      queryFn: async (): Promise<PoolEntry> => {
+        const [profile, summary] = await Promise.all([
+          fetchClient.GET('/users/{user_id}', { params: { path: { user_id: id } } }),
+          fetchClient.GET('/users/{user_id}/summary', {
+            params: { path: { user_id: id }, query: { sport: sport as MatchType } },
+          }),
+        ])
+        if (profile.error || !profile.data) throw new Error('Could not load a player')
+        return {
+          profile: profile.data as UserProfile,
+          record: summary.data?.sports.find((s) => s.sport === sport)?.record,
+        }
       },
     })),
   })
-  const profiles = new Map<string, UserProfile>()
+  const profiles = new Map<string, PoolEntry>()
   unique.forEach((id, i) => {
     const data = results[i]?.data
     if (data) profiles.set(id, data)
@@ -97,23 +111,20 @@ function usePoolProfiles(userIds: string[]) {
 }
 
 /** A member's history in this sport, from their public profile. */
-function historyFor(profile: UserProfile | undefined, sport: string) {
-  if (!profile) return { rating: undefined, record: undefined }
-  const ladder = profile.ratings.find((r) => r.ladder === sport)
-  const stats = (profile.stats as Record<string, unknown>)[sport] as
-    | { matches_played?: number; wins?: number; draws?: number; losses?: number }
-    | null
-    | undefined
+function historyFor(entry: PoolEntry | undefined, sport: string) {
+  if (!entry) return { rating: undefined, record: undefined }
+  const ladder = entry.profile.ratings.find((r) => r.ladder === sport)
+  const record = entry.record
   return {
     rating: ladder
       ? { rating: ladder.rating, confidence: ladder.confidence, matches_rated: ladder.matches_rated }
       : undefined,
-    record: stats
+    record: record
       ? {
-          played: stats.matches_played ?? 0,
-          wins: stats.wins ?? 0,
-          draws: stats.draws ?? 0,
-          losses: stats.losses ?? 0,
+          played: record.played,
+          wins: record.won,
+          draws: record.drawn,
+          losses: record.lost,
         }
       : undefined,
   }
@@ -162,6 +173,7 @@ export function AutoAssignSheet({
 
   const { profiles, loading: profilesLoading } = usePoolProfiles(
     members.flatMap((m) => (m.userId ? [m.userId] : [])),
+    target.sport,
   )
   const byId = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
 

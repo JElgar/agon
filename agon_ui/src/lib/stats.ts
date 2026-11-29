@@ -1,72 +1,62 @@
 import type { components } from '@/types/api'
 import type { MatchType } from '@/lib/sports'
 
-export type UserStats = components['schemas']['UserStats']
-export type GenericPlayerStats = components['schemas']['GenericPlayerStats']
-export type CricketPlayerStats = components['schemas']['CricketPlayerStats']
-export type FootballPlayerStats = components['schemas']['FootballPlayerStats']
+export type UserSummary = components['schemas']['UserSummary']
+export type UserRecord = components['schemas']['UserRecord']
 export type BestFigure = components['schemas']['BestFigure']
 
-/** Every stats field on `UserStats`, in the order sport rows should list. */
-const SPORT_ORDER: MatchType[] = [
-  'cricket',
-  'football',
-  'tennis',
-  'badminton',
-  'squash',
-  'table_tennis',
-  'netball',
-  'other',
-]
+/** A win/draw/loss tally with the counts the stats UI shows. */
+export interface PlayerRecord {
+  matches_played: number
+  wins: number
+  draws: number
+  losses: number
+  /** `null` when no confirmed matches have been played yet — display as
+   *  "-", not 0%. */
+  win_percentage: number | null
+}
 
-/** One populated sport slot off `UserStats` — the sport tag alongside its
- *  (always-present) common counters, for code that only needs those. */
+/** A summary's W/D/L tally as a [`PlayerRecord`]. */
+export function playerRecord(record: UserRecord): PlayerRecord {
+  return {
+    matches_played: record.played,
+    wins: record.won,
+    draws: record.drawn,
+    losses: record.lost,
+    win_percentage: record.played > 0 ? (record.won / record.played) * 100 : null,
+  }
+}
+
+/** One sport the user has played, with their record in it. */
 export interface SportStatsEntry {
   sport: MatchType
-  stats: GenericPlayerStats
+  stats: PlayerRecord
 }
 
-/** Every sport the user has a stats entry for (i.e. has played a confirmed
- *  match in), in `SPORT_ORDER`. Each `CricketPlayerStats`/`FootballPlayerStats`
- *  carries `GenericPlayerStats`'s fields directly (the API flattens them), so
- *  they satisfy this shape as-is. */
-export function sportEntries(stats: UserStats): SportStatsEntry[] {
-  return SPORT_ORDER.filter((sport) => stats[sport] != null).map((sport) => ({
-    sport,
-    stats: stats[sport] as GenericPlayerStats,
-  }))
-}
-
-/** Sports played, most-active first — for the stats table. */
-export function sortedByActivity(stats: UserStats): SportStatsEntry[] {
-  return [...sportEntries(stats)].sort(
-    (a, b) => b.stats.matches_played - a.stats.matches_played,
-  )
+/** Sports played, most-active first (the API already orders them). */
+export function sortedByActivity(summary: UserSummary): SportStatsEntry[] {
+  return summary.sports
+    .filter((s) => s.record.played > 0)
+    .map((s) => ({ sport: s.sport, stats: playerRecord(s.record) }))
+    .sort((a, b) => b.stats.matches_played - a.stats.matches_played)
 }
 
 /** Total matches played across all sports. */
-export function totalMatches(stats: UserStats): number {
-  return sportEntries(stats).reduce((sum, s) => sum + s.stats.matches_played, 0)
+export function totalMatches(summary: UserSummary): number {
+  return summary.overall.played
 }
 
 /** Total wins across all sports. */
-export function totalWins(stats: UserStats): number {
-  return sportEntries(stats).reduce((sum, s) => sum + s.stats.wins, 0)
+export function totalWins(summary: UserSummary): number {
+  return summary.overall.won
 }
 
 /**
- * Overall win rate (0–100) across all sports, weighted by matches played — the
- * per-sport `win_percentage` values can't just be averaged. Returns `null`
- * when no confirmed matches have been played (nothing to divide by).
+ * Overall win rate (0–100) across all sports. Returns `null` when no
+ * confirmed matches have been played (nothing to divide by).
  */
-export function overallWinRate(stats: UserStats): number | null {
-  const played = totalMatches(stats)
-  if (played === 0) return null
-  const wins = sportEntries(stats).reduce(
-    (sum, s) => sum + ((s.stats.win_percentage ?? 0) / 100) * s.stats.matches_played,
-    0,
-  )
-  return (wins / played) * 100
+export function overallWinRate(summary: UserSummary): number | null {
+  return playerRecord(summary.overall).win_percentage
 }
 
 /**

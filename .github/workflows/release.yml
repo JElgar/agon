@@ -8,6 +8,14 @@ permissions:
   contents: write
   packages: write
 
+# One release at a time: a run that is already going keeps going, and while it
+# does at most one newer run waits (a newer push replaces the waiting one).
+# `deploy` commits to the stack config and runs `pulumi up`, which must not
+# overlap with another run's.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   changes:
     # Same-repo relative path (not `JElgar/agon/...@main`): this file must

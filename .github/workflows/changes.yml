@@ -1,11 +1,12 @@
 on:
   workflow_call:
     inputs:
-      # Diff against the commit last deployed to staging (the
-      # `deployed-staging` tag, moved by deploy.yml) rather than the previous
-      # push. Release runs are queued and a waiting run can be replaced by a
-      # newer one, so "what changed in this push" would lose the replaced
-      # run's changes; "what changed since the last deploy" does not.
+      # Diff each image's paths against the commit its image in
+      # agon_infra/Pulumi.staging.yaml was built from (the `sha-<commit>`
+      # tag), rather than the previous push. Release runs are queued and a
+      # waiting run can be replaced by a newer one, so "what changed in this
+      # push" would lose the replaced run's changes; "what changed since this
+      # component was last deployed" does not.
       since-deployed:
         required: false
         type: boolean
@@ -28,52 +29,56 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
-      service: ${{ steps.filter.outputs.service }}
-      worker: ${{ steps.filter.outputs.worker }}
-      ui: ${{ steps.filter.outputs.ui }}
+      service: ${{ steps.service.outputs.service || steps.filter.outputs.service }}
+      worker: ${{ steps.worker.outputs.worker || steps.filter.outputs.worker }}
+      ui: ${{ steps.ui.outputs.ui || steps.filter.outputs.ui }}
       garmin: ${{ steps.filter.outputs.garmin }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          fetch-tags: true
 
-      - name: Find the last deployed commit
+      # The commit each image was built from, read from the staging config on
+      # main (not this run's checkout, which can predate the last deploy). An
+      # empty value (no config, unknown commit) falls back to the previous
+      # push as the base.
+      - name: Find the commits last deployed to staging
         id: deployed
         if: inputs.since-deployed
         run: |
-          sha=$(git rev-parse -q --verify 'refs/tags/deployed-staging^{commit}' || true)
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          git fetch -q origin main
+          config=$(git show origin/main:agon_infra/Pulumi.staging.yaml)
+          for component in service worker ui; do
+            tag=$(printf '%s\n' "$config" | sed -n "s|.*agon_${component}:sha-\([0-9a-f]*\).*|\1|p" | head -1)
+            sha=
+            if [ -n "$tag" ]; then
+              sha=$(git rev-parse -q --verify "$tag^{commit}" || true)
+            fi
+            echo "$component=$sha" >> "$GITHUB_OUTPUT"
+          done
 
       - uses: dorny/paths-filter@v3
         id: filter
         with:
-          # Empty when there is no tag yet (or this is not a release run),
-          # which falls back to the action's default base.
-          base: ${{ steps.deployed.outputs.sha }}
-          # agon_core and agon_services_core are path-dependencies of both
-          # binaries, and Cargo.lock /
-          # root Cargo.toml changes (a bumped shared dep, a new workspace
-          # member) can affect either build — so both `service` and `worker`
-          # list those paths too. (YAML anchors don't flatten list items, so
-          # this is spelled out per-filter rather than shared via `&core`.)
-          filters: |
-            service:
-              - 'agon_core/**'
-              - 'agon_services_core/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'agon_service/**'
-            worker:
-              - 'agon_core/**'
-              - 'agon_services_core/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'agon_worker/**'
-            ui:
-              - 'agon_ui/**'
-              - 'agon_core/**'
-              - 'agon_core_wasm/**'
-            garmin:
-              - 'agon_garmin_app/**'
-              - '.github/workflows/build-garmin.yml'
+          filters: .github/path-filters.yml
+
+      - uses: dorny/paths-filter@v3
+        id: service
+        if: inputs.since-deployed
+        with:
+          base: ${{ steps.deployed.outputs.service }}
+          filters: .github/path-filters.yml
+
+      - uses: dorny/paths-filter@v3
+        id: worker
+        if: inputs.since-deployed
+        with:
+          base: ${{ steps.deployed.outputs.worker }}
+          filters: .github/path-filters.yml
+
+      - uses: dorny/paths-filter@v3
+        id: ui
+        if: inputs.since-deployed
+        with:
+          base: ${{ steps.deployed.outputs.ui }}
+          filters: .github/path-filters.yml

@@ -111,13 +111,33 @@ async fn main() {
         }
     };
 
+    // How many `Consumer::run` loops to poll the events queue with
+    // concurrently. Each one can have at most `batch_size` (<=10, an SQS
+    // limit) messages in flight at a time, so with one loop the worker can
+    // never have more than 10 events in flight regardless of how fast
+    // DynamoDB Streams produces them — exactly the bottleneck that let a CI
+    // burst (one `agon_tests` run writes thousands of stream events in a few
+    // minutes) pile up a multi-minute backlog on `agon-events-staging` and
+    // blow past every test's 20s `eventually()` budget, even though nothing
+    // was actually stuck or erroring. Running several independent loops
+    // against the same queue multiplies that ceiling; SQS has no issue with
+    // many concurrent long-pollers on one queue. Default chosen to give real
+    // headroom over a burst without needing a bigger k8s deployment.
+    let worker_concurrency: usize = std::env::var("AGON_WORKER_CONCURRENCY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(4);
+
     // Run the SQS consumers AND the Temporal worker concurrently. The Temporal
     // worker's futures are `!Send` (workflows run single-threaded by design,
     // using Rc/RefCell internally), so it cannot be `tokio::spawn`ed — `join!`
-    // polls all of them on this same task, which doesn't require `Send`. Both
-    // consumers observe the same shutdown signal (fanned out below).
+    // polls all of them on this same task, which doesn't require `Send`. All
+    // consumer loops observe the same shutdown signal (fanned out below).
     let (shutdown_tx, _) = tokio::sync::broadcast::channel::<()>(1);
-    let events_shutdown = subscribe_shutdown(&shutdown_tx);
+    let events_shutdowns: Vec<_> = (0..worker_concurrency)
+        .map(|_| subscribe_shutdown(&shutdown_tx))
+        .collect();
     let asset_shutdown = subscribe_shutdown(&shutdown_tx);
     let signal_fut = async move {
         shutdown_signal().await;
@@ -125,7 +145,11 @@ async fn main() {
         let _ = shutdown_tx.send(());
     };
 
-    let consumer_fut = consumer.run(Box::pin(events_shutdown));
+    let consumer_fut = futures::future::join_all(
+        events_shutdowns
+            .into_iter()
+            .map(|sd| consumer.run(Box::pin(sd))),
+    );
     let asset_fut = asset_consumer.run(Box::pin(asset_shutdown));
     let temporal_fut = async {
         if let Err(e) = temporal::worker::run(dao, opensearch).await {

@@ -49,3 +49,4 @@ config:
     secure: AAABAFYDBKQfwM68gNQ4ro6VTvEBoCpew42i1rouXqAVMffxFj71ufvxai+/pnsasBs1u1L/DJ8q55wFQgnyS+Nyag==
   agon_infra:posthogKey: phc_BapCx4JvUSTkBQPuDzahzoEAZSUex7t2LaqfMWt5GtTp
   agon_infra:posthogHost: https://eu.i.posthog.com
+  agon_infra:e2eSecondaryEmail: agon-e2e-bot-2@example.com

@@ -32,7 +32,7 @@ export async function signInSecondAccount(
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
   const profileHeading = page.getByRole('heading', { name: 'Complete your profile' })
-  const feedLink = page.getByRole('link', { name: 'Feed' }).first()
+  const feedLink = page.getByRole('link', { name: 'Home', exact: true }).first()
   await expect(profileHeading.or(feedLink)).toBeVisible({ timeout: 20_000 })
 
   if (await profileHeading.isVisible()) {

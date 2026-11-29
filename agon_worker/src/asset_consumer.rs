@@ -99,7 +99,7 @@ impl AssetConsumer {
         if messages.is_empty() {
             return Ok(());
         }
-        tracing::debug!(count = messages.len(), "received asset batch");
+        tracing::info!(count = messages.len(), "received asset batch");
 
         let futures = messages.iter().map(|m| self.process_and_ack(m));
         join_all(futures).await;

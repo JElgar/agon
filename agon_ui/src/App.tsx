@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import {
   BrowserRouter,
   Routes,
@@ -10,6 +10,8 @@ import {
 import { Bell, Search, Shield } from 'lucide-react'
 import { AuthProvider, useAuth } from '@/hooks/useAuth'
 import { PushNotificationsProvider } from '@/hooks/usePushNotifications'
+import { ForgotPasswordForm } from '@/components/auth/ForgotPasswordForm'
+import { SetNewPasswordForm } from '@/components/auth/SetNewPasswordForm'
 import { LoginForm } from '@/components/auth/LoginForm'
 import { CreateProfileForm } from '@/components/auth/CreateProfileForm'
 import { InvitePreviewBanner } from '@/components/auth/InvitePreviewBanner'
@@ -269,7 +271,8 @@ function usePendingLinkCapture(): PendingInvite | null {
 type ProfileGate = 'has-profile' | 'needs-profile'
 
 function AuthenticatedApp() {
-  const { user, session, signOut, loading: authLoading } = useAuth()
+  const { user, session, signOut, loading: authLoading, recovering, finishRecovery } = useAuth()
+  const [forgotPassword, setForgotPassword] = useState(false)
 
   // Capture an invite/join token (if the visitor arrived via a link) so it
   // survives login. `pendingLink` is the token on the *current* URL, used to
@@ -317,12 +320,26 @@ function AuthenticatedApp() {
     return <CenteredMessage>Loading…</CenteredMessage>
   }
 
+  if (user && recovering) {
+    return (
+      <CenteredMessage>
+        <div className="w-full max-w-md">
+          <SetNewPasswordForm onDone={finishRecovery} />
+        </div>
+      </CenteredMessage>
+    )
+  }
+
   if (!user) {
     return (
       <CenteredMessage>
         <div className="w-full max-w-md">
           {pendingLink && <InvitePreviewBanner {...pendingLink} />}
-          <LoginForm />
+          {forgotPassword ? (
+            <ForgotPasswordForm onBack={() => setForgotPassword(false)} />
+          ) : (
+            <LoginForm onForgotPassword={() => setForgotPassword(true)} />
+          )}
         </div>
       </CenteredMessage>
     )

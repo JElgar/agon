@@ -22,7 +22,7 @@ import { Logo } from '@/components/agon/Logo'
 import { Button } from '@/components/ui/button'
 import { ThemeProvider } from '@/hooks/useTheme'
 import { useUnreadNotificationsCount } from '@/hooks/useUnreadCount'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { fetchClient } from '@/lib/api-client'
 import { FeedPage } from '@/pages/FeedPage'
 import { BrowseMatchesPage } from '@/pages/BrowseMatchesPage'
@@ -49,6 +49,7 @@ import { AdminUsersPage } from '@/pages/admin/AdminUsersPage'
 import { AdminMatchesPage } from '@/pages/admin/AdminMatchesPage'
 import { AdminOpenSearchPage } from '@/pages/admin/AdminOpenSearchPage'
 import { useIsAdmin } from '@/hooks/useIsAdmin'
+import { currentUserQuery } from '@/hooks/useCurrentUser'
 import { CreatePage } from '@/pages/CreatePage'
 import { CreateTournamentPage } from '@/pages/CreateTournamentPage'
 import { TournamentPage } from '@/pages/TournamentPage'
@@ -277,6 +278,7 @@ function AuthenticatedApp() {
   const pendingLink = usePendingLinkCapture()
   const isOnline = useOnlineStatus()
   const location = useLocation()
+  const queryClient = useQueryClient()
 
   // Resolve the caller's Agon profile. A 404 means the Supabase account exists
   // but hasn't completed signup (no `/users` record yet) → show profile creation.
@@ -289,6 +291,10 @@ function AuthenticatedApp() {
   // account had a profile last time it successfully checked, so someone who
   // has already been let into the app isn't dropped back onto an error
   // screen just because they lost connectivity.
+  //
+  // On success the response also seeds `currentUserQuery`'s cache, so the
+  // nav, `useIsAdmin` and the rest of its readers start from this fetch
+  // instead of each requesting `/users/me` again.
   const gate = useQuery({
     queryKey: ['profile-gate'],
     enabled: !!session,
@@ -297,6 +303,7 @@ function AuthenticatedApp() {
       try {
         const { data, response } = await fetchClient.GET('/users/me')
         if (data) {
+          queryClient.setQueryData(currentUserQuery.queryKey, data)
           setHasProfileCache(true)
           identifyPosthogUser(data.profile.id)
           return 'has-profile'

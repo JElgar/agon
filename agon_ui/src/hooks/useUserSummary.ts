@@ -16,6 +16,9 @@ export function useUserSummary(
   return useQuery({
     queryKey: ['user-summary', userId, sport ?? 'all'],
     enabled: !!userId,
+    // `DesktopNav` reads the signed-in user's summary on every page, so without
+    // this the profile/feed page mounting just after it refetches the same data.
+    staleTime: 60_000,
     queryFn: async (): Promise<UserSummary> => {
       const { data, error } = await fetchClient.GET('/users/{user_id}/summary', {
         params: { path: { user_id: userId! }, query: { sport } },

@@ -587,6 +587,24 @@ const assetOac = new aws.cloudfront.OriginAccessControl("agon-assets", {
 	signingProtocol: "sigv4",
 });
 
+// Browser caching for the public images. The TTLs on the cache behaviour only
+// govern CloudFront's edge cache; the browser follows the response's
+// Cache-Control, which S3 objects don't carry, so without this every page load
+// re-fetches each avatar. Safe to cache long: every upload mints a new asset id
+// (`<purpose>/<id>`), so a changed profile/team image is a new URL, never new
+// bytes at an old one.
+const publicAssetHeaders = new aws.cloudfront.ResponseHeadersPolicy("agon-assets-public", {
+	name: `agon-assets-public-${pulumi.getStack()}`,
+	comment: "Browser cache headers for public profile/team images",
+	customHeadersConfig: {
+		items: [{
+			header: "Cache-Control",
+			value: "public, max-age=2592000, immutable",
+			override: true,
+		}],
+	},
+});
+
 const assetsCdn = new aws.cloudfront.Distribution("agon-assets", {
 	enabled: true,
 	comment: `agon assets (${pulumi.getStack()})`,
@@ -604,6 +622,7 @@ const assetsCdn = new aws.cloudfront.Distribution("agon-assets", {
 		allowedMethods: ["GET", "HEAD"],
 		cachedMethods: ["GET", "HEAD"],
 		compress: true,
+		responseHeadersPolicyId: publicAssetHeaders.id,
 		forwardedValues: {
 			queryString: false,
 			cookies: { forward: "none" },

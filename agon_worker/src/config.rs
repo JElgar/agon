@@ -19,6 +19,9 @@ pub struct Config {
     /// CloudFront base URL used to build the canonical serving URL stored on an
     /// asset when it uploads (`AGON_ASSETS_CDN_URL`).
     pub assets_cdn_url: String,
+    /// The private asset bucket the asset consumer reads uploaded originals
+    /// from and writes their served variants to (`AGON_ASSETS_BUCKET`).
+    pub assets_bucket: String,
     /// The FCM sender's GCP service-account key, as downloaded JSON
     /// (`AGON_FCM_SERVICE_ACCOUNT_JSON`) — verbatim, so Pulumi can hand it
     /// through with no reshaping. Optional like `OTEL_EXPORTER_OTLP_ENDPOINT`:
@@ -52,6 +55,7 @@ impl Config {
             assets_cdn_url: required("AGON_ASSETS_CDN_URL")?
                 .trim_end_matches('/')
                 .to_string(),
+            assets_bucket: required("AGON_ASSETS_BUCKET")?,
             fcm_service_account_json: env::var("AGON_FCM_SERVICE_ACCOUNT_JSON").ok(),
             ui_base_url: env::var("AGON_UI_URL")
                 .ok()

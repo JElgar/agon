@@ -18,6 +18,7 @@ mod consumer;
 mod error;
 mod event;
 mod handlers;
+mod image_variants;
 mod temporal;
 
 use agon_services_core::dao::Dao;
@@ -78,8 +79,16 @@ async fn main() {
 
     // The asset consumer shares the SQS client, DAO and config; build it before
     // moving `config` into the main consumer.
+    // Path-style only for a local S3 stand-in (MinIO); see the same switch in
+    // agon_service/src/assets.rs.
+    let s3 = aws_sdk_s3::Client::from_conf(
+        aws_sdk_s3::config::Builder::from(&aws_config)
+            .force_path_style(std::env::var("AGON_ASSETS_S3_FORCE_PATH_STYLE").is_ok())
+            .build(),
+    );
     let asset_consumer = asset_consumer::AssetConsumer::new(
         sqs.clone(),
+        s3,
         dao.clone(),
         std::sync::Arc::new(config.clone()),
     );

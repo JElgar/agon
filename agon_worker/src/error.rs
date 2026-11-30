@@ -46,6 +46,10 @@ pub enum WorkerError {
     /// An SQS operation failed.
     #[error("sqs error: {0}")]
     Sqs(String),
+
+    /// An S3 read/write of asset bytes failed. Transient → retry.
+    #[error("storage error: {0}")]
+    Storage(String),
 }
 
 impl WorkerError {

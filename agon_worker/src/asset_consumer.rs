@@ -1,8 +1,15 @@
 //! The S3 asset-upload consumer loop.
 //!
 //! Long-polls the asset-events queue (fed by S3 → EventBridge → SQS on
-//! `Object Created`), and flips the corresponding `Asset` from `pending` to
-//! `uploaded`, recording its canonical CloudFront serving URL.
+//! `Object Created`). For each uploaded original it renders the served,
+//! metadata-free variants (`image_variants`), writes them to
+//! `{purpose}/{id}/{size}.webp`, and only then flips the `Asset` from
+//! `pending` to `uploaded`, recording the largest variant's CloudFront URL. An
+//! upload that doesn't decode as an image is marked `failed` instead.
+//!
+//! The variants' own writes land in the same bucket and come back through this
+//! queue as `Object Created` too; they're recognised by key and acknowledged
+//! without work.
 //!
 //! This is the transition the API deliberately does NOT perform itself: the API
 //! only issues the presigned PUT, and the object actually landing in the bucket
@@ -12,19 +19,32 @@
 //!
 //! ACK discipline mirrors the main consumer: delete only on success, so a
 //! transient DynamoDB failure redelivers after the visibility timeout. The
-//! handler is idempotent (marking an already-uploaded asset uploaded is a no-op
-//! write), so redelivery is safe.
+//! handler is idempotent (an asset that's already `uploaded` or `failed` is
+//! skipped, and re-rendering would rewrite identical variants), so redelivery
+//! is safe.
 
 use std::sync::Arc;
 
 use agon_services_core::dao::Dao;
+use agon_services_core::dao::error::DaoError;
 use aws_sdk_sqs::Client as SqsClient;
 use aws_sdk_sqs::types::Message;
-use futures::future::join_all;
+use futures::future::{join_all, try_join_all};
 use serde::Deserialize;
+use tokio::sync::Semaphore;
 
 use crate::config::Config;
 use crate::error::{WorkerError, WorkerResult};
+use crate::image_variants::{self, VARIANT_CONTENT_TYPE};
+
+/// Prefix the API uploads originals under. Private: CloudFront refuses it (see
+/// `agon_infra/index.ts`), since an original still has its metadata.
+const ORIGINALS_PREFIX: &str = "originals";
+
+/// How many originals are decoded at once. A decoded 12-megapixel photo is
+/// tens of MB and a pathological one up to `image_variants`' 400 MB cap, so
+/// this bounds the worker's memory, not its throughput (uploads are rare).
+const MAX_CONCURRENT_RENDERS: usize = 2;
 
 /// The slice of the S3 EventBridge "Object Created" event we need: the object
 /// key. EventBridge wraps the S3 detail under `detail`; we ignore the rest.
@@ -52,13 +72,21 @@ struct S3Object {
 #[derive(Clone)]
 pub struct AssetConsumer {
     sqs: SqsClient,
+    s3: aws_sdk_s3::Client,
     dao: Dao,
     config: Arc<Config>,
+    renders: Arc<Semaphore>,
 }
 
 impl AssetConsumer {
-    pub fn new(sqs: SqsClient, dao: Dao, config: Arc<Config>) -> Self {
-        Self { sqs, dao, config }
+    pub fn new(sqs: SqsClient, s3: aws_sdk_s3::Client, dao: Dao, config: Arc<Config>) -> Self {
+        Self {
+            sqs,
+            s3,
+            dao,
+            config,
+            renders: Arc::new(Semaphore::new(MAX_CONCURRENT_RENDERS)),
+        }
     }
 
     /// Run the poll loop until `shutdown` resolves.
@@ -134,20 +162,99 @@ impl AssetConsumer {
             .map_err(|e| WorkerError::Malformed(format!("bad S3 event: {e}")))?;
         let storage_key = event.detail.object.key;
 
-        // The asset id is the last path segment of the object key
-        // (`{purpose}/{id}`); the key is the DAO's `storage_key`.
-        let asset_id = asset_id_from_key(&storage_key).ok_or_else(|| {
-            WorkerError::Malformed(format!("unexpected object key: {storage_key}"))
-        })?;
+        let (served_prefix, asset_id) = match classify_key(&storage_key) {
+            Some(ObjectKey::Original {
+                served_prefix,
+                asset_id,
+            }) => (served_prefix, asset_id),
+            Some(ObjectKey::Variant) => {
+                tracing::debug!(key = %storage_key, "variant written; nothing to do");
+                return Ok(());
+            }
+            None => {
+                return Err(WorkerError::Malformed(format!(
+                    "unexpected object key: {storage_key}"
+                )));
+            }
+        };
 
-        let url = format!("{}/{}", self.config.assets_cdn_url, storage_key);
-        // Idempotent: marking an already-uploaded asset uploaded is a harmless
-        // re-write. A missing asset (id not found) is a DaoError::NotFound →
-        // transient, so it redelivers — the asset item may not be visible yet if
-        // this event races the create write. It lands in the DLQ if it never
-        // appears.
+        // A missing asset is transient: this event can race the API's create
+        // write, so it redelivers, and lands in the DLQ if it never appears.
+        let asset = self
+            .dao
+            .get_asset(asset_id)
+            .await?
+            .ok_or_else(|| DaoError::NotFound(format!("asset {asset_id}")))?;
+        if asset.status != "pending" {
+            tracing::info!(asset = %asset_id, status = %asset.status, "asset already processed; skipping");
+            return Ok(());
+        }
+
+        let _permit = self
+            .renders
+            .acquire()
+            .await
+            .map_err(|e| WorkerError::Storage(format!("render semaphore closed: {e}")))?;
+
+        let original = self.read_object(&storage_key).await?;
+        let rendered =
+            tokio::task::spawn_blocking(move || image_variants::render_variants(&original))
+                .await
+                // A panic inside a decoder is a property of these bytes, not a
+                // transient fault: retrying would only panic again.
+                .unwrap_or_else(|e| Err(format!("render panicked: {e}")));
+        let variants = match rendered {
+            Ok(v) => v,
+            Err(reason) => {
+                tracing::warn!(asset = %asset_id, reason = %reason, "upload is not a usable image; marking failed");
+                self.dao.mark_asset_failed(asset_id).await?;
+                return Ok(());
+            }
+        };
+
+        try_join_all(variants.into_iter().map(|v| {
+            let key = image_variants::variant_key(&served_prefix, v.size);
+            async move { self.write_object(&key, v.bytes).await }
+        }))
+        .await?;
+
+        let url = format!(
+            "{}/{}",
+            self.config.assets_cdn_url,
+            image_variants::variant_key(&served_prefix, image_variants::FULL_SIZE)
+        );
         self.dao.mark_asset_uploaded(asset_id, &url).await?;
-        tracing::info!(asset = %asset_id, "asset marked uploaded");
+        tracing::info!(asset = %asset_id, "asset variants rendered; marked uploaded");
+        Ok(())
+    }
+
+    async fn read_object(&self, key: &str) -> WorkerResult<Vec<u8>> {
+        let out = self
+            .s3
+            .get_object()
+            .bucket(&self.config.assets_bucket)
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| WorkerError::Storage(format!("get {key}: {e}")))?;
+        let bytes = out
+            .body
+            .collect()
+            .await
+            .map_err(|e| WorkerError::Storage(format!("read {key}: {e}")))?;
+        Ok(bytes.into_bytes().to_vec())
+    }
+
+    async fn write_object(&self, key: &str, bytes: Vec<u8>) -> WorkerResult<()> {
+        self.s3
+            .put_object()
+            .bucket(&self.config.assets_bucket)
+            .key(key)
+            .content_type(VARIANT_CONTENT_TYPE)
+            .body(bytes.into())
+            .send()
+            .await
+            .map_err(|e| WorkerError::Storage(format!("put {key}: {e}")))?;
         Ok(())
     }
 
@@ -165,27 +272,85 @@ impl AssetConsumer {
     }
 }
 
-/// Derive the asset id from an S3 object key of the form `{purpose}/{id}`.
-/// Returns `None` if the key has no `/` or an empty id segment.
-fn asset_id_from_key(key: &str) -> Option<&str> {
-    let (_purpose, id) = key.rsplit_once('/')?;
-    (!id.is_empty()).then_some(id)
+/// What an `Object Created` key in the assets bucket is.
+#[derive(Debug, PartialEq)]
+enum ObjectKey<'a> {
+    /// An upload to render: `originals/{purpose}/{id}`, or the bare
+    /// `{purpose}/{id}` the API used before originals moved under
+    /// `originals/` (an asset created just before that deploy).
+    /// `served_prefix` is `{purpose}/{id}`, where its variants go.
+    Original {
+        served_prefix: String,
+        asset_id: &'a str,
+    },
+    /// One of the variants this consumer wrote: `{purpose}/{id}/{file}`.
+    Variant,
+}
+
+/// Classify an object key, or `None` if it's none of the shapes we write.
+fn classify_key(key: &str) -> Option<ObjectKey<'_>> {
+    let segments: Vec<&str> = key.split('/').collect();
+    if segments.iter().any(|s| s.is_empty()) {
+        return None;
+    }
+    match segments.as_slice() {
+        [ORIGINALS_PREFIX, purpose, id] | [purpose, id] if *purpose != ORIGINALS_PREFIX => {
+            Some(ObjectKey::Original {
+                served_prefix: format!("{purpose}/{id}"),
+                asset_id: id,
+            })
+        }
+        [purpose, _id, _file] if *purpose != ORIGINALS_PREFIX => Some(ObjectKey::Variant),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn extracts_asset_id_from_key() {
-        assert_eq!(asset_id_from_key("profile_image/abc123"), Some("abc123"));
-        assert_eq!(asset_id_from_key("match_header/xy_-Z"), Some("xy_-Z"));
+    fn original<'a>(prefix: &str, id: &'a str) -> Option<ObjectKey<'a>> {
+        Some(ObjectKey::Original {
+            served_prefix: prefix.to_string(),
+            asset_id: id,
+        })
     }
 
     #[test]
-    fn rejects_keys_without_id() {
-        assert_eq!(asset_id_from_key("noslash"), None);
-        assert_eq!(asset_id_from_key("profile_image/"), None);
+    fn classifies_originals() {
+        assert_eq!(
+            classify_key("originals/profile_image/abc123"),
+            original("profile_image/abc123", "abc123")
+        );
+        assert_eq!(
+            classify_key("originals/match_header/xy_-Z"),
+            original("match_header/xy_-Z", "xy_-Z")
+        );
+    }
+
+    #[test]
+    fn classifies_legacy_bare_keys_as_originals() {
+        assert_eq!(
+            classify_key("team_logo/abc123"),
+            original("team_logo/abc123", "abc123")
+        );
+    }
+
+    #[test]
+    fn classifies_variants() {
+        assert_eq!(
+            classify_key("profile_image/abc123/128.webp"),
+            Some(ObjectKey::Variant)
+        );
+    }
+
+    #[test]
+    fn rejects_other_keys() {
+        assert_eq!(classify_key("noslash"), None);
+        assert_eq!(classify_key("profile_image/"), None);
+        assert_eq!(classify_key("originals/profile_image"), None);
+        assert_eq!(classify_key("originals/profile_image/abc/extra"), None);
+        assert_eq!(classify_key("a/b/c/d"), None);
     }
 
     #[test]
@@ -193,11 +358,14 @@ mod tests {
         let body = r#"{
             "detail": {
                 "bucket": { "name": "agon-assets-staging" },
-                "object": { "key": "match_header/m1abc" }
+                "object": { "key": "originals/match_header/m1abc" }
             }
         }"#;
         let event: S3Event = serde_json::from_str(body).unwrap();
-        assert_eq!(event.detail.object.key, "match_header/m1abc");
-        assert_eq!(asset_id_from_key(&event.detail.object.key), Some("m1abc"));
+        assert_eq!(event.detail.object.key, "originals/match_header/m1abc");
+        assert_eq!(
+            classify_key(&event.detail.object.key),
+            original("match_header/m1abc", "m1abc")
+        );
     }
 }

@@ -127,6 +127,17 @@ const ctrl = new nginx.IngressController("nginx-ingress", {
 		publishService: {
 			enabled: true,
 		},
+		// Compress responses at the edge. Nothing behind the ingress does
+		// (agon_service has no compression middleware, the UI's nginx has no
+		// `gzip on`), and ingress-nginx defaults both of these to off, so
+		// API JSON and the multi-MB JS bundles went out uncompressed. Brotli
+		// wins for clients that accept it; gzip covers the rest. The default
+		// gzip-types already include application/json and
+		// application/javascript.
+		config: {
+			"use-gzip": "true",
+			"enable-brotli": "true",
+		},
 	},
 }, { provider: k8sProvider });
 

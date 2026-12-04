@@ -7,6 +7,9 @@ interface AuthContextType {
   user: User,
   session: Session, 
   loading: boolean
+  /** True after the user opens a password-recovery email link, until they set a new password. */
+  recovering: boolean
+  finishRecovery: () => void
   signOut: () => Promise<void>
 }
 
@@ -16,6 +19,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(true)
+  const [recovering, setRecovering] = useState(false)
 
   useEffect(() => {
     // Get initial session
@@ -32,7 +36,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const {
         data: { subscription },
-      } = supabase.auth.onAuthStateChange((_event, session) => {
+      } = supabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'PASSWORD_RECOVERY') setRecovering(true)
         setSession(session)
         setUser(session?.user ?? null)
         setLoading(false)
@@ -52,7 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // TODO Do we want ! here?
   return (
-    <AuthContext.Provider value={{ user: user!, session: session!, loading, signOut }}>
+    <AuthContext.Provider value={{ user: user!, session: session!, loading, recovering, finishRecovery: () => setRecovering(false), signOut }}>
       {children}
     </AuthContext.Provider>
   )

@@ -20,7 +20,7 @@ use agon_services_core::sports::cricket::{
     CricketScoreRecord, CricketStatsRecord, InningsEndReasonRecord, NextBallContextRecord,
     OversRecord,
 };
-use agon_services_core::sports::cricket::{Cricket, CricketSideResultRecord};
+use agon_services_core::sports::cricket::{Cricket, CricketBestsRecord, CricketSideResultRecord};
 
 use crate::mapping::{best_figure_from_record, generic_stats_from_record, parse_ts_opt};
 use crate::sports::Sport;
@@ -32,6 +32,7 @@ impl Sport for Cricket {
     type LiveEvent = CricketLiveEvent;
     type PlayerStats = CricketPlayerStats;
     type MatchStats = CricketMatchStats;
+    type Bests = CricketBests;
     type SideResult = CricketSideResult;
 
     fn new_score() -> CricketScore {
@@ -474,6 +475,21 @@ impl Sport for Cricket {
         }
     }
 
+    fn bests_from_record(rec: &CricketBestsRecord) -> CricketBests {
+        CricketBests {
+            best_runs: rec.runs.as_ref().map(|b| BestFigure {
+                value: b.value as i32,
+                match_id: b.match_id.clone(),
+            }),
+            best_bowling: rec.bowling.as_ref().map(|b| BestBowlingFigures {
+                wickets: b.wickets as i32,
+                runs_conceded: b.runs_conceded as i32,
+                overs: balls_to_overs(b.balls_bowled as u32, 6),
+                match_id: b.match_id.clone(),
+            }),
+        }
+    }
+
     fn match_stats_from_record(rec: &CricketMatchStatsRecord) -> CricketMatchStats {
         CricketMatchStats {
             runs: rec.runs,
@@ -802,7 +818,7 @@ fn runs_charged_to_bowler(delivery: &CricketDelivery) -> u32 {
 /// Converts a count of legal balls into whole overs + balls, e.g. 13 balls
 /// -> 2 overs + 1 ball, given how many legal deliveries make an over (6 for
 /// almost everything, 5 for The Hundred).
-fn balls_to_overs(balls: u32, balls_per_over: u32) -> Overs {
+pub(crate) fn balls_to_overs(balls: u32, balls_per_over: u32) -> Overs {
     Overs {
         overs: balls / balls_per_over,
         balls: balls % balls_per_over,
@@ -1216,6 +1232,15 @@ pub struct CricketMatchStats {
     pub catches: u64,
     pub runs_conceded: u64,
     pub balls_bowled: u64,
+}
+
+/// A player's single-match cricket bests.
+#[derive(Object)]
+pub struct CricketBests {
+    /// Highest score in a single match.
+    pub best_runs: Option<BestFigure>,
+    /// Best single-match bowling spell: most wickets, fewest runs on a tie.
+    pub best_bowling: Option<BestBowlingFigures>,
 }
 
 /// Lifetime cricket stats: the common counters plus a batting/bowling summary
@@ -2203,5 +2228,32 @@ mod tests {
                 crate::mapping::score_from_record(&crate::mapping::score_to_record(&score));
             assert_eq!(original_json, round_tripped.to_json());
         }
+    }
+}
+
+#[cfg(test)]
+mod bests_tests {
+    use super::*;
+    use agon_services_core::sports::bests::BestCount;
+    use agon_services_core::sports::cricket::BestSpell;
+
+    #[test]
+    fn spell_balls_become_overs_and_balls() {
+        let rec = CricketBestsRecord {
+            runs: Some(BestCount {
+                value: 54,
+                match_id: "m1".into(),
+            }),
+            bowling: Some(BestSpell {
+                wickets: 3,
+                runs_conceded: 14,
+                balls_bowled: 26,
+                match_id: "m2".into(),
+            }),
+        };
+        let b = Cricket::bests_from_record(&rec);
+        assert_eq!(b.best_runs.unwrap().value, 54);
+        let spell = b.best_bowling.unwrap();
+        assert_eq!((spell.overs.overs, spell.overs.balls), (4, 2));
     }
 }

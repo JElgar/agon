@@ -1,6 +1,7 @@
 import { cva, type VariantProps } from 'class-variance-authority'
 import { cn } from '@/lib/utils'
 import { initials as toInitials } from '@/lib/members'
+import { sizedImageUrl } from '@/lib/images'
 
 const avatarVariants = cva(
   'inline-flex shrink-0 items-center justify-center rounded-full bg-accent font-medium text-accent-foreground select-none',
@@ -55,7 +56,9 @@ export function Avatar({
     >
       {imageUrl ? (
         <img
-          src={imageUrl}
+          // Every avatar size (and the className overrides, up to size-16) is
+          // at most 64px across.
+          src={sizedImageUrl(imageUrl, 64)}
           alt={name}
           className="size-full object-cover"
           loading="lazy"

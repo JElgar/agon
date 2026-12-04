@@ -3,6 +3,7 @@ import { ImagePlus, Loader2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAssetUpload } from '@/hooks/useAssetUpload'
 import type { components } from '@/types/api'
+import { sizedImageUrl } from '@/lib/images'
 
 type UploadPurpose = components['schemas']['UploadPurpose']
 
@@ -109,7 +110,12 @@ export function ImageUploadField({
           aria-label={label}
         >
           {shownUrl ? (
-            <img src={shownUrl} alt="" className="size-full object-cover" />
+            <img
+              // A just-picked file's blob: preview passes through unchanged.
+              src={sizedImageUrl(shownUrl, shape === 'circle' ? 80 : 512)}
+              alt=""
+              className="size-full object-cover"
+            />
           ) : (
             <ImagePlus className="size-6" />
           )}

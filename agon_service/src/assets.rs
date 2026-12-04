@@ -5,8 +5,12 @@
 //!   - **Upload**: the client asks for an `Asset` (`POST /assets`), and we hand
 //!     back a short-lived **S3 presigned PUT** it replays to upload the bytes
 //!     directly to the private bucket. The API never proxies the bytes.
-//!   - **Serve**: once the storage-event worker flips the asset to `Uploaded`,
-//!     it stores the object's canonical CDN URL. Profile/team images are served
+//!   - **Process**: the upload lands under the private `originals/` prefix.
+//!     The storage-event worker renders resized, metadata-free WebP variants
+//!     of it under `{purpose}/{id}/{size}.webp` (see
+//!     `agon_worker/src/image_variants.rs`); the original is never served.
+//!   - **Serve**: once the worker flips the asset to `Uploaded`, it stores the
+//!     largest variant's canonical CDN URL. Profile/team images are served
 //!     through a *public* CloudFront behaviour (returned verbatim); match-header
 //!     images are served through a *signed* behaviour, so the URL is minted with
 //!     a short expiry at read time — this is where future per-match visibility

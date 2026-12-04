@@ -10,7 +10,9 @@ use chrono::{DateTime, Utc};
 use poem_openapi::Object;
 
 use agon_core::football as scoring;
-use agon_services_core::sports::football::{Football, FootballSideResultRecord};
+use agon_services_core::sports::football::{
+    Football, FootballBestsRecord, FootballSideResultRecord,
+};
 use agon_services_core::sports::football::{
     FootballCardColorRecord, FootballCardEventRecord, FootballFormatRecord,
     FootballGoalEventRecord, FootballLiveEventRecord, FootballMatchStatsRecord,
@@ -28,6 +30,7 @@ impl Sport for Football {
     type LiveEvent = scoring::LiveEvent;
     type PlayerStats = FootballPlayerStats;
     type MatchStats = FootballMatchStats;
+    type Bests = FootballBests;
     type SideResult = FootballSideResult;
 
     fn new_score() -> FootballScore {
@@ -337,6 +340,17 @@ impl Sport for Football {
         }
     }
 
+    fn bests_from_record(rec: &FootballBestsRecord) -> FootballBests {
+        let figure = |b: &agon_services_core::sports::bests::BestCount| BestFigure {
+            value: b.value as i32,
+            match_id: b.match_id.clone(),
+        };
+        FootballBests {
+            best_goals: rec.goals.as_ref().map(figure),
+            best_goal_contributions: rec.goal_contributions.as_ref().map(figure),
+        }
+    }
+
     fn match_stats_from_record(rec: &FootballMatchStatsRecord) -> FootballMatchStats {
         FootballMatchStats {
             goals: rec.goals,
@@ -367,6 +381,15 @@ pub(crate) struct FootballScore {
     /// keyed by that same (match-scoped) player id. Same mechanism and
     /// rationale as `CricketScore.players`.
     players: HashMap<String, crate::RosterPreviewPlayer>,
+}
+
+/// A player's single-match football bests.
+#[derive(Object)]
+pub struct FootballBests {
+    /// Most goals in a single match.
+    pub best_goals: Option<BestFigure>,
+    /// Most goals plus assists in a single match.
+    pub best_goal_contributions: Option<BestFigure>,
 }
 
 /// Lifetime football stats: the common counters plus goals/assists derived

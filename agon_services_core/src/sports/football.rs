@@ -4,7 +4,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use serde_json::{Value, json};
+
 use super::SportRecord;
+use super::bests::{BestCount, any_positive, best_count, stat_of, top_hit_query};
 use crate::dao::records::{BestFigureRecord, GenericSportStatsRecord};
 
 /// Football's stored score: the `ScoreRecord::Football` variant. Its stored shape is
@@ -156,6 +159,15 @@ pub struct FootballStatsRecord {
     pub best_goal_contributions: Option<BestFigureRecord>,
 }
 
+/// A player's single-match football bests.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FootballBestsRecord {
+    /// Most goals in a match.
+    pub goals: Option<BestCount>,
+    /// Most goals plus assists in a match.
+    pub goal_contributions: Option<BestCount>,
+}
+
 /// One match's football counters (see [`SportRecord::MatchStatsRecord`]),
 /// for one player or summed for a side.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -216,6 +228,44 @@ impl SportRecord for Football {
             best_goals: best(goals),
             best_goal_contributions: best(goals + assists),
             ..FootballStatsRecord::default()
+        }
+    }
+
+    type BestsRecord = FootballBestsRecord;
+
+    fn best_queries(user_id: &str, from: Option<&str>, to: Option<&str>) -> Vec<Value> {
+        vec![
+            top_hit_query(
+                user_id,
+                "football",
+                from,
+                to,
+                any_positive(&["stats.football.goals"]),
+                json!([{ "stats.football.goals": "desc" }, { "match_id": "desc" }]),
+            ),
+            top_hit_query(
+                user_id,
+                "football",
+                from,
+                to,
+                any_positive(&["stats.football.goals", "stats.football.assists"]),
+                json!([{ "_script": {
+                    "type": "number",
+                    "order": "desc",
+                    "script": { "lang": "painless", "source":
+                        "doc['stats.football.goals'].value + doc['stats.football.assists'].value" }
+                } }, { "match_id": "desc" }]),
+            ),
+        ]
+    }
+
+    fn parse_bests(responses: &[Value]) -> FootballBestsRecord {
+        let nth = |i: usize| responses.get(i).unwrap_or(&Value::Null);
+        FootballBestsRecord {
+            goals: best_count(nth(0), |s| stat_of(s, "football", "goals")),
+            goal_contributions: best_count(nth(1), |s| {
+                stat_of(s, "football", "goals") + stat_of(s, "football", "assists")
+            }),
         }
     }
 
@@ -314,5 +364,20 @@ mod tests {
             ScoreRecord::Football(rec) => assert!(rec.score.is_empty()),
             _ => panic!("expected football"),
         }
+    }
+}
+
+#[cfg(test)]
+mod bests_tests {
+    use super::*;
+
+    #[test]
+    fn contributions_add_goals_and_assists() {
+        let hit = json!({ "hits": { "hits": [{ "_source": {
+            "match_id": "m7", "stats": { "football": { "goals": 1, "assists": 2 } }
+        } }] } });
+        let b = Football::parse_bests(&[Value::Null, hit]);
+        assert_eq!(b.goals, None);
+        assert_eq!(b.goal_contributions.unwrap().value, 3);
     }
 }

@@ -9,13 +9,13 @@ export async function openMatchFromFeed(page: Page, matchName: string): Promise<
 }
 
 /**
- * From a football match's detail page, starts live scoring: "Score live" →
+ * From a football match's detail page, starts live scoring: the match page's "Start scoring" link →
  * the track-preferences setup screen → "Start scoring", which itself
  * records the kickoff period marker (see `LiveScoringSetupPage`). Lands on
  * `/matches/:id/live` with the clock already running (1st half).
  */
 export async function startFootballScoring(page: Page): Promise<void> {
-  await page.getByRole('link', { name: 'Score live' }).click()
+  await page.getByRole('link', { name: 'Start scoring' }).click()
   await expect(page).toHaveURL(/\/live\/setup$/)
   await page.getByRole('button', { name: 'Start scoring', exact: true }).click()
   await expect(page).toHaveURL(/\/live$/)

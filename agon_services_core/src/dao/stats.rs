@@ -248,7 +248,7 @@ impl Dao {
             Err(e) if super::is_transaction_conditional_failure(&e) => Err(DaoError::Conflict(
                 format!("stat contribution for match {match_id} changed concurrently"),
             )),
-            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+            Err(e) => Err(DaoError::Dynamo(super::describe_transact_error(&e))),
         }
     }
 

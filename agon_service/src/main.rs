@@ -324,6 +324,13 @@ struct UpdateUserInput {
 
 #[derive(Object)]
 pub struct Photo {
+    /// The image, re-encoded as WebP with all metadata stripped. For images
+    /// uploaded since resizing shipped it ends in `/2048.webp` (fits within
+    /// 2048×2048), and the same URL with that segment replaced by `128`,
+    /// `256`, `512` or `1024` is the image fitted to that box: fetch the
+    /// smallest that covers the rendered size. A URL without that suffix (an
+    /// older upload) or with a query string (a signed match header) must be
+    /// used as-is.
     pub image_url: String,
     /// The asset backing this photo, when known — pass it back in
     /// `header_photo_asset_ids` to keep, reorder, or mix it with newly
@@ -371,7 +378,9 @@ struct Asset {
     /// usable URL — that is the upload-retry mechanism.
     upload: Option<UploadTarget>,
     /// The readable URL. Populated by the server once `status` is `Uploaded`;
-    /// None while `Pending`/`Failed`.
+    /// None while `Pending`/`Failed`. Points at the largest re-encoded variant
+    /// (metadata stripped), never the uploaded original — see `Photo::image_url`
+    /// for the smaller sizes.
     url: Option<String>,
 }
 
@@ -594,6 +603,14 @@ macro_rules! define_score_and_match_type {
         #[derive(Object, Debug, Clone, PartialEq, Eq, Default)]
         pub struct SportMatchStats {
             $( pub(crate) $key: Option<<agon_services_core::sports::$key::$variant as crate::sports::Sport>::MatchStats>, )+
+        }
+
+        /// A player's single-match personal bests in one sport: one field per
+        /// modeled sport, only the sport asked about set. Every field is absent
+        /// for a sport without personal bests.
+        #[derive(Object, Default)]
+        pub struct SportBests {
+            $( pub(crate) $key: Option<<agon_services_core::sports::$key::$variant as crate::sports::Sport>::Bests>, )+
         }
 
         /// A team's scoreline summed over a set of matches, in its sport's
@@ -2863,6 +2880,10 @@ enum AddInvitationsResponse {
     /// The team or match being invited to was not found.
     #[oai(status = 404)]
     NotFound(PlainText<String>),
+
+    /// The request invites the caller to their own match.
+    #[oai(status = 400)]
+    BadRequest(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -3505,8 +3526,11 @@ impl Api {
         let input = input.0;
         let uid = self.require_uid(dao, &jwt_data).await?;
 
-        // Validate the content type against the purpose (images only for now).
-        if !input.content_type.starts_with("image/") {
+        // Validate the content type against the purpose (images only for now):
+        // the formats the worker can decode and re-encode into served variants
+        // (`agon_worker/src/image_variants.rs`). Anything else would only be
+        // marked `failed` after the upload.
+        if !UPLOAD_IMAGE_TYPES.contains(&input.content_type.as_str()) {
             return Ok(CreateAssetResponse::ValidationError(PlainText(
                 "content_type not allowed for this purpose".into(),
             )));
@@ -3522,9 +3546,12 @@ impl Api {
         }
 
         let id = new_id();
-        // Provider-agnostic object key. A storage event later flips the asset to
-        // Uploaded and sets the URL — none of the provider details leak here.
-        let storage_key = format!("{}/{}", upload_purpose_str(&input.purpose), id);
+        // Provider-agnostic object key, under the private `originals/` prefix
+        // CloudFront won't serve: the original still carries its metadata (EXIF
+        // location etc.). The worker renders resized, metadata-free variants
+        // under `{purpose}/{id}/` from it, then flips the asset to Uploaded
+        // with the largest variant's URL.
+        let storage_key = format!("originals/{}/{}", upload_purpose_str(&input.purpose), id);
         let record = dao::records::AssetRecord {
             id: id.clone(),
             owner_user_id: uid,
@@ -4581,6 +4608,19 @@ impl Api {
                 invitation: None,
                 joined_via: None,
             });
+        }
+        // Playing in your own match is `creator_side_client_id`, not an invite to
+        // yourself: a self-invite would sit pending in the creator's own inbox and
+        // never count them as a player.
+        if input
+            .invites
+            .iter()
+            .any(|invite| invite.invited_user_ids.contains(&uid))
+        {
+            return Ok(CreateMatchResponse::ValidationError(PlainText(
+                "you can't invite yourself to a match; set creator_side_client_id to play in it"
+                    .into(),
+            )));
         }
         for invite in &input.invites {
             let side_id = invite
@@ -9280,6 +9320,13 @@ impl Api {
             }
         };
 
+        // Joining your own match goes through the join endpoint, not an invite.
+        if input.invited_user_ids.contains(&uid) {
+            return Ok(AddInvitationsResponse::BadRequest(PlainText(
+                "you can't invite yourself to a match; join it instead".into(),
+            )));
+        }
+
         // A match admin may invite anyone, to any side (or unassigned); a
         // side admin may only invite to their own side.
         if !caller_is_match_admin(dao, &agg, &uid).await? {
@@ -13739,6 +13786,10 @@ const FEED_MAX_PAGE_LIMIT: u32 = 20;
 /// Maximum size of an uploaded asset, in bytes (10 MB). Enforced at asset
 /// creation and baked into the presigned PUT so S3 rejects a mismatch too.
 const MAX_UPLOAD_BYTES: i64 = 10 * 1024 * 1024;
+
+/// Content types `POST /assets` accepts: what the worker can decode (and what
+/// the UI's file pickers offer).
+const UPLOAD_IMAGE_TYPES: [&str; 4] = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 /// Batch-fetch the tournaments a page of matches were generated by, keyed by
 /// tournament id — feeds `match_from_records`/`feed_match_from_records`/

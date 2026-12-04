@@ -127,6 +127,17 @@ const ctrl = new nginx.IngressController("nginx-ingress", {
 		publishService: {
 			enabled: true,
 		},
+		// Compress responses at the edge. Nothing behind the ingress does
+		// (agon_service has no compression middleware, the UI's nginx has no
+		// `gzip on`), and ingress-nginx defaults both of these to off, so
+		// API JSON and the multi-MB JS bundles went out uncompressed. Brotli
+		// wins for clients that accept it; gzip covers the rest. The default
+		// gzip-types already include application/json and
+		// application/javascript.
+		config: {
+			"use-gzip": "true",
+			"enable-brotli": "true",
+		},
 	},
 }, { provider: k8sProvider });
 
@@ -548,8 +559,9 @@ new aws.iam.UserPolicy("agon-app-s3", {
 // (OAC) + a bucket policy scoped to this distribution's ARN. Nothing can hit the
 // S3 URL directly.
 //
-// Two behaviours, matching the app's serving model:
-//   - profile_image/* and team_image/* → PUBLIC (no trusted key group). Cacheable,
+// Two behaviours, matching the app's serving model (originals/* is never
+// served at all — see the bucket policy below):
+//   - profile_image/* and team_logo/* → PUBLIC (no trusted key group). Cacheable,
 //     shareable, cheap; these images aren't secret.
 //   - match_header/*                   → SIGNED (trusted key group). The service
 //     mints a short-lived signed URL at read time, so future per-match visibility
@@ -587,6 +599,24 @@ const assetOac = new aws.cloudfront.OriginAccessControl("agon-assets", {
 	signingProtocol: "sigv4",
 });
 
+// Browser caching for the public images. The TTLs on the cache behaviour only
+// govern CloudFront's edge cache; the browser follows the response's
+// Cache-Control, which S3 objects don't carry, so without this every page load
+// re-fetches each avatar. Safe to cache long: every upload mints a new asset id
+// (`<purpose>/<id>`), so a changed profile/team image is a new URL, never new
+// bytes at an old one.
+const publicAssetHeaders = new aws.cloudfront.ResponseHeadersPolicy("agon-assets-public", {
+	name: `agon-assets-public-${pulumi.getStack()}`,
+	comment: "Browser cache headers for public profile/team images",
+	customHeadersConfig: {
+		items: [{
+			header: "Cache-Control",
+			value: "public, max-age=2592000, immutable",
+			override: true,
+		}],
+	},
+});
+
 const assetsCdn = new aws.cloudfront.Distribution("agon-assets", {
 	enabled: true,
 	comment: `agon assets (${pulumi.getStack()})`,
@@ -604,6 +634,7 @@ const assetsCdn = new aws.cloudfront.Distribution("agon-assets", {
 		allowedMethods: ["GET", "HEAD"],
 		cachedMethods: ["GET", "HEAD"],
 		compress: true,
+		responseHeadersPolicyId: publicAssetHeaders.id,
 		forwardedValues: {
 			queryString: false,
 			cookies: { forward: "none" },
@@ -641,7 +672,10 @@ const assetsCdn = new aws.cloudfront.Distribution("agon-assets", {
 
 // Bucket policy: allow ONLY this distribution to read objects (OAC principal +
 // SourceArn condition). This is what keeps the bucket private while CloudFront
-// serves it.
+// serves it. Uploaded originals (`originals/*`) are denied even to CloudFront:
+// they still carry their EXIF/XMP metadata (GPS location etc.) at full size.
+// The worker reads them with the app credentials and writes the resized,
+// metadata-free variants under `{purpose}/{id}/`, which are what's served.
 new aws.s3.BucketPolicy("agon-assets-cloudfront", {
 	bucket: assetsBucket.id,
 	policy: pulumi.jsonStringify({
@@ -655,6 +689,12 @@ new aws.s3.BucketPolicy("agon-assets-cloudfront", {
 			Condition: {
 				StringEquals: { "AWS:SourceArn": assetsCdn.arn },
 			},
+		}, {
+			Sid: "DenyCloudFrontOriginals",
+			Effect: "Deny",
+			Principal: { Service: "cloudfront.amazonaws.com" },
+			Action: "s3:GetObject",
+			Resource: pulumi.interpolate`${assetsBucket.arn}/originals/*`,
 		}],
 	}),
 });
@@ -1107,6 +1147,15 @@ const fcmApi = new gcp.projects.Service("fcm-api", {
 	service: "fcm.googleapis.com",
 	// Never let a `destroy` disable the API on the shared project — only
 	// Pulumi's own resources here should be torn down.
+	disableOnDestroy: false,
+});
+
+// "Connect YouTube" looks up the channel via the YouTube Data API
+// (youtube.rs); without this enabled the lookup is a 403 and the connect
+// fails with a 502 even though Google's consent succeeded.
+const youtubeApi = new gcp.projects.Service("youtube-api", {
+	project: gcpProjectId,
+	service: "youtube.googleapis.com",
 	disableOnDestroy: false,
 });
 
@@ -1616,18 +1665,6 @@ const otlpEndpoint = "http://alloy.observability:4317";
 const grafanaDomain = `grafana.${baseDomain}`;
 const grafanaServiceName = "kube-prometheus-stack-grafana";
 
-const grafanaCertificate = new k8s.apiextensions.CustomResource("grafana-cert", {
-	apiVersion: "cert-manager.io/v1",
-	kind: "Certificate",
-	metadata: { namespace: "default", name: "grafana-cert" },
-	spec: {
-		secretName: "grafana-cert",
-		issuerRef: { name: issuer.metadata.name, kind: "ClusterIssuer" },
-		commonName: grafanaDomain,
-		dnsNames: [grafanaDomain],
-	},
-}, { provider: k8sProvider });
-
 new k8s.networking.v1.Ingress("grafana-ingress", {
 	metadata: {
 		namespace: "default",
@@ -2019,18 +2056,6 @@ const uiService = new k8s.core.v1.Service("agon-ui-service", {
 
 const fullDomain = uiHostname;
 
-const certificate = new k8s.apiextensions.CustomResource("agon-cert", {
-	apiVersion: "cert-manager.io/v1",
-	kind: "Certificate",
-	metadata: { namespace: 'default', name: "agon-cert" },
-	spec: {
-		secretName: "agon-cert",
-		issuerRef: { name: issuer.metadata.name, kind: "ClusterIssuer" },
-		commonName: fullDomain,
-		dnsNames: [fullDomain],
-	},
-}, { provider: k8sProvider });
-
 new k8s.networking.v1.Ingress("agon-ingress", {
 	metadata: {
 		namespace: "default",
@@ -2070,14 +2095,9 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 		annotations: {
 			"kubernetes.io/ingress.class": "nginx",
 			// No cluster-issuer annotation here: this ingress shares its TLS
-			// secret (`agon-cert`) with `agon-ingress`, which already carries
-			// the annotation. Annotating both triggers cert-manager's
-			// ingress-shim controller to separately reconcile the *same*
-			// Certificate object from two different Ingresses, which races
-			// with the explicit `certificate` CustomResource above over
-			// ownership of `.spec.dnsNames` (Server-Side Apply field
-			// conflict) — most visible on a brand-new cluster's first apply,
-			// before ownership has settled.
+			// secret (`agon-cert`) with `agon-ingress`, which carries it.
+			// Annotating both makes cert-manager's ingress-shim reconcile the
+			// same Certificate from two Ingresses.
 			"nginx.ingress.kubernetes.io/rewrite-target": "/$2",
 			"nginx.ingress.kubernetes.io/use-regex": "true",
 		},
@@ -2108,18 +2128,6 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 }, { provider: k8sProvider, dependsOn: [ctrl] });
 
 export const temporalDomain = `temporal.${baseDomain}`;
-const temporalCertificate = new k8s.apiextensions.CustomResource("temporal-cert", {
-	apiVersion: "cert-manager.io/v1",
-	kind: "Certificate",
-	metadata: { namespace: 'default', name: "temporal-cert" },
-	spec: {
-		secretName: "temporal-cert",
-		issuerRef: { name: issuer.metadata.name, kind: "ClusterIssuer" },
-		commonName: temporalDomain,
-		dnsNames: [temporalDomain],
-	},
-}, { provider: k8sProvider });
-
 const temporalIngress = new k8s.networking.v1.Ingress("temporal-ingress", {
 	metadata: {
 		namespace: "default",

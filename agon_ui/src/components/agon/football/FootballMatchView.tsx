@@ -27,6 +27,7 @@ import { Button } from '@/components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useViewerFollowing } from '@/hooks/useViewerFollowing'
 import { useSetMatchPlayerRole } from '@/hooks/useSetMatchPlayerRole'
+import { sizedImageUrl } from '@/lib/images'
 
 type Match = components['schemas']['Match']
 type MatchSide = components['schemas']['MatchSide']
@@ -64,7 +65,7 @@ export function PersonAvatar({
 }) {
   const style = { width: size, height: size, fontSize: Math.round(size * 0.34) }
   if (imageUrl) {
-    return <img src={imageUrl} alt="" style={style} className={cn('shrink-0 rounded-full object-cover', className)} />
+    return <img src={sizedImageUrl(imageUrl, size)} alt="" style={style} className={cn('shrink-0 rounded-full object-cover', className)} />
   }
   return (
     <span
@@ -84,7 +85,7 @@ export function PersonAvatar({
 export function SideDisc({ side, index, size = 44 }: { side: MatchSide | undefined; index: number; size?: number }) {
   const style = { width: size, height: size }
   if (side?.team_logo?.image_url) {
-    return <img src={side.team_logo.image_url} alt="" style={style} className="shrink-0 rounded-full border object-cover" />
+    return <img src={sizedImageUrl(side.team_logo.image_url, size)} alt="" style={style} className="shrink-0 rounded-full border object-cover" />
   }
   const colour = resolveSideColour(side)
   if (colour) {

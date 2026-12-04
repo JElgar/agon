@@ -15,9 +15,17 @@ edition = "2024"
 
 [dependencies]
 agon_services_core = { path = "../agon_services_core" }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 aws-config = { version = "1", features = ["behavior-version-latest"] }
 aws-sdk-sqs = "1"
+# Reads each uploaded original and writes its resized variants (asset_consumer).
+aws-sdk-s3 = "1"
+# Decodes uploads (and applies their EXIF orientation) for re-encoding; see
+# image_variants.rs. Decoders only for what the upload UI accepts.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+# Lossy WebP with alpha (libwebp, built from vendored source). `image`'s own
+# WebP encoder is lossless only, far too large for photos.
+webp = { version = "0.3", default-features = false }
 serde = { version = "1.0.209", features = ["derive"] }
 serde_json = "1.0.140"
 # Deserializes DynamoDB Streams images (attribute-value JSON) straight into the

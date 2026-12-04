@@ -559,8 +559,9 @@ new aws.iam.UserPolicy("agon-app-s3", {
 // (OAC) + a bucket policy scoped to this distribution's ARN. Nothing can hit the
 // S3 URL directly.
 //
-// Two behaviours, matching the app's serving model:
-//   - profile_image/* and team_image/* → PUBLIC (no trusted key group). Cacheable,
+// Two behaviours, matching the app's serving model (originals/* is never
+// served at all — see the bucket policy below):
+//   - profile_image/* and team_logo/* → PUBLIC (no trusted key group). Cacheable,
 //     shareable, cheap; these images aren't secret.
 //   - match_header/*                   → SIGNED (trusted key group). The service
 //     mints a short-lived signed URL at read time, so future per-match visibility
@@ -671,7 +672,10 @@ const assetsCdn = new aws.cloudfront.Distribution("agon-assets", {
 
 // Bucket policy: allow ONLY this distribution to read objects (OAC principal +
 // SourceArn condition). This is what keeps the bucket private while CloudFront
-// serves it.
+// serves it. Uploaded originals (`originals/*`) are denied even to CloudFront:
+// they still carry their EXIF/XMP metadata (GPS location etc.) at full size.
+// The worker reads them with the app credentials and writes the resized,
+// metadata-free variants under `{purpose}/{id}/`, which are what's served.
 new aws.s3.BucketPolicy("agon-assets-cloudfront", {
 	bucket: assetsBucket.id,
 	policy: pulumi.jsonStringify({
@@ -685,6 +689,12 @@ new aws.s3.BucketPolicy("agon-assets-cloudfront", {
 			Condition: {
 				StringEquals: { "AWS:SourceArn": assetsCdn.arn },
 			},
+		}, {
+			Sid: "DenyCloudFrontOriginals",
+			Effect: "Deny",
+			Principal: { Service: "cloudfront.amazonaws.com" },
+			Action: "s3:GetObject",
+			Resource: pulumi.interpolate`${assetsBucket.arn}/originals/*`,
 		}],
 	}),
 });

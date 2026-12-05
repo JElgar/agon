@@ -18,7 +18,7 @@ config:
     secure: AAABADrBOBxZhJhQjqFwGiqFOwKwJ2q7AHeIrG/n9S9be9zuEbwJdDDVDpFHANTFdTOlPA3PrOAkg6XFO4ZDYQepIg==
   agon_infra:agonServiceImage: ghcr.io/jelgar/agon_service:sha-bff0a5a
   agon_infra:agonWorkerImage: ghcr.io/jelgar/agon_worker:sha-bff0a5a
-  agon_infra:agonUiImage: ghcr.io/jelgar/agon_ui:sha-bff0a5a
+  agon_infra:agonUiImage: ghcr.io/jelgar/agon_ui:sha-5f14d65
   aws:region: eu-west-1
   aws:accessKey:
     secure: AAABAAN91fr2WhhjhuM8FkJGOMtAxmo/MduZChe6MgMlXouHEu8ft8qoXICpu0qVqJBSfA==

@@ -26,16 +26,17 @@ class agonDelegate extends WatchUi.BehaviorDelegate {
 
     //! Down/up (or a swipe, on touchscreens) pages to the activity stats
     //! screen, the same gesture that cycles a native Garmin activity's
-    //! data screens. With only two pages, next and previous both go to
-    //! the other one. `switchToView` keeps both pages at the same depth
-    //! in the view stack, so Back behaves identically on either.
+    //! data screens. Pages cycle score, stats, heart rate; previous from
+    //! the score screen wraps round to the heart-rate page.
+    //! `switchToView` keeps every page at the same depth in the view
+    //! stack, so Back behaves identically on each.
     function onNextPage() as Boolean {
         WatchUi.switchToView(new ActivityStatsView(), new ActivityStatsDelegate(), WatchUi.SLIDE_UP);
         return true;
     }
 
     function onPreviousPage() as Boolean {
-        WatchUi.switchToView(new ActivityStatsView(), new ActivityStatsDelegate(), WatchUi.SLIDE_DOWN);
+        WatchUi.switchToView(new HeartRateStatsView(), new HeartRateStatsDelegate(), WatchUi.SLIDE_DOWN);
         return true;
     }
 

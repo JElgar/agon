@@ -91,25 +91,40 @@ class PairingView extends WatchUi.View {
             // embedded newline — Dc.drawText doesn't wrap/interpret line
             // breaks, it just draws whatever string it's given on one
             // line.
+            // Lines are stacked from each font's own height rather than at
+            // fixed pixel offsets, so they can't overlap on watches whose
+            // fonts are taller or shorter, and the block is centred between
+            // the top edge and the status line.
+            var smallH = dc.getFontHeight(Graphics.FONT_SMALL);
+            var numberH = dc.getFontHeight(Graphics.FONT_LARGE);
+            var gap = dc.getHeight() / 40;
+            var blockH = smallH * 2 + numberH + gap * 2;
+            var availableH = dc.getHeight() - dc.getFontHeight(Graphics.FONT_XTINY) - dc.getHeight() / 12;
+            var y = (availableH - blockH) / 2;
+            if (y < 0) {
+                y = 0;
+            }
             dc.drawText(
-                centerX, dc.getHeight() / 2 - 60, Graphics.FONT_SMALL,
+                centerX, y, Graphics.FONT_SMALL,
                 "Pair at",
                 Graphics.TEXT_JUSTIFY_CENTER
             );
+            y += smallH;
             dc.drawText(
-                centerX, dc.getHeight() / 2 - 40, Graphics.FONT_SMALL,
+                centerX, y, Graphics.FONT_SMALL,
                 "get-agon.com/pair",
                 Graphics.TEXT_JUSTIFY_CENTER
             );
+            y += smallH + gap;
             dc.drawText(
-                centerX, dc.getHeight() / 2 + 10, Graphics.FONT_NUMBER_MEDIUM,
+                centerX, y, Graphics.FONT_LARGE,
                 _code,
-                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+                Graphics.TEXT_JUSTIFY_CENTER
             );
         }
 
         dc.drawText(
-            centerX, dc.getHeight() - 20, Graphics.FONT_XTINY,
+            centerX, dc.getHeight() - dc.getHeight() / 12 - dc.getFontHeight(Graphics.FONT_XTINY) / 2, Graphics.FONT_XTINY,
             _statusText,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
         );

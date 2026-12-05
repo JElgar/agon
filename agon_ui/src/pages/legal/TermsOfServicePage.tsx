@@ -1,9 +1,8 @@
-import { LegalPageLayout, LegalSection, Placeholder } from './LegalPageLayout'
+import { LegalPageLayout, LegalSection } from './LegalPageLayout'
 
 /**
  * Not legal advice — see the module doc on `PrivacyPolicyPage` for the same
- * caveat. `Placeholder`-flagged values are assumed, not confirmed — see the
- * PR description.
+ * caveat.
  */
 export function TermsOfServicePage() {
   return (
@@ -11,7 +10,7 @@ export function TermsOfServicePage() {
       <p>
         These Terms of Service ("Terms") govern your use of the Agon app and
         website (the "Service"), operated by{' '}
-        <Placeholder>[legal entity name]</Placeholder> ("Agon", "we", "us").
+        James Elgar ("Agon", "we", "us").
         By creating an account or using the Service, you agree to these
         Terms and to our{' '}
         <a href="/privacy" className="underline">
@@ -105,7 +104,7 @@ export function TermsOfServicePage() {
         <p>
           You can stop using the Service, and delete your account, at any
           time (contact{' '}
-          <Placeholder>[support/privacy contact email]</Placeholder> for
+          <a href="mailto:support@get-agon.com" className="underline">support@get-agon.com</a> for
           account deletion). We may suspend or terminate access for
           violation of these Terms.
         </p>
@@ -123,14 +122,14 @@ export function TermsOfServicePage() {
       <LegalSection title="10. Governing law">
         <p>
           These Terms are governed by the laws of{' '}
-          <Placeholder>[governing law/jurisdiction — assumed England and Wales, given the operator is UK-based]</Placeholder>.
+          England and Wales.
         </p>
       </LegalSection>
 
       <LegalSection title="11. Contact us">
         <p>
           Questions about these Terms:{' '}
-          <Placeholder>[contact email]</Placeholder>.
+          <a href="mailto:support@get-agon.com" className="underline">support@get-agon.com</a>.
         </p>
       </LegalSection>
 

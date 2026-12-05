@@ -39,7 +39,7 @@ use crate::event::{ChangeEvent, Envelope};
 use crate::handlers::{self, notify, push, rating, stats, tournament};
 use crate::opensearch_sync;
 
-/// Sends one message per [`Action::ALL`] to the shared actions queue.
+/// Sends one message per applicable [`Action`] to the shared actions queue.
 #[derive(Clone)]
 pub struct ActionProducer {
     sqs: SqsClient,
@@ -51,15 +51,24 @@ impl ActionProducer {
         Self { sqs, queue_url }
     }
 
-    /// Fan `envelope` out into one message per action with a single
+    /// Fan `envelope` out into one message per applicable action (see
+    /// [`Action::applies`]) with a single
     /// `SendMessageBatch` call. SQS batches aren't atomic: each entry
     /// succeeds or fails on its own. So if the call errors or any entry
     /// fails, return an error and the caller leaves the original stream
     /// message undeleted so it redelivers. Re-sending every action is
     /// harmless (SQS has no dedup here, but every handler is idempotent).
-    pub async fn fan_out(&self, envelope: &Envelope) -> WorkerResult<()> {
-        let mut entries = Vec::with_capacity(Action::ALL.len());
-        for (i, &action) in Action::ALL.iter().enumerate() {
+    pub async fn fan_out(&self, envelope: &Envelope, ev: &ChangeEvent) -> WorkerResult<()> {
+        let actions: Vec<Action> = Action::ALL
+            .iter()
+            .copied()
+            .filter(|a| a.applies(ev))
+            .collect();
+        if actions.is_empty() {
+            return Ok(());
+        }
+        let mut entries = Vec::with_capacity(actions.len());
+        for (i, &action) in actions.iter().enumerate() {
             let body = serde_json::to_string(&ActionMessage {
                 action,
                 envelope: envelope.clone(),
@@ -90,7 +99,7 @@ impl ActionProducer {
             return Err(WorkerError::Sqs(format!(
                 "{} of {} action messages failed to send: {}",
                 detail.len(),
-                Action::ALL.len(),
+                actions.len(),
                 detail.join("; ")
             )));
         }

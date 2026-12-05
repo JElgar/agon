@@ -153,7 +153,7 @@ impl Consumer {
             .map_err(|e| WorkerError::Malformed(format!("bad envelope: {e}")))?;
         let event = ChangeEvent::from_envelope(&envelope)?;
 
-        self.actions.fan_out(&envelope).await?;
+        self.actions.fan_out(&envelope, &event).await?;
 
         // Multi-step work: start the relevant Temporal workflow (idempotent via
         // deterministic ids). A start failure is transient, so the message is left

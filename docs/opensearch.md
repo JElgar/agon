@@ -80,6 +80,14 @@ call for a sync, and for what target — and `action_consumer::ActionConsumer`'s
 Likes and comments rewrite a match's `#META` too. When the only change is to
 those counters, `target_for` skips it without a DynamoDB read.
 
+The fan-out is one `SendMessageBatch` call, and it only sends the actions
+whose `applies` check accepts the event (a like on a match only reaches
+notify; a user notification only reaches push). SQS batches aren't atomic, so
+if the call or any entry fails the event isn't acked and is fanned out again;
+handlers are idempotent, so the repeats are harmless. Each handler still
+re-checks the event itself, so a too-broad `applies` costs only a no-op
+message.
+
 OpenSearch syncing used to sit on its own dedicated queue with a longer
 visibility timeout, on the theory that it needed more tolerance for a blip
 than the other handlers. In practice there's no real difference: every

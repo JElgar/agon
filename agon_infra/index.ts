@@ -703,6 +703,8 @@ new aws.s3.BucketPolicy("agon-assets-cloudfront", {
 // URLs and signs match-header URLs against this; the worker stores the canonical
 // URL on an asset when it uploads.
 const assetsCdnUrl = pulumi.interpolate`https://${assetsCdn.domainName}`;
+// Read by scripts/copy_staging_to_prod.py (`pulumi stack output assetsCdnBaseUrl`).
+export const assetsCdnBaseUrl = assetsCdnUrl;
 
 // ── Asset events: S3 → EventBridge → SQS → agon_worker ──────────────────────
 // On "Object Created" in the assets bucket, EventBridge routes the event to a

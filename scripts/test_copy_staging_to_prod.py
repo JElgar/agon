@@ -119,6 +119,8 @@ def tables():
 
 
 def run(*extra):
+    if "--source-cdn-url" not in extra:
+        extra = ("--skip-assets", *extra)
     return c.main(["--region", "eu-west-1", *extra])
 
 
@@ -177,3 +179,58 @@ def test_prune_only_touches_copied_partitions(tables, monkeypatch):
 
 def test_refuses_same_table():
     assert c.main(["--source-table", "a", "--target-table", "a"]) == 2
+
+
+SRC_CDN, DST_CDN = "https://stg.cloudfront.net", "https://prod.cloudfront.net"
+ASSET_ARGS = ("--source-cdn-url", SRC_CDN, "--target-cdn-url", DST_CDN)
+
+
+def test_rewrite_urls_only_touches_the_cdn_base():
+    item = {"PK": S("USER#u"), "SK": S("#PROFILE"),
+            "profile_image_url": S(f"{SRC_CDN}/profile_image/a/2048.webp"),
+            "other": S("https://stg.cloudfront.net.evil.com/x"),
+            "photos": {"L": [{"M": {"url": S(f"{SRC_CDN}/match_header/h/2048.webp?Expires=1")}}]}}
+    (out,), n = c.rewrite_items([item], SRC_CDN, DST_CDN)
+    assert n == 2
+    assert out["profile_image_url"]["S"] == f"{DST_CDN}/profile_image/a/2048.webp"
+    assert out["other"]["S"] == item["other"]["S"]
+    assert out["photos"]["L"][0]["M"]["url"]["S"].startswith(DST_CDN)
+
+
+def test_asset_roots_cover_variants_and_original():
+    items = [it("USER#u", "#PROFILE", profile_image_url=f"{SRC_CDN}/profile_image/a/2048.webp"),
+             it("ASSET#h", "#META", status="uploaded", storage_key="originals/match_header/h"),
+             it("ASSET#p", "#META", status="pending", storage_key="originals/team_logo/p"),
+             it("TEAM#t", "#META", logo_url=f"{SRC_CDN}/team_logo/old")]
+    assert c.asset_roots(items, SRC_CDN) == {
+        "profile_image/a/", "originals/profile_image/a",
+        "match_header/h/", "originals/match_header/h", "team_logo/old"}
+
+
+def test_assets_are_copied_and_urls_rewritten(tables, monkeypatch):
+    monkeypatch.setenv("E2E_TEST_EMAIL", "e2e-bot@mycorp.dev")
+    s3 = boto3.client("s3", region_name="eu-west-1")
+    for b in ("agon-assets-staging", "agon-assets-prod"):
+        s3.create_bucket(Bucket=b, CreateBucketConfiguration={"LocationConstraint": "eu-west-1"})
+    for key in ("profile_image/a/128.webp", "profile_image/a/2048.webp", "originals/profile_image/a",
+                "profile_image/bot/2048.webp", "originals/profile_image/bot"):
+        s3.put_object(Bucket="agon-assets-staging", Key=key, Body=key.encode(),
+                      ContentType="image/webp", CacheControl="max-age=1")
+    tables.put_item(TableName="agon-staging",
+                    Item=it("USER#real2", "#PROFILE", email="friend@gmail.com", id="real2",
+                            profile_image_url=f"{SRC_CDN}/profile_image/a/2048.webp"))
+    assert run("--apply", "--yes", *ASSET_ARGS) == 0
+    keys = {o["Key"] for o in s3.list_objects_v2(Bucket="agon-assets-prod")["Contents"]}
+    assert keys == {"profile_image/a/128.webp", "profile_image/a/2048.webp", "originals/profile_image/a"}
+    head = s3.head_object(Bucket="agon-assets-prod", Key="profile_image/a/128.webp")
+    assert head["ContentType"] == "image/webp" and head["CacheControl"] == "max-age=1"
+    got = prod(tables)[("USER#real2", "#PROFILE")]["profile_image_url"]["S"]
+    assert got == f"{DST_CDN}/profile_image/a/2048.webp"
+    # Idempotent; a changed object is re-copied.
+    s3.put_object(Bucket="agon-assets-staging", Key="profile_image/a/128.webp", Body=b"longer body")
+    assert run("--apply", "--yes", *ASSET_ARGS) == 0
+    assert s3.get_object(Bucket="agon-assets-prod", Key="profile_image/a/128.webp")["Body"].read() == b"longer body"
+
+
+def test_asset_urls_are_required_unless_skipped():
+    assert c.main(["--region", "eu-west-1"]) == 2

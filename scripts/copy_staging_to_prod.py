@@ -23,6 +23,14 @@ kept (references to the test user are counted and reported).
 Never copied: DEVICE# rows (FCM tokens belong to staging's Firebase project;
 clients re-register against prod) and DEVPAIR# one-time pairing codes.
 
+Assets: the S3 objects behind every kept image (profile photos, team logos,
+match headers) are copied from the source bucket to the target bucket: the
+served `{purpose}/{id}/{size}.webp` variants and the private
+`originals/{purpose}/{id}`. Stored CDN URLs are rewritten from staging's
+CloudFront domain to prod's (--source-cdn-url / --target-cdn-url). Objects
+are copied after the table writes, variants before originals, and skipped when
+the target already has the same size, so re-runs only move what changed.
+
 Series state (SERIES#...) is written only if prod doesn't have it yet. Once
 prod has the series, prod's own Temporal workflow drives it, and overwriting
 `occurrences_generated`/`status` from staging would fight that workflow. Pass
@@ -33,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import sys
 import time
 from collections import Counter
@@ -43,6 +52,8 @@ Item = dict[str, Any]  # low-level DynamoDB attribute map: {"PK": {"S": "..."}, 
 
 DEFAULT_SOURCE_TABLE = "agon-staging"
 DEFAULT_TARGET_TABLE = "agon-prod"
+DEFAULT_SOURCE_BUCKET = "agon-assets-staging"
+DEFAULT_TARGET_BUCKET = "agon-assets-prod"
 DEFAULT_REGION = "eu-west-1"
 DEFAULT_TEST_DOMAINS = ("@example.com",)
 
@@ -287,14 +298,136 @@ def prune_candidates(sel: Selection, target_items: list[Item]) -> list[Item]:
     return out
 
 
+
+# --------------------------------------------------------------------------
+# Assets: CDN URL rewrite + S3 copy
+# --------------------------------------------------------------------------
+
+ORIGINALS_PREFIX = "originals"
+VARIANT_KEY = re.compile(r"^([^/]+)/([^/]+)/[^/]+$")
+
+
+def rewrite_urls(value: Any, old_base: str, new_base: str) -> tuple[Any, int]:
+    """Replace the leading `old_base` of every string under `value`. Returns
+    the new value and how many strings changed. Only a base followed by `/`
+    matches, so `https://cdn` never rewrites `https://cdn.other.com/x`."""
+    if isinstance(value, dict):
+        if "S" in value and isinstance(value["S"], str):
+            s = value["S"]
+            if s.startswith(old_base + "/"):
+                return {"S": new_base + s[len(old_base):]}, 1
+            return value, 0
+        out, n = {}, 0
+        for k, v in value.items():
+            out[k], c = rewrite_urls(v, old_base, new_base)
+            n += c
+        return out, n
+    if isinstance(value, list):
+        pairs = [rewrite_urls(v, old_base, new_base) for v in value]
+        return [p[0] for p in pairs], sum(p[1] for p in pairs)
+    return value, 0
+
+
+def rewrite_items(items: list[Item], old_base: str, new_base: str) -> tuple[list[Item], int]:
+    out, total = [], 0
+    for it in items:
+        new, n = rewrite_urls(it, old_base, new_base)
+        # PK/SK are never URLs, but keep the key attributes untouched anyway.
+        new["PK"], new["SK"] = it["PK"], it["SK"]
+        out.append(new)
+        total += n
+    return out, total
+
+
+def asset_roots(items: list[Item], source_cdn: str) -> set[str]:
+    """Object-key roots to copy: a prefix ending in `/` copies everything
+    under it (an asset's variants), otherwise one exact key."""
+    roots: set[str] = set()
+
+    def add_key(key: str) -> None:
+        key = key.split("?", 1)[0]
+        parts = key.split("/")
+        if parts[0] == ORIGINALS_PREFIX and len(parts) == 3:
+            roots.add(key)
+            roots.add(f"{parts[1]}/{parts[2]}/")
+        elif VARIANT_KEY.match(key):
+            purpose, ident, _ = parts
+            roots.add(f"{purpose}/{ident}/")
+            roots.add(f"{ORIGINALS_PREFIX}/{purpose}/{ident}")
+        else:
+            roots.add(key)  # older layout: the object is served as stored
+
+    for it in items:
+        pk, sk = key_of(it)
+        if pk_kind(pk) == "ASSET" and sk == "#META" and attr(it, "status") == "uploaded":
+            storage_key = attr(it, "storage_key")
+            if storage_key:
+                add_key(storage_key)
+        for s in item_strings(it):
+            if s.startswith(source_cdn + "/"):
+                add_key(s[len(source_cdn) + 1:])
+    return roots
+
+
+def list_keys(s3: Any, bucket: str, prefix: str) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for page in s3.get_paginator("list_objects_v2").paginate(Bucket=bucket, Prefix=prefix):
+        for o in page.get("Contents", []):
+            out[o["Key"]] = o["Size"]
+    return out
+
+
+def expand_roots(s3: Any, bucket: str, roots: set[str]) -> dict[str, int]:
+    """Resolve roots to {key: size} of objects that exist in the source."""
+    found: dict[str, int] = {}
+    for root in sorted(roots):
+        if root.endswith("/"):
+            found.update(list_keys(s3, bucket, root))
+        else:
+            found.update({k: v for k, v in list_keys(s3, bucket, root).items() if k == root})
+    return found
+
+
+def copy_order(key: str) -> tuple[int, str]:
+    # Variants before the private original: once an original is in the
+    # target, nothing else is left to do for that asset.
+    return (1 if key.startswith(ORIGINALS_PREFIX + "/") else 0), key
+
+
+def copy_objects(src: Any, dst: Any, source_bucket: str, target_bucket: str,
+                 objects: dict[str, int], same_account: bool) -> tuple[int, int]:
+    copied = skipped = 0
+    for key in sorted(objects, key=copy_order):
+        try:
+            head = dst.head_object(Bucket=target_bucket, Key=key)
+            if head["ContentLength"] == objects[key]:
+                skipped += 1
+                continue
+        except Exception as e:  # noqa: BLE001 - botocore ClientError, 404 only
+            if getattr(e, "response", {}).get("Error", {}).get("Code") not in ("404", "NoSuchKey", "NotFound"):
+                raise
+        if same_account:
+            dst.copy_object(Bucket=target_bucket, Key=key,
+                            CopySource={"Bucket": source_bucket, "Key": key},
+                            MetadataDirective="COPY")
+        else:
+            obj = src.get_object(Bucket=source_bucket, Key=key)
+            extra = {k: obj[k] for k in ("ContentType", "CacheControl", "ContentDisposition",
+                                         "ContentEncoding") if k in obj}
+            dst.put_object(Bucket=target_bucket, Key=key, Body=obj["Body"].read(),
+                           Metadata=obj.get("Metadata", {}), **extra)
+        copied += 1
+    return copied, skipped
+
+
 # --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
 
-def make_client(profile: str | None, region: str, endpoint: str | None) -> Any:
+def make_client(profile: str | None, region: str, endpoint: str | None, service: str = "dynamodb") -> Any:
     import boto3
     session = boto3.Session(profile_name=profile, region_name=region)
-    return session.client("dynamodb", endpoint_url=endpoint)
+    return session.client(service, endpoint_url=endpoint)
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
@@ -305,6 +438,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     p.add_argument("--target-profile", help="AWS profile for the prod table")
     p.add_argument("--region", default=os.environ.get("AWS_REGION", DEFAULT_REGION))
     p.add_argument("--endpoint-url", help="DynamoDB endpoint (DynamoDB Local), both sides")
+    p.add_argument("--source-bucket", default=DEFAULT_SOURCE_BUCKET)
+    p.add_argument("--target-bucket", default=DEFAULT_TARGET_BUCKET)
+    p.add_argument("--source-cdn-url", help="staging CloudFront base, e.g. https://dxxxx.cloudfront.net "
+                   "(`pulumi stack output assetsCdnBaseUrl --stack staging`)")
+    p.add_argument("--target-cdn-url", help="prod CloudFront base "
+                   "(`pulumi stack output assetsCdnBaseUrl --stack prod`)")
+    p.add_argument("--s3-endpoint-url", help="S3 endpoint (MinIO / tests), both sides")
+    p.add_argument("--skip-assets", action="store_true",
+                   help="copy table data only: no S3 copy and no URL rewrite")
     p.add_argument("--test-email", action="append", default=[], metavar="EMAIL",
                    help="extra test account email (repeatable); E2E_TEST_EMAIL and "
                         "E2E_SECONDARY_EMAIL are read from the environment too")
@@ -363,6 +505,10 @@ def main(argv: list[str] | None = None) -> int:
     src = make_client(args.source_profile, args.region, args.endpoint_url)
     dst = make_client(args.target_profile, args.region, args.endpoint_url)
     cfg = build_config(args)
+    if not args.skip_assets and not (args.source_cdn_url and args.target_cdn_url):
+        print("--source-cdn-url and --target-cdn-url are required to copy assets "
+              "(or pass --skip-assets)", file=sys.stderr)
+        return 2
     if not cfg.test_emails and not args.test_domain:
         print("note: E2E_TEST_EMAIL / E2E_SECONDARY_EMAIL are not set; only "
               f"{', '.join(cfg.test_domains)} accounts are treated as test users",
@@ -378,11 +524,28 @@ def main(argv: list[str] | None = None) -> int:
         prune = prune_candidates(sel, scan_all(dst, args.target_table))
     report(sel, prune, len(items))
 
+    objects: dict[str, int] = {}
+    s3_src = s3_dst = None
+    same_account = args.source_profile == args.target_profile
+    if not args.skip_assets:
+        source_cdn = args.source_cdn_url.rstrip("/")
+        target_cdn = args.target_cdn_url.rstrip("/")
+        if source_cdn == target_cdn:
+            print("source and target CDN URLs are the same; refusing", file=sys.stderr)
+            return 2
+        s3_src = make_client(args.source_profile, args.region, args.s3_endpoint_url, "s3")
+        s3_dst = make_client(args.target_profile, args.region, args.s3_endpoint_url, "s3")
+        objects = expand_roots(s3_src, args.source_bucket, asset_roots(sel.keep, source_cdn))
+        sel.keep, rewritten = rewrite_items(sel.keep, source_cdn, target_cdn)
+        print(f"Assets: {len(objects)} S3 objects ({sum(objects.values()) / 1e6:.1f} MB) in "
+              f"{args.source_bucket}; {rewritten} stored URLs rewritten to {target_cdn}")
+
     if not args.apply:
         print("\nDry run: nothing written. Re-run with --apply to copy.")
         return 0
     if not args.yes:
         answer = input(f"\nWrite {len(sel.keep)} items into {args.target_table}"
+                       f"{f', copy {len(objects)} objects to {args.target_bucket}' if objects else ''}"
                        f"{f' and delete {len(prune)}' if prune else ''}? [y/N] ")
         if answer.strip().lower() != "y":
             print("aborted")
@@ -404,6 +567,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Wrote {len(plain)} items"
           f"{f', left {series_kept} existing series items alone' if series_kept else ''}"
           f"{f', deleted {len(prune)}' if prune else ''}.")
+    if objects:
+        copied, skipped = copy_objects(s3_src, s3_dst, args.source_bucket, args.target_bucket,
+                                       objects, same_account)
+        print(f"Copied {copied} S3 objects ({skipped} already up to date).")
     print("Next: run the OpenSearch backfill on prod (docs/staging-to-prod-copy.md).")
     return 0
 

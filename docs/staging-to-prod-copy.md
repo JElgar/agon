@@ -16,9 +16,18 @@ export AWS_PROFILE=agon
 export E2E_TEST_EMAIL=...        # the e2e accounts (pulumi config get e2eTestEmail --stack staging)
 export E2E_SECONDARY_EMAIL=...
 
-python scripts/copy_staging_to_prod.py            # 1. dry run: lists who is kept/excluded and counts
-python scripts/copy_staging_to_prod.py --apply    # 2. write to prod (asks to confirm; --yes to skip)
+# CloudFront base URLs, used to copy the S3 images and rewrite the stored URLs
+# (run from agon_infra/):
+SRC_CDN=$(pulumi stack output assetsCdnBaseUrl --stack staging)
+DST_CDN=$(pulumi stack output assetsCdnBaseUrl --stack prod)
+
+python scripts/copy_staging_to_prod.py --source-cdn-url "$SRC_CDN" --target-cdn-url "$DST_CDN"          # 1. dry run
+python scripts/copy_staging_to_prod.py --source-cdn-url "$SRC_CDN" --target-cdn-url "$DST_CDN" --apply  # 2. write (asks to confirm; --yes to skip)
 ```
+
+(`assetsCdnBaseUrl` is a new stack output, so it exists after the next
+`pulumi up` of each stack. Until then read `AGON_ASSETS_CDN_URL` from the
+`agon-service` deployment's env.)
 
 Check the dry run's user lists before the first `--apply`: every account that
 should be treated as test data must appear under "excluded user".
@@ -32,7 +41,7 @@ kubectl --context <prod> -n default exec -it deploy/agon-worker -- agon_worker b
 
 or use the admin panel's OpenSearch page on prod.
 
-Options: `--source-table` / `--target-table` (defaults `agon-staging` /
+Options: `--source-bucket` / `--target-bucket` (defaults `agon-assets-staging` / `agon-assets-prod`), `--skip-assets`, `--source-table` / `--target-table` (defaults `agon-staging` /
 `agon-prod`), `--region` (default `eu-west-1`), `--test-email`,
 `--test-domain`, `--exclude-user <id>`, `--overwrite-series`, `--prune`.
 
@@ -101,10 +110,19 @@ How it behaves with the copy:
 - Writes go through prod's stream, SQS and worker like any other write, so
   expect the worker to chew through the copied items (fan-out, stats, ratings,
   search indexing) after `--apply`.
-- Profile images, team logos and match headers are copied as records, but
-  their URLs still point at staging's S3/CloudFront. They keep working while
-  staging is up. Before staging goes away the objects need syncing to prod's
-  bucket and the URLs rewriting.
+- Images (profile photos, team logos, match headers) are copied too. For every
+  kept asset the script copies the served `{purpose}/{id}/{size}.webp`
+  variants and the private `originals/{purpose}/{id}` from the staging bucket
+  to the prod bucket, and rewrites every stored staging CloudFront URL to
+  prod's. Match-header URLs are stored unsigned and signed at read time, so
+  prod signs them with its own key. Objects are copied after the table
+  writes, variants first. The asset records arrive already `uploaded`, so
+  prod's asset worker sees the new objects and skips them rather than
+  re-rendering. Re-runs only copy objects whose size changed. Objects of
+  dropped (test) assets and pending/failed uploads are not copied; objects
+  deleted in staging are not deleted from prod's bucket. The credentials need
+  `s3:ListBucket` and `s3:GetObject` on the staging bucket and `s3:PutObject`
+  (and `s3:GetObject` for the skip check) on the prod bucket.
 - Auth: prod and staging share one Supabase project for now, so existing
   users already sign in to prod; `AUTH#<sub>` guards are copied so a login
   resolves to the same internal user id.

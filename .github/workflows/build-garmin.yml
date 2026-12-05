@@ -1,6 +1,19 @@
 on:
   workflow_call:
+    inputs:
+      release:
+        description: 'Publish the built .iq as a GitHub Release'
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish the built .iq as a GitHub Release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
 
 env:
   # The Garmin EULA's hash changes whenever the EULA text does, and
@@ -59,3 +72,30 @@ jobs:
         with:
           name: agon-garmin-app
           path: agon-garmin-app.iq
+
+  # Version is MAJOR.MINOR from agon_garmin_app/VERSION (bump by hand for
+  # meaningful releases) plus the workflow run number as the patch, so every
+  # release tag is unique. Uploading the .iq to the Connect IQ store stays
+  # manual: download it from the release.
+  release:
+    needs: build
+    if: inputs.release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: agon-garmin-app
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(tr -d '[:space:]' < agon_garmin_app/VERSION).${GITHUB_RUN_NUMBER}"
+          tag="garmin-v${version}"
+          mv agon-garmin-app.iq "agon-garmin-app-${version}.iq"
+          gh release create "$tag" "agon-garmin-app-${version}.iq" \
+            --target "$GITHUB_SHA" \
+            --title "Garmin watch app ${version}" \
+            --notes "Signed Connect IQ package built from ${GITHUB_SHA}. Upload it to the Connect IQ store manually."

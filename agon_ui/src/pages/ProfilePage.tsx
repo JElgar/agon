@@ -44,9 +44,9 @@ type SearchMatch = components['schemas']['SearchMatch']
 const MATCHES_LIMIT = 50
 
 /**
- * The profile page, serving both the viewer's own profile (`/profile`, via
- * `GET /users/me`) and another user's (`/users/:userId`, via
- * `GET /users/{user_id}`) — restyled to the "Agon redesign" canvas's Profile
+ * The profile page, serving both the viewer's own profile (`/profile`, or
+ * `/users/:userId` with their own id, via `GET /users/me`) and another
+ * user's (`/users/:userId`, via `GET /users/{user_id}`) — restyled to the "Agon redesign" canvas's Profile
  * board, including its "viewing someone else" state (head-to-head +
  * playing-together records, folded into this same page rather than a
  * separate screen).
@@ -54,10 +54,13 @@ const MATCHES_LIMIT = 50
 export function ProfilePage() {
   const { userId } = useParams()
   const navigate = useNavigate()
-  const isOwnProfile = !userId
   const currentUserId = useCurrentUserId()
+  // `/users/<your own id>` (e.g. a link from a match or a list) is your own
+  // profile, not someone else's: the "other" view's Follow button and
+  // head-to-head records make no sense against yourself.
+  const isOwnProfile = !userId || userId === currentUserId
 
-  const profileQuery = useProfileView(userId)
+  const profileQuery = useProfileView(isOwnProfile ? undefined : userId)
 
   if (profileQuery.isLoading) return <ProfileSkeleton />
 

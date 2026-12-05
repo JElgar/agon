@@ -92,18 +92,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha="$(git rev-parse --short=8 HEAD)"
-          # A merge commit's subject is "Merge pull request #N from ..."; the
-          # PR title is the first line of its body.
-          subject="$(git log -1 --format=%s)"
-          if [[ "$subject" == "Merge pull request"* ]]; then
-            git log -1 --format=%b | sed -n '1p' > title.txt
-            echo "$subject" > notes.txt
-          else
-            echo "$subject" > title.txt
-            git log -1 --format=%b > notes.txt
-          fi
           mv agon-garmin-app.iq "agon-garmin-app-${sha}.iq"
+          # The title is fixed so it never names just one of the changes in
+          # the release; GitHub generates the notes from the pull requests
+          # merged since the previous release.
           gh release create "garmin-${sha}" "agon-garmin-app-${sha}.iq" \
             --target "$GITHUB_SHA" \
-            --title "$(cat title.txt)" \
-            --notes-file notes.txt
+            --title "Garmin watch app ${sha}" \
+            --generate-notes

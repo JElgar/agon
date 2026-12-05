@@ -196,7 +196,7 @@ class ActivityStatsView extends WatchUi.View {
         var valueY = y + (h * 65) / 100;
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(
-            cx, valueY, fitFont(dc, value, w, [Graphics.FONT_NUMBER_MILD, Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_XTINY]), value,
+            cx, valueY, fitFont(dc, value, w, [Graphics.FONT_SMALL, Graphics.FONT_XTINY]), value,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
         );
     }

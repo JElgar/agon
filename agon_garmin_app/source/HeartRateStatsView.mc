@@ -2,6 +2,7 @@ import Toybox.Lang;
 import Toybox.WatchUi;
 import Toybox.Graphics;
 import Toybox.Activity;
+import Toybox.Math;
 import Toybox.System;
 import Toybox.UserProfile;
 
@@ -34,7 +35,7 @@ class HeartRateStatsView extends ActivityStatsView {
 
         var iconW = (hrH * 2) / 5;
         var gap = 8;
-        drawZoneArc(dc, currentZone(info.currentHeartRate, zoneBounds()));
+        drawZoneArc(dc, info.currentHeartRate, zoneBounds());
         var hrText = heartRateLabel(info.currentHeartRate);
         var hrFont = fitFont(dc, hrText, w - iconW - gap, [Graphics.FONT_NUMBER_HOT, Graphics.FONT_NUMBER_MEDIUM, Graphics.FONT_NUMBER_MILD, Graphics.FONT_SMALL]);
         var textW = dc.getTextWidthInPixels(hrText, hrFont);
@@ -59,10 +60,9 @@ class HeartRateStatsView extends ActivityStatsView {
     ];
 
     //! Degrees (counter-clockwise from 3 o'clock) the zone arc spans along
-    //! the bottom of a round screen, and the gap left between zones.
-    const ARC_START_DEG = 225;
-    const ARC_END_DEG = 315;
-    const ARC_GAP_DEG = 4;
+    //! the bottom of a round screen. The five zones sit edge to edge.
+    const ARC_START_DEG = 220;
+    const ARC_END_DEG = 320;
 
     //! The user's heart-rate zone boundaries (bpm, six values: bottom of
     //! zone 1 up to max), or null if the watch has none.
@@ -87,35 +87,74 @@ class HeartRateStatsView extends ActivityStatsView {
         return zone;
     }
 
-    //! Five coloured segments along the bottom bezel, the current zone
-    //! thick and bright and the rest thin, like a native gauge. Rectangular
-    //! screens get the same thing as straight bars along the bottom.
-    function drawZoneArc(dc as Dc, zone as Number) as Void {
+    //! How far through `zone` the heart rate is, 0.0 to 1.0.
+    function zoneFraction(heartRate as Number, zone as Number, bounds as Array<Number>) as Float {
+        var low = bounds[zone];
+        var high = bounds[zone + 1];
+        if (high <= low) {
+            return 0.5;
+        }
+        var fraction = (heartRate - low).toFloat() / (high - low).toFloat();
+        if (fraction < 0.0) {
+            return 0.0;
+        }
+        if (fraction > 1.0) {
+            return 1.0;
+        }
+        return fraction;
+    }
+
+    //! Five coloured segments flush against the bottom edge of the
+    //! screen and touching each other. The current zone is twice as thick,
+    //! growing inward from the edge, with a white line at the heart rate's
+    //! position inside it. Rectangular screens get the same thing as
+    //! straight bars.
+    function drawZoneArc(dc as Dc, heartRate as Number?, bounds as Array<Number>?) as Void {
+        var zone = currentZone(heartRate, bounds);
         var width = dc.getWidth();
         var height = dc.getHeight();
-        var thin = height / 40 + 1;
+        var thin = height / 32 + 1;
         var thick = thin * 2;
         var segDeg = (ARC_END_DEG - ARC_START_DEG) / 5;
         var isRound = System.getDeviceSettings().screenShape != System.SCREEN_SHAPE_RECTANGLE;
+        var cx = width / 2;
+        var cy = height / 2;
+        var outer = (width < height ? width : height) / 2;
         var i = 0;
         while (i < 5) {
+            var pen = (i == zone) ? thick : thin;
             dc.setColor(ZONE_COLORS[i] as Number, Graphics.COLOR_TRANSPARENT);
-            dc.setPenWidth(i == zone ? thick : thin);
+            dc.setPenWidth(pen);
             if (isRound) {
-                var radius = (width < height ? width : height) / 2 - height / 12;
-                var from = ARC_START_DEG + i * segDeg + ARC_GAP_DEG / 2;
-                var to = ARC_START_DEG + (i + 1) * segDeg - ARC_GAP_DEG / 2;
-                // drawArc goes counter-clockwise from `from` to `to`, so
-                // pass the larger angle first to sweep the short way
-                // along the bottom (clockwise on screen).
-                dc.drawArc(width / 2, height / 2, radius, Graphics.ARC_CLOCKWISE, to, from);
+                var from = ARC_START_DEG + i * segDeg;
+                var to = from + segDeg;
+                // The pen is centred on the radius, so inset by half of it
+                // to keep every segment's outer edge on the screen edge.
+                dc.drawArc(cx, cy, outer - pen / 2, Graphics.ARC_CLOCKWISE, to, from);
             } else {
-                var barW = (width * 6 / 10) / 5;
-                var startX = (width - barW * 5) / 2;
-                var y = height - height / 14;
-                dc.drawLine(startX + i * barW + 1, y, startX + (i + 1) * barW - 1, y);
+                var barW = width / 5;
+                dc.fillRectangle(i * barW, height - pen, barW, pen);
             }
             i += 1;
+        }
+        dc.setPenWidth(1);
+
+        if (zone < 0) {
+            return;
+        }
+        var fraction = zoneFraction(heartRate as Number, zone, bounds as Array<Number>);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.setPenWidth(3);
+        if (isRound) {
+            var angle = Math.toRadians(ARC_START_DEG + (zone + fraction) * segDeg);
+            var innerR = outer - thick - 2;
+            dc.drawLine(
+                cx + innerR * Math.cos(angle), cy - innerR * Math.sin(angle),
+                cx + outer * Math.cos(angle), cy - outer * Math.sin(angle)
+            );
+        } else {
+            var markX = ((zone + fraction) * (width / 5)).toNumber();
+            dc.drawLine(markX, height - thick - 2, markX, height);
         }
         dc.setPenWidth(1);
     }

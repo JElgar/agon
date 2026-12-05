@@ -132,7 +132,7 @@ export function MatchRecordingPage() {
   const recording = status.phase === 'recording'
   const busy = recording || status.phase === 'starting' || status.phase === 'stopping'
   const saved = savedQuery.data
-  const hasSaved = !!saved && saved.chunkCount > 0
+  const hasSaved = !!saved && saved.bytes > 0
   const interrupted = hasSaved && !saved.finishedAt
 
   return (
@@ -152,7 +152,7 @@ export function MatchRecordingPage() {
 
       {!supported && (
         <p className="rounded-xl border bg-card p-4 text-sm">
-          This browser can't record video. Try Chrome or Safari on your phone.
+          This browser can't record video here. Try Chrome on your phone, or Safari 26 or later.
         </p>
       )}
 

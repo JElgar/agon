@@ -1,4 +1,9 @@
-import { appendChunk, beginRecording, finishRecording } from './chunkStore'
+import {
+  appendChunk,
+  beginRecording,
+  finishRecording,
+  recordingStorageSupported,
+} from './chunkStore'
 import { drawScoreOverlay, type OverlayState } from './overlay'
 
 export type RecorderPhase = 'idle' | 'starting' | 'recording' | 'stopping' | 'stopped' | 'error'
@@ -49,6 +54,7 @@ export function recordingSupported(): boolean {
     !!navigator.mediaDevices?.getUserMedia &&
     typeof HTMLCanvasElement !== 'undefined' &&
     typeof HTMLCanvasElement.prototype.captureStream === 'function' &&
+    recordingStorageSupported() &&
     pickRecordingMimeType() !== null
   )
 }
@@ -169,8 +175,8 @@ export class MatchRecorder {
       if (!ev.data.size) return
       this.writes = this.writes
         .then(async () => {
-          const meta = await appendChunk(this.options.matchId, ev.data)
-          this.update({ bytes: meta.bytes, chunks: meta.chunkCount })
+          const bytes = await appendChunk(this.options.matchId, ev.data)
+          this.update({ bytes, chunks: this.status.chunks + 1 })
         })
         .catch(() => {
           void this.stop("The phone ran out of space to save the recording, so it stopped.")

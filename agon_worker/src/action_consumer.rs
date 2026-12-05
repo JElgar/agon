@@ -12,10 +12,9 @@
 //!
 //! ACK discipline mirrors the other consumers: delete only on success, so a
 //! transient failure redelivers after the queue's visibility timeout, and
-//! the queue's own redrive policy (`agon_infra`'s `agon-actions` queue) is
-//! the retry — the same settings the old single events queue used
-//! (`maxReceiveCount: 5`, 60s visibility), now scoped to one handler's
-//! failure instead of all six.
+//! the queue's own redrive policy (`agon_infra`'s `agon-actions` queue: 10
+//! minute visibility, `maxReceiveCount: 3`, then the DLQ) is the retry,
+//! scoped to one handler's failure instead of all six.
 //!
 //! `rating` can still fail *permanently* (`WorkerError::Invariant`): as
 //! before, that message is left to redeliver into the DLQ rather than
@@ -29,8 +28,9 @@ use agon_services_core::opensearch::OpenSearchClient;
 use agon_services_core::push::PushClient;
 use aws_sdk_sqs::Client as SqsClient;
 use aws_sdk_sqs::types::Message;
+use aws_sdk_sqs::types::SendMessageBatchRequestEntry;
 use chrono::Utc;
-use futures::future::{join_all, try_join_all};
+use futures::future::join_all;
 
 use crate::action::{Action, ActionMessage};
 use crate::config::Config;
@@ -51,28 +51,49 @@ impl ActionProducer {
         Self { sqs, queue_url }
     }
 
-    /// Fan `envelope` out into one message per action, concurrently. All-or-
-    /// nothing: if any send fails, the caller leaves the original stream
-    /// message undeleted so it redelivers — re-sending every action is
+    /// Fan `envelope` out into one message per action with a single
+    /// `SendMessageBatch` call. SQS batches aren't atomic: each entry
+    /// succeeds or fails on its own. So if the call errors or any entry
+    /// fails, return an error and the caller leaves the original stream
+    /// message undeleted so it redelivers. Re-sending every action is
     /// harmless (SQS has no dedup here, but every handler is idempotent).
     pub async fn fan_out(&self, envelope: &Envelope) -> WorkerResult<()> {
-        let sends = Action::ALL.iter().map(|&action| {
+        let mut entries = Vec::with_capacity(Action::ALL.len());
+        for (i, &action) in Action::ALL.iter().enumerate() {
             let body = serde_json::to_string(&ActionMessage {
                 action,
                 envelope: envelope.clone(),
             })
             .expect("ActionMessage serializes: no non-UTF8 map keys, no NaN floats");
-            async move {
-                self.sqs
-                    .send_message()
-                    .queue_url(&self.queue_url)
+            entries.push(
+                SendMessageBatchRequestEntry::builder()
+                    .id(i.to_string())
                     .message_body(body)
-                    .send()
-                    .await
-                    .map_err(|e| WorkerError::Sqs(e.to_string()))
-            }
-        });
-        try_join_all(sends).await?;
+                    .build()
+                    .map_err(|e| WorkerError::Sqs(e.to_string()))?,
+            );
+        }
+        let out = self
+            .sqs
+            .send_message_batch()
+            .queue_url(&self.queue_url)
+            .set_entries(Some(entries))
+            .send()
+            .await
+            .map_err(|e| WorkerError::Sqs(e.to_string()))?;
+        if !out.failed().is_empty() {
+            let detail: Vec<String> = out
+                .failed()
+                .iter()
+                .map(|f| format!("{}: {}", f.id(), f.message().unwrap_or(f.code())))
+                .collect();
+            return Err(WorkerError::Sqs(format!(
+                "{} of {} action messages failed to send: {}",
+                detail.len(),
+                Action::ALL.len(),
+                detail.join("; ")
+            )));
+        }
         Ok(())
     }
 }

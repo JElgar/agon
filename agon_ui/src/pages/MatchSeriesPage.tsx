@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, MoreHorizontal, Play, Square } from 'lucide-react'
@@ -271,7 +271,11 @@ function SeriesActionDialog({
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
 }) {
-  const copy = action ? ACTION_COPY[action] : null
+  // Keep the last action's copy while the dialog animates out, so its content
+  // doesn't vanish mid-close.
+  const lastAction = useRef(action)
+  if (action) lastAction.current = action
+  const copy = lastAction.current ? ACTION_COPY[lastAction.current] : null
   return (
     <Dialog open={!!action} onOpenChange={(open) => !pending && onOpenChange(open)}>
       <DialogContent className="max-w-sm">

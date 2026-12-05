@@ -1,8 +1,31 @@
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
 import tailwindcss from "@tailwindcss/vite"
+
+/** Whether `id` is reachable from an entry module through static imports
+ *  alone, i.e. it's loaded at startup. Results are memoized per build. */
+const staticReach = new Map<string, boolean>()
+function staticallyImportedByEntry(
+  id: string,
+  getModuleInfo: Rollup.GetModuleInfo,
+  stack: string[] = [],
+): boolean {
+  const cached = staticReach.get(id)
+  if (cached !== undefined) return cached
+  // A cycle back to a module already on the stack adds no new path.
+  if (stack.includes(id)) return false
+  const info = getModuleInfo(id)
+  const result =
+    !!info &&
+    (info.isEntry ||
+      info.importers.some((importer) =>
+        staticallyImportedByEntry(importer, getModuleInfo, [...stack, id]),
+      ))
+  staticReach.set(id, result)
+  return result
+}
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -146,9 +169,26 @@ export default defineConfig(({ mode }) => {
           react: 'React',
           'react-dom': 'ReactDOM',
         },
-        manualChunks(id) {
+        manualChunks(id, { getModuleInfo }) {
           if (/runtime-env.ts/.test(id)) {
             return 'runtime-env'
+          }
+          // Third-party code the app needs at startup goes in its own chunk
+          // so its content hash (and the browser's cached copy) survives
+          // deploys that only touch app code. Rollup's virtual helpers
+          // (`\0commonjsHelpers.js` etc.) go with it: they're shared by CJS
+          // deps, and leaving them in `index` would make `vendor` import
+          // `index`, tying its hash to every app change.
+          if (id.startsWith('\0')) {
+            return 'vendor'
+          }
+          // Only deps the entry reaches through static imports, though: a
+          // dep used only behind an `import()` (the lazy admin and legal pages)
+          // is left to Rollup so it loads with the code that needs it rather
+          // than at startup. Same check as Vite's deprecated
+          // splitVendorChunkPlugin.
+          if (id.includes('/node_modules/') && staticallyImportedByEntry(id, getModuleInfo)) {
+            return 'vendor'
           }
         },
       },

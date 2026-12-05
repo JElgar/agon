@@ -53,6 +53,7 @@ import { type SetsScore } from '@/lib/score'
 import { teamCrestColor } from '@/lib/sideColours'
 import { FootballScorersBySide } from './FootballScorersBySide'
 import { NetballScorersBySide } from './NetballScorersBySide'
+import { sizedImageUrl } from '@/lib/images'
 
 type Match = components['schemas']['Match']
 type FeedMatch = components['schemas']['FeedMatch']
@@ -445,7 +446,7 @@ function TeamCrestBadge({
   const label = initials(side?.team_name ?? sideDisplayName(side))
   const crest = side?.team_logo?.image_url ? (
     <span className="block size-[22px] shrink-0 overflow-hidden rounded-full">
-      <img src={side.team_logo.image_url} alt="" className="size-full object-cover" loading="lazy" />
+      <img src={sizedImageUrl(side.team_logo.image_url, 22)} alt="" className="size-full object-cover" loading="lazy" />
     </span>
   ) : (
     <span

@@ -7,9 +7,10 @@ import Toybox.Timer;
 
 //! Shows the underlying Garmin activity recording's own live stats
 //! (current-half time, total time, distance, heart rate) alongside the
-//! football score — the second match page, paged to with up/down from
-//! the score screen (see `agonDelegate.onNextPage`), the way a native
-//! Garmin activity cycles its data screens.
+//! football score — the second match page (`HeartRateStatsView` is the
+//! third), paged to with up/down from the score screen (see
+//! `agonDelegate.onNextPage`), the way a native Garmin activity cycles
+//! its data screens.
 //!
 //! Laid out as a boxed 2x2 grid with thin divider lines under a small
 //! score/period header — the same "gridded fields" look a stock Garmin
@@ -303,7 +304,7 @@ class ActivityStatsDelegate extends WatchUi.BehaviorDelegate {
     }
 
     function onNextPage() as Boolean {
-        WatchUi.switchToView(new agonView(), new agonDelegate(), WatchUi.SLIDE_UP);
+        WatchUi.switchToView(new HeartRateStatsView(), new HeartRateStatsDelegate(), WatchUi.SLIDE_UP);
         return true;
     }
 

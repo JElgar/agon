@@ -142,13 +142,13 @@ npm run test:e2e
 ```
 
 By default this starts the local Vite dev server (`npm run dev`), which
-already proxies `/api` to `https://agon.staging.get-agon.com` and points at
+already proxies `/api` to `https://staging.get-agon.com` and points at
 staging Supabase via `.env` (see `vite.config.ts`) — so against staging,
 that's all you need. To test an already-deployed UI instead of spawning a
 local server, set `E2E_BASE_URL` (e.g. a preview URL):
 
 ```bash
-E2E_BASE_URL=https://agon.staging.get-agon.com \
+E2E_BASE_URL=https://staging.get-agon.com \
 E2E_TEST_EMAIL=... E2E_TEST_PASSWORD=... E2E_SECONDARY_EMAIL=... \
 npm run test:e2e
 ```

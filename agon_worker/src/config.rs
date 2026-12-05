@@ -30,7 +30,7 @@ pub struct Config {
     /// real misconfiguration, not an intentional opt-out.
     pub fcm_service_account_json: Option<String>,
     /// The web app's public base URL (`AGON_UI_URL`, e.g.
-    /// `https://agon.staging.get-agon.com`), used to build the full deep-link
+    /// `https://staging.get-agon.com`), used to build the full deep-link
     /// URL attached to a push notification (see
     /// `handlers::push::push_link`). Optional like the FCM credential above:
     /// unset just means push notifications open the app with no deep link

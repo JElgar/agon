@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import * as pulumi from "@pulumi/pulumi";
 import * as command from '@pulumi/command';
 import * as k8s from "@pulumi/kubernetes";
@@ -13,12 +14,16 @@ const subdomainPrefix = pulumi.getStack();
 // `prod` owns the bare domain; every other stack (staging, dev, ...) gets its
 // own `<stack>.get-agon.com` subdomain, so they can never collide with it.
 const baseDomain = subdomainPrefix === "prod" ? "get-agon.com" : `${subdomainPrefix}.get-agon.com`;
+// Stacks whose UI/API live on the bare `baseDomain` (prod: `get-agon.com`,
+// staging: `staging.get-agon.com`). Every other stack (dev, ...) uses an
+// `agon.` subdomain of its own base domain.
+const servesFromBaseDomain = subdomainPrefix === "prod" || subdomainPrefix === "staging";
 // The hostname the UI/API are actually served on. Every other stack gets an
-// `agon.` subdomain of its own base domain (e.g. `agon.staging.get-agon.com`);
+// `agon.` subdomain of its own base domain (e.g. `agon.dev.get-agon.com`);
 // `prod` serves straight off the bare domain itself (`get-agon.com`, no
 // `agon.` prefix) per James's call — that's the production website's domain,
 // not a subdomain of it.
-const uiHostname = subdomainPrefix === "prod" ? baseDomain : `agon.${baseDomain}`;
+const uiHostname = servesFromBaseDomain ? baseDomain : `agon.${baseDomain}`;
 // The UI's public URL — same host as `fullDomain` further down (kept as a
 // separate constant: that one's a bare hostname for the Ingress `host`
 // field, this is a full URL the worker uses to build push-notification deep
@@ -65,7 +70,7 @@ const dnsRecord = new cloudflare.DnsRecord('record', {
 // (served at the bare `get-agon.com`, not an `agon.` subdomain of it) needs
 // its own apex record alongside the wildcard above — the wildcard still
 // covers prod's other subdomains (grafana., temporal.).
-const apexDnsRecord = subdomainPrefix === "prod"
+const apexDnsRecord = servesFromBaseDomain
 	? new cloudflare.DnsRecord('record-apex', {
 		zoneId: cloudflareZoneId,
 		name: baseDomain,
@@ -2076,6 +2081,137 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 		}],
 	},
 }, { provider: k8sProvider, dependsOn: [ctrl] });
+
+// Staging used to be served at `agon.staging.get-agon.com`, where real users
+// installed the PWA and signed in. That hostname now only sends people to
+// prod. A plain 301 isn't enough for installed PWAs: the old workbox service
+// worker answers every navigation from its precache and never asks the
+// network, and a service worker script that answers with a redirect is
+// rejected by browsers (so the old worker could never be replaced by one).
+// So this host serves a real `/sw.js` (and the FCM worker's URL) that
+// replaces the old worker, wipes its caches, unregisters itself and sends
+// every open window to prod at the same path; every other path 301s to prod.
+// `/api` is left routed to this stack's service (see `legacy-api-ingress`)
+// because the Garmin watch app still has this host baked in.
+const legacyHostname = `agon.${baseDomain}`;
+const prodUrl = "https://get-agon.com";
+if (subdomainPrefix === "staging") {
+	const killSwitchWorker = `const PROD = ${JSON.stringify(prodUrl)};
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => {
+  event.waitUntil((async () => {
+    for (const key of await caches.keys()) await caches.delete(key);
+    await self.registration.unregister();
+    await self.clients.claim();
+    const windows = await self.clients.matchAll({ type: "window" });
+    for (const client of windows) {
+      const url = new URL(client.url);
+      client.navigate(PROD + url.pathname + url.search + url.hash);
+    }
+  })());
+});
+`;
+	const legacyNginxConf = `server {
+  listen 80;
+  server_name _;
+  location = /sw.js {
+    default_type application/javascript;
+    add_header Cache-Control "no-cache";
+    alias /etc/legacy-redirect/sw.js;
+  }
+  location = /firebase-messaging-sw.js {
+    default_type application/javascript;
+    add_header Cache-Control "no-cache";
+    alias /etc/legacy-redirect/sw.js;
+  }
+  location / {
+    return 301 ${prodUrl}$request_uri;
+  }
+}
+`;
+	const legacyConfig = new k8s.core.v1.ConfigMap("legacy-redirect-config", {
+		metadata: { name: "legacy-redirect-config", namespace: "default" },
+		data: { "sw.js": killSwitchWorker, "default.conf": legacyNginxConf },
+	}, { provider: k8sProvider });
+	const legacyLabels = { app: "legacy-redirect" };
+	const legacyDeployment = new k8s.apps.v1.Deployment("legacy-redirect", {
+		metadata: { name: "legacy-redirect", namespace: "default" },
+		spec: {
+			replicas: 1,
+			selector: { matchLabels: legacyLabels },
+			template: {
+				metadata: {
+					labels: legacyLabels,
+					// Roll the pod when the config changes (ConfigMap volume
+					// updates don't restart nginx on their own).
+					annotations: { "agon/config-hash": createHash("sha256").update(killSwitchWorker + legacyNginxConf).digest("hex") },
+				},
+				spec: {
+					containers: [{
+						name: "nginx",
+						image: "nginx:1.27-alpine",
+						ports: [{ containerPort: 80 }],
+						resources: { requests: { cpu: "10m", memory: "16Mi" }, limits: { memory: "64Mi" } },
+						volumeMounts: [
+							{ name: "conf", mountPath: "/etc/nginx/conf.d/default.conf", subPath: "default.conf" },
+							{ name: "conf", mountPath: "/etc/legacy-redirect/sw.js", subPath: "sw.js" },
+						],
+					}],
+					volumes: [{ name: "conf", configMap: { name: legacyConfig.metadata.name } }],
+				},
+			},
+		},
+	}, { provider: k8sProvider });
+	const legacyService = new k8s.core.v1.Service("legacy-redirect", {
+		metadata: { name: "legacy-redirect", namespace: "default" },
+		spec: { selector: legacyLabels, ports: [{ port: 80, targetPort: 80 }] },
+	}, { provider: k8sProvider, dependsOn: [legacyDeployment] });
+
+	new k8s.networking.v1.Ingress("legacy-redirect-ingress", {
+		metadata: {
+			namespace: "default",
+			annotations: {
+				"kubernetes.io/ingress.class": "nginx",
+				"cert-manager.io/cluster-issuer": issuer.metadata.name,
+			},
+		},
+		spec: {
+			tls: [{ hosts: [legacyHostname], secretName: "legacy-redirect-cert" }],
+			rules: [{
+				host: legacyHostname,
+				http: { paths: [{
+					path: "/",
+					pathType: "Prefix",
+					backend: { service: { name: legacyService.metadata.name, port: { number: 80 } } },
+				}] },
+			}],
+		},
+	}, { provider: k8sProvider, dependsOn: [ctrl] });
+
+	new k8s.networking.v1.Ingress("legacy-api-ingress", {
+		metadata: {
+			namespace: "default",
+			annotations: {
+				"kubernetes.io/ingress.class": "nginx",
+				// Shares `legacy-redirect-cert` with the ingress above, which
+				// carries the cluster-issuer annotation.
+				"nginx.ingress.kubernetes.io/rewrite-target": "/$2",
+				"nginx.ingress.kubernetes.io/use-regex": "true",
+			},
+		},
+		spec: {
+			tls: [{ hosts: [legacyHostname], secretName: "legacy-redirect-cert" }],
+			rules: [{
+				host: legacyHostname,
+				http: { paths: [{
+					path: "/api(/|$)(.*)",
+					pathType: "ImplementationSpecific",
+					backend: { service: { name: service.metadata.name, port: { number: 7000 } } },
+				}] },
+			}],
+		},
+	}, { provider: k8sProvider, dependsOn: [ctrl] });
+}
 
 export const temporalDomain = `temporal.${baseDomain}`;
 const temporalIngress = new k8s.networking.v1.Ingress("temporal-ingress", {

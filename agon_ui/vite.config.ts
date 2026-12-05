@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => {
   // process.env) is what actually reads .env for a config-time value like
   // this — Vite only auto-loads .env into process.env for client code.
   const env = loadEnv(mode, __dirname, '')
-  const apiProxyTarget = env.AGON_API_PROXY_TARGET || 'https://agon.staging.get-agon.com'
+  const apiProxyTarget = env.AGON_API_PROXY_TARGET || 'https://staging.get-agon.com'
 
   return {
   plugins: [

@@ -2,7 +2,7 @@ on:
   workflow_call:
     inputs:
       base-url:
-        description: The deployed UI to test against (e.g. https://agon.staging.get-agon.com).
+        description: The deployed UI to test against (e.g. https://staging.get-agon.com).
         required: true
         type: string
       stack-name:

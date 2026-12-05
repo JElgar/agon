@@ -13,12 +13,9 @@ const subdomainPrefix = pulumi.getStack();
 // `prod` owns the bare domain; every other stack (staging, dev, ...) gets its
 // own `<stack>.get-agon.com` subdomain, so they can never collide with it.
 const baseDomain = subdomainPrefix === "prod" ? "get-agon.com" : `${subdomainPrefix}.get-agon.com`;
-// The hostname the UI/API are actually served on. Every other stack gets an
-// `agon.` subdomain of its own base domain (e.g. `agon.staging.get-agon.com`);
-// `prod` serves straight off the bare domain itself (`get-agon.com`, no
-// `agon.` prefix) per James's call — that's the production website's domain,
-// not a subdomain of it.
-const uiHostname = subdomainPrefix === "prod" ? baseDomain : `agon.${baseDomain}`;
+// The hostname the UI/API are served on: the stack's bare base domain
+// (`get-agon.com` for prod, `staging.get-agon.com` for staging, ...).
+const uiHostname = baseDomain;
 // The UI's public URL — same host as `fullDomain` further down (kept as a
 // separate constant: that one's a bare hostname for the Ingress `host`
 // field, this is a full URL the worker uses to build push-notification deep
@@ -61,20 +58,17 @@ const dnsRecord = new cloudflare.DnsRecord('record', {
 	proxied: false,
 });
 
-// A DNS wildcard (`*.<base>`) never covers the zone's own apex, so `prod`
-// (served at the bare `get-agon.com`, not an `agon.` subdomain of it) needs
-// its own apex record alongside the wildcard above — the wildcard still
-// covers prod's other subdomains (grafana., temporal.).
-const apexDnsRecord = subdomainPrefix === "prod"
-	? new cloudflare.DnsRecord('record-apex', {
-		zoneId: cloudflareZoneId,
-		name: baseDomain,
-		type: 'A',
-		content: nodeIpv4,
-		ttl: 300,
-		proxied: false,
-	})
-	: undefined;
+// A DNS wildcard (`*.<base>`) never covers the zone's own apex, and the UI/API
+// are served at the bare base domain, so it needs its own record alongside the
+// wildcard above (which still covers grafana., temporal.).
+const apexDnsRecord = new cloudflare.DnsRecord('record-apex', {
+	zoneId: cloudflareZoneId,
+	name: baseDomain,
+	type: 'A',
+	content: nodeIpv4,
+	ttl: 300,
+	proxied: false,
+});
 
 const connection = {
 	host: nodeIpv4,

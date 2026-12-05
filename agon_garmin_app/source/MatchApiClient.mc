@@ -17,7 +17,7 @@ class MatchApiClient {
 
     //! Same base URL as `PairingApiClient` — see its own doc comment on
     //! the `/api` prefix and the local-dev alternative.
-    const API_BASE_URL = "https://agon.staging.get-agon.com/api";
+    const API_BASE_URL = "https://get-agon.com/api";
 
     //! `GET /users/me` — resolves the paired account's own internal user
     //! id, needed to filter `GET /matches` to "matches I'm on". `callback`

@@ -391,7 +391,7 @@ state for next time instead).
 `API_BASE_URL` (`ApiConfig.mc`, shared by `PairingApiClient`/
 `MatchApiClient`/`LiveApiClient` — file-scope, not a per-class constant,
 so there's exactly one place to change it) is a hardcoded constant
-(`https://agon.staging.get-agon.com/api` — the `/api` matters: that's
+(`https://get-agon.com/api` — the `/api` matters: that's
 `agon-api-ingress` publishing `agon_service`'s own `/`-mounted routes, same
 convention `agon_ui`'s dev proxy and `make test-staging` both use, not a
 path `agon_service` itself knows about) rather than a real App Setting

@@ -61,14 +61,3 @@ export function LegalSection({
     </section>
   )
 }
-
-/** Visually flags a placeholder value (legal name, contact email, governing
- *  law, ...) that was assumed rather than confirmed — see the PR description
- *  for the full list these need checking against. */
-export function Placeholder({ children }: { children: React.ReactNode }) {
-  return (
-    <mark className="rounded bg-amber-200/60 px-1 py-0.5 font-medium text-amber-950 dark:bg-amber-500/20 dark:text-amber-200">
-      {children}
-    </mark>
-  )
-}

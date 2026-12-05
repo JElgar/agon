@@ -206,10 +206,7 @@ function SeriesMenu({
   onSelect: (action: SeriesAction) => void
 }) {
   return (
-    // modal={false}: a modal menu hands `pointer-events: none` on <body> to the
-    // confirm dialog it opens, and the dialog unmounting mid-close can leave it
-    // stuck, freezing the page.
-    <DropdownMenu modal={false}>
+    <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="ml-auto" aria-label="Series options">
           <MoreHorizontal className="size-5" />

@@ -816,6 +816,7 @@ new aws.iam.UserPolicy("agon-app-sqs", {
 				Action: [
 					"sqs:ReceiveMessage",
 					"sqs:DeleteMessage",
+					"sqs:ChangeMessageVisibility",
 					"sqs:GetQueueAttributes",
 				],
 				Resource: [eventsQueue.arn],

@@ -3337,6 +3337,10 @@ enum FollowResponse {
     #[oai(status = 204)]
     Ok,
 
+    /// The request is not allowed, e.g. following yourself.
+    #[oai(status = 400)]
+    BadRequest(PlainText<String>),
+
     /// The user or team being followed was not found.
     #[oai(status = 404)]
     NotFound(PlainText<String>),
@@ -11663,6 +11667,11 @@ impl Api {
         Path(user_id): Path<String>,
     ) -> Result<FollowResponse> {
         let uid = self.require_uid(dao, &jwt_data).await?;
+        if uid == user_id {
+            return Ok(FollowResponse::BadRequest(PlainText(
+                "you can't follow yourself".into(),
+            )));
+        }
         info!("User {uid} following user {user_id}");
         match dao.follow_user(&uid, &user_id, &now_iso()).await {
             Ok(()) => Ok(FollowResponse::Ok),

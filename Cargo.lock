@@ -103,7 +103,6 @@ version = "0.1.0"
 dependencies = [
  "agon_services_core",
  "aws-config",
- "aws-sdk-dynamodb",
  "aws-sdk-s3",
  "aws-sdk-sqs",
  "chrono",

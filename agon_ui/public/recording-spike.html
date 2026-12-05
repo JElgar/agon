@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Agon recording spike</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 12px; max-width: 640px; margin-inline: auto; }
+  h1 { font-size: 18px; margin: 0 0 8px; }
+  fieldset { border: 1px solid #8884; border-radius: 8px; margin: 0 0 10px; padding: 8px 10px; }
+  legend { font-size: 12px; opacity: .7; }
+  label { display: inline-flex; gap: 6px; align-items: center; margin: 2px 10px 2px 0; font-size: 14px; }
+  button { font-size: 16px; padding: 10px 14px; border-radius: 8px; border: 1px solid #8886; margin: 2px 4px 2px 0; }
+  button.primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+  button.danger { background: #b91c1c; color: #fff; border-color: #b91c1c; }
+  button:disabled { opacity: .4; }
+  canvas { width: 100%; background: #000; border-radius: 8px; }
+  pre { font-size: 12px; white-space: pre-wrap; word-break: break-word; margin: 0; }
+  #log { max-height: 240px; overflow: auto; background: #8881; padding: 6px; border-radius: 6px; }
+  #recovered { display: none; background: #f59e0b33; border: 1px solid #f59e0b; padding: 8px; border-radius: 8px; margin-bottom: 10px; }
+</style>
+</head>
+<body>
+<h1>Agon recording spike</h1>
+<p style="font-size:13px;margin:0 0 8px">
+  Throwaway test page. Camera frames are drawn onto a canvas with a ticking fake score,
+  the canvas is recorded with MediaRecorder, and every chunk is saved to IndexedDB so a
+  killed tab can be recovered. Leave it running for a full match while locking the screen,
+  switching apps and letting the battery drain, then check the report.
+</p>
+
+<div id="recovered">
+  <b>A previous session did not finish cleanly.</b>
+  <pre id="recoveredInfo"></pre>
+  <button id="recoveredDownload">Download recovered recording</button>
+  <button id="recoveredDiscard">Discard</button>
+</div>
+
+<fieldset>
+  <legend>Settings</legend>
+  <label>Resolution
+    <select id="res"><option value="1280x720">720p</option><option value="1920x1080">1080p</option><option value="854x480">480p</option></select>
+  </label>
+  <label>FPS <select id="fps"><option>30</option><option>24</option><option>15</option></select></label>
+  <label>Video kbps <input id="vbr" type="number" value="2500" style="width:70px" /></label>
+  <label>Chunk s <input id="chunk" type="number" value="5" style="width:50px" /></label>
+  <br />
+  <label><input id="useAudio" type="checkbox" checked /> Microphone</label>
+  <label><input id="useWake" type="checkbox" checked /> Wake lock</label>
+  <label><input id="facing" type="checkbox" checked /> Back camera</label>
+</fieldset>
+
+<div>
+  <button id="start" class="primary">Start recording</button>
+  <button id="stop" class="danger" disabled>Stop</button>
+  <button id="download" disabled>Download</button>
+  <button id="report" disabled>Copy report</button>
+</div>
+
+<p></p>
+<canvas id="canvas" width="1280" height="720"></canvas>
+<video id="video" playsinline muted style="display:none"></video>
+
+<fieldset>
+  <legend>Live stats</legend>
+  <pre id="stats">idle</pre>
+</fieldset>
+<fieldset>
+  <legend>Event log (also kept across reloads)</legend>
+  <div id="log"></div>
+</fieldset>
+
+<script>
+'use strict'
+const $ = (id) => document.getElementById(id)
+const DB_NAME = 'agon-recording-spike'
+const CHUNKS = 'chunks'
+const META = 'meta'
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(DB_NAME, 1)
+    r.onupgradeneeded = () => {
+      const db = r.result
+      db.createObjectStore(CHUNKS, { autoIncrement: true })
+      db.createObjectStore(META)
+    }
+    r.onsuccess = () => resolve(r.result)
+    r.onerror = () => reject(r.error)
+  })
+}
+function tx(db, store, mode, fn) {
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(store, mode)
+    const res = fn(t.objectStore(store))
+    t.oncomplete = () => resolve(res && res.result)
+    t.onerror = () => reject(t.error)
+    t.onabort = () => reject(t.error)
+  })
+}
+
+const state = {
+  db: null, recorder: null, stream: null, camStream: null, wake: null,
+  startedAt: 0, timer: null, drawTimer: null, raf: 0,
+  chunks: 0, bytes: 0, lastChunkAt: 0, maxChunkGapMs: 0,
+  frames: 0, lastFrameAt: 0, maxFrameGapMs: 0, framesWhileHidden: 0,
+  hiddenMs: 0, hiddenSince: 0, hiddenCount: 0,
+  mime: '', score: [0, 0], writeErrors: 0, stopReason: '',
+  quotaWarned: false,
+}
+const logLines = []
+function log(msg) {
+  const t = state.startedAt ? ((Date.now() - state.startedAt) / 1000).toFixed(1) + 's' : new Date().toLocaleTimeString()
+  const line = `[${t}] ${msg}`
+  logLines.push(line)
+  const el = document.createElement('div')
+  el.textContent = line
+  $('log').appendChild(el)
+  $('log').scrollTop = $('log').scrollHeight
+  try { localStorage.setItem('spike-log', JSON.stringify(logLines.slice(-300))) } catch {}
+}
+
+function pickMime() {
+  const candidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ]
+  return candidates.find((m) => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || ''
+}
+
+function drawOverlay(ctx, w, h) {
+  const elapsed = Math.floor((Date.now() - state.startedAt) / 1000)
+  const mm = String(Math.floor(elapsed / 60)).padStart(2, '0')
+  const ss = String(elapsed % 60).padStart(2, '0')
+  const barH = Math.round(h * 0.09)
+  ctx.fillStyle = 'rgba(0,0,0,.65)'
+  ctx.fillRect(Math.round(w * 0.03), Math.round(h * 0.04), Math.round(w * 0.4), barH)
+  ctx.fillStyle = '#fff'
+  ctx.font = `bold ${Math.round(barH * 0.55)}px system-ui, sans-serif`
+  ctx.textBaseline = 'middle'
+  ctx.fillText(`HOME ${state.score[0]} - ${state.score[1]} AWAY  ${mm}:${ss}`, Math.round(w * 0.04), Math.round(h * 0.04) + barH / 2)
+}
+
+function drawFrame(ctx, video, w, h) {
+  const now = performance.now()
+  if (state.lastFrameAt) {
+    const gap = now - state.lastFrameAt
+    if (gap > state.maxFrameGapMs) state.maxFrameGapMs = gap
+  }
+  state.lastFrameAt = now
+  state.frames++
+  if (document.hidden) state.framesWhileHidden++
+  if (video.readyState >= 2) ctx.drawImage(video, 0, 0, w, h)
+  drawOverlay(ctx, w, h)
+}
+
+function scheduleDraw(ctx, video, w, h, fps) {
+  // requestAnimationFrame is paused in hidden tabs; fall back to a timer there
+  // so the report shows what each driver does when the page is backgrounded.
+  const interval = 1000 / fps
+  state.drawTimer = setInterval(() => { if (document.hidden) drawFrame(ctx, video, w, h) }, interval)
+  let last = 0
+  const loop = (ts) => {
+    if (!document.hidden && ts - last >= interval - 2) { last = ts; drawFrame(ctx, video, w, h) }
+    state.raf = requestAnimationFrame(loop)
+  }
+  state.raf = requestAnimationFrame(loop)
+}
+
+async function requestWake() {
+  if (!('wakeLock' in navigator)) { log('wake lock API unsupported'); return }
+  try {
+    state.wake = await navigator.wakeLock.request('screen')
+    log('wake lock acquired')
+    state.wake.addEventListener('release', () => log('wake lock released'))
+  } catch (e) { log('wake lock failed: ' + e.name + ' ' + e.message) }
+}
+
+async function start() {
+  $('start').disabled = true
+  state.db = state.db || await openDb()
+  await tx(state.db, CHUNKS, 'readwrite', (s) => s.clear())
+  await tx(state.db, META, 'readwrite', (s) => s.put({ startedAt: Date.now(), finished: false, mime: '' }, 'session'))
+  Object.assign(state, {
+    chunks: 0, bytes: 0, lastChunkAt: 0, maxChunkGapMs: 0, frames: 0, lastFrameAt: 0,
+    maxFrameGapMs: 0, framesWhileHidden: 0, hiddenMs: 0, hiddenSince: 0, hiddenCount: 0,
+    score: [0, 0], writeErrors: 0, stopReason: '', quotaWarned: false, startedAt: Date.now(),
+  })
+  $('log').textContent = ''
+  logLines.length = 0
+
+  const [w, h] = $('res').value.split('x').map(Number)
+  const fps = Number($('fps').value)
+  const canvas = $('canvas'); canvas.width = w; canvas.height = h
+  const ctx = canvas.getContext('2d')
+  const video = $('video')
+
+  try {
+    state.camStream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: w }, height: { ideal: h }, frameRate: { ideal: fps }, facingMode: $('facing').checked ? { ideal: 'environment' } : 'user' },
+      audio: $('useAudio').checked,
+    })
+  } catch (e) {
+    log('getUserMedia failed: ' + e.name + ' ' + e.message)
+    $('start').disabled = false
+    return
+  }
+  state.camStream.getTracks().forEach((t) => {
+    log(`track ${t.kind} ${t.label} ${JSON.stringify(t.getSettings())}`)
+    t.addEventListener('ended', () => log(`TRACK ENDED: ${t.kind}`))
+    t.addEventListener('mute', () => log(`track muted: ${t.kind}`))
+    t.addEventListener('unmute', () => log(`track unmuted: ${t.kind}`))
+  })
+  video.srcObject = state.camStream
+  await video.play().catch((e) => log('video.play failed: ' + e.message))
+
+  scheduleDraw(ctx, video, w, h, fps)
+
+  const out = canvas.captureStream(fps)
+  state.camStream.getAudioTracks().forEach((t) => out.addTrack(t))
+  state.stream = out
+
+  state.mime = pickMime()
+  const opts = { videoBitsPerSecond: Number($('vbr').value) * 1000 }
+  if (state.mime) opts.mimeType = state.mime
+  try {
+    state.recorder = new MediaRecorder(out, opts)
+  } catch (e) {
+    log('MediaRecorder failed: ' + e.name + ' ' + e.message)
+    cleanup(); $('start').disabled = false
+    return
+  }
+  log('recording as ' + (state.recorder.mimeType || state.mime || 'default'))
+  await tx(state.db, META, 'readwrite', (s) => s.put({ startedAt: state.startedAt, finished: false, mime: state.recorder.mimeType }, 'session'))
+
+  state.recorder.ondataavailable = (ev) => {
+    if (!ev.data || !ev.data.size) return
+    const now = Date.now()
+    if (state.lastChunkAt) state.maxChunkGapMs = Math.max(state.maxChunkGapMs, now - state.lastChunkAt)
+    state.lastChunkAt = now
+    state.chunks++
+    state.bytes += ev.data.size
+    tx(state.db, CHUNKS, 'readwrite', (s) => s.add(ev.data)).catch((e) => {
+      state.writeErrors++
+      log('CHUNK WRITE FAILED: ' + (e && e.name) + ' ' + (e && e.message))
+    })
+  }
+  state.recorder.onerror = (ev) => log('RECORDER ERROR: ' + (ev.error && ev.error.name) + ' ' + (ev.error && ev.error.message))
+  state.recorder.onpause = () => log('recorder paused')
+  state.recorder.onresume = () => log('recorder resumed')
+  state.recorder.onstop = () => { log('recorder stopped'); finish() }
+  state.recorder.start(Number($('chunk').value) * 1000)
+
+  if ($('useWake').checked) await requestWake()
+
+  // Fake score so the overlay changes over time.
+  state.scoreTimer = setInterval(() => { state.score[Math.random() < 0.5 ? 0 : 1]++ }, 20000)
+  state.timer = setInterval(tick, 1000)
+  $('stop').disabled = false
+  log('started')
+}
+
+async function tick() {
+  let battery = ''
+  try { if (navigator.getBattery) { const b = await navigator.getBattery(); battery = `${Math.round(b.level * 100)}%${b.charging ? ' charging' : ''}` } } catch {}
+  let storage = ''
+  try {
+    if (navigator.storage && navigator.storage.estimate) {
+      const e = await navigator.storage.estimate()
+      storage = `${(e.usage / 1e6).toFixed(0)}MB used of ${(e.quota / 1e6).toFixed(0)}MB quota`
+      if (!state.quotaWarned && e.quota && e.usage / e.quota > 0.8) { state.quotaWarned = true; log('STORAGE >80% of quota') }
+    }
+  } catch {}
+  try { localStorage.setItem('spike-heartbeat', JSON.stringify({ at: Date.now(), startedAt: state.startedAt, chunks: state.chunks, bytes: state.bytes })) } catch {}
+  const elapsed = (Date.now() - state.startedAt) / 1000
+  const hidden = state.hiddenSince ? state.hiddenMs + (Date.now() - state.hiddenSince) : state.hiddenMs
+  $('stats').textContent = [
+    `elapsed ${Math.floor(elapsed / 60)}m${Math.floor(elapsed % 60)}s   recorder ${state.recorder && state.recorder.state}`,
+    `chunks ${state.chunks}  ${(state.bytes / 1e6).toFixed(1)} MB  (${(state.bytes * 8 / 1000 / Math.max(elapsed, 1)).toFixed(0)} kbps avg)`,
+    `max gap between chunks ${(state.maxChunkGapMs / 1000).toFixed(1)}s   write errors ${state.writeErrors}`,
+    `frames drawn ${state.frames}  (${(state.frames / Math.max(elapsed, 1)).toFixed(1)}/s avg)  max gap ${state.maxFrameGapMs.toFixed(0)}ms`,
+    `hidden ${state.hiddenCount}x, ${(hidden / 1000).toFixed(0)}s total, ${state.framesWhileHidden} frames drawn while hidden`,
+    `wake lock ${state.wake && !state.wake.released ? 'held' : 'not held'}   visibility ${document.visibilityState}`,
+    `battery ${battery || 'n/a'}`,
+    `storage ${storage || 'n/a'}`,
+  ].join('\n')
+}
+
+document.addEventListener('visibilitychange', async () => {
+  if (!state.startedAt || !state.recorder) return
+  if (document.hidden) {
+    state.hiddenSince = Date.now(); state.hiddenCount++
+    log('page hidden')
+  } else {
+    const away = Date.now() - state.hiddenSince
+    state.hiddenMs += away; state.hiddenSince = 0
+    log(`page visible again after ${(away / 1000).toFixed(0)}s; recorder ${state.recorder.state}`)
+    if ($('useWake').checked && (!state.wake || state.wake.released)) await requestWake()
+  }
+})
+window.addEventListener('pagehide', (e) => log('pagehide persisted=' + e.persisted))
+window.addEventListener('pageshow', (e) => log('pageshow persisted=' + e.persisted))
+document.addEventListener('freeze', () => log('FREEZE (page lifecycle)'))
+document.addEventListener('resume', () => log('RESUME (page lifecycle)'))
+
+function stop() {
+  state.stopReason = 'user'
+  $('stop').disabled = true
+  if (state.recorder && state.recorder.state !== 'inactive') state.recorder.stop()
+}
+
+function cleanup() {
+  clearInterval(state.timer); clearInterval(state.drawTimer); clearInterval(state.scoreTimer)
+  cancelAnimationFrame(state.raf)
+  if (state.camStream) state.camStream.getTracks().forEach((t) => t.stop())
+  if (state.wake && !state.wake.released) state.wake.release().catch(() => {})
+}
+
+async function finish() {
+  cleanup()
+  await tick()
+  await tx(state.db, META, 'readwrite', (s) => s.put({ startedAt: state.startedAt, finished: true, mime: state.recorder.mimeType }, 'session'))
+  $('download').disabled = false; $('report').disabled = false; $('start').disabled = false
+  log('finished: ' + state.chunks + ' chunks, ' + (state.bytes / 1e6).toFixed(1) + ' MB')
+}
+
+async function assemble() {
+  const db = state.db || await openDb()
+  const parts = await new Promise((resolve, reject) => {
+    const r = db.transaction(CHUNKS).objectStore(CHUNKS).getAll()
+    r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error)
+  })
+  const meta = await new Promise((resolve) => {
+    const r = db.transaction(META).objectStore(META).get('session')
+    r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(null)
+  })
+  const type = (meta && meta.mime) || 'video/webm'
+  return { blob: new Blob(parts, { type }), parts: parts.length, type }
+}
+
+async function download() {
+  const { blob, type } = await assemble()
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = 'agon-spike.' + (type.includes('mp4') ? 'mp4' : 'webm')
+  document.body.appendChild(a); a.click(); a.remove()
+}
+
+async function copyReport() {
+  const text = $('stats').textContent + '\n\n' + logLines.join('\n') + '\n\nUA: ' + navigator.userAgent
+  try { await navigator.clipboard.writeText(text); log('report copied') } catch { prompt('Copy report', text) }
+}
+
+async function checkRecovery() {
+  state.db = await openDb()
+  const meta = await new Promise((resolve) => {
+    const r = state.db.transaction(META).objectStore(META).get('session')
+    r.onsuccess = () => resolve(r.result); r.onerror = () => resolve(null)
+  })
+  if (!meta || meta.finished) return
+  const hb = JSON.parse(localStorage.getItem('spike-heartbeat') || 'null')
+  const prev = JSON.parse(localStorage.getItem('spike-log') || '[]')
+  const { parts } = await assemble()
+  if (!parts) return
+  $('recovered').style.display = 'block'
+  $('recoveredInfo').textContent =
+    `Started ${new Date(meta.startedAt).toLocaleString()}\n` +
+    (hb ? `Last heartbeat ${new Date(hb.at).toLocaleString()} (${Math.round((hb.at - meta.startedAt) / 60000)} min in), ${hb.chunks} chunks counted\n` : '') +
+    `${parts} chunks recovered from IndexedDB\n\nLast log lines:\n` + prev.slice(-12).join('\n')
+}
+$('recoveredDownload').onclick = download
+$('recoveredDiscard').onclick = async () => {
+  await tx(state.db, CHUNKS, 'readwrite', (s) => s.clear())
+  await tx(state.db, META, 'readwrite', (s) => s.delete('session'))
+  $('recovered').style.display = 'none'
+}
+
+$('start').onclick = start
+$('stop').onclick = stop
+$('download').onclick = download
+$('report').onclick = copyReport
+window.__spike = state
+
+if (!window.MediaRecorder) log('MediaRecorder unsupported in this browser')
+checkRecovery().catch((e) => log('recovery check failed: ' + e.message))
+</script>
+</body>
+</html>

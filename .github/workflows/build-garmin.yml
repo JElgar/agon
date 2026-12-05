@@ -1,6 +1,19 @@
 on:
   workflow_call:
+    inputs:
+      release:
+        description: 'Publish the built .iq as a GitHub Release'
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish the built .iq as a GitHub Release'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
 
 env:
   # The Garmin EULA's hash changes whenever the EULA text does, and
@@ -59,3 +72,30 @@ jobs:
         with:
           name: agon-garmin-app
           path: agon-garmin-app.iq
+
+  # A release needs a tag, so it is the short commit SHA; the release title
+  # and notes come from the commit message. Uploading the .iq to the Connect
+  # IQ store stays manual: download it from the release.
+  release:
+    needs: build
+    if: inputs.release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: agon-garmin-app
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$(git rev-parse --short=8 HEAD)"
+          git log -1 --format=%s > title.txt
+          git log -1 --format=%b > notes.txt
+          mv agon-garmin-app.iq "agon-garmin-app-${sha}.iq"
+          gh release create "garmin-${sha}" "agon-garmin-app-${sha}.iq" \
+            --target "$GITHUB_SHA" \
+            --title "$(cat title.txt)" \
+            --notes-file notes.txt

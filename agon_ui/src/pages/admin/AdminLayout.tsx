@@ -1,3 +1,4 @@
+import { Suspense } from 'react'
 import { ArrowLeft, Database, Trophy, Users } from 'lucide-react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import {
@@ -82,7 +83,12 @@ export function AdminLayout() {
           <span className="font-display text-base font-extrabold">Admin</span>
         </div>
         <div className="px-4 py-6 md:px-8">
-          <Outlet />
+          {/* Each admin page is its own lazy chunk (see App.tsx): suspend
+              here, not above the layout, so switching tabs keeps the
+              sidebar on screen while the next page loads. */}
+          <Suspense fallback={<p className="text-muted-foreground">Loading…</p>}>
+            <Outlet />
+          </Suspense>
         </div>
       </SidebarInset>
     </SidebarProvider>

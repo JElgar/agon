@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   BrowserRouter,
   Routes,
@@ -47,10 +47,6 @@ import { PairedDevicesPage } from '@/pages/PairedDevicesPage'
 import { YoutubeConnectionPage } from '@/pages/YoutubeConnectionPage'
 import { TeamsPage } from '@/pages/TeamsPage'
 import { TeamPage } from '@/pages/TeamPage'
-import { AdminLayout } from '@/pages/admin/AdminLayout'
-import { AdminUsersPage } from '@/pages/admin/AdminUsersPage'
-import { AdminMatchesPage } from '@/pages/admin/AdminMatchesPage'
-import { AdminOpenSearchPage } from '@/pages/admin/AdminOpenSearchPage'
 import { useIsAdmin } from '@/hooks/useIsAdmin'
 import { currentUserQuery } from '@/hooks/useCurrentUser'
 import { CreatePage } from '@/pages/CreatePage'
@@ -65,8 +61,28 @@ import {
 import { getHasProfileCache, setHasProfileCache } from '@/lib/profileGateCache'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { identifyPosthogUser } from '@/lib/posthog'
-import { PrivacyPolicyPage } from '@/pages/legal/PrivacyPolicyPage'
-import { TermsOfServicePage } from '@/pages/legal/TermsOfServicePage'
+
+// Loaded on demand: only admins ever open the admin panel, and the legal
+// pages are mostly reached from outside links, so neither belongs in the
+// bundle every user downloads on startup.
+const AdminLayout = lazy(() =>
+  import('@/pages/admin/AdminLayout').then((m) => ({ default: m.AdminLayout })),
+)
+const AdminUsersPage = lazy(() =>
+  import('@/pages/admin/AdminUsersPage').then((m) => ({ default: m.AdminUsersPage })),
+)
+const AdminMatchesPage = lazy(() =>
+  import('@/pages/admin/AdminMatchesPage').then((m) => ({ default: m.AdminMatchesPage })),
+)
+const AdminOpenSearchPage = lazy(() =>
+  import('@/pages/admin/AdminOpenSearchPage').then((m) => ({ default: m.AdminOpenSearchPage })),
+)
+const PrivacyPolicyPage = lazy(() =>
+  import('@/pages/legal/PrivacyPolicyPage').then((m) => ({ default: m.PrivacyPolicyPage })),
+)
+const TermsOfServicePage = lazy(() =>
+  import('@/pages/legal/TermsOfServicePage').then((m) => ({ default: m.TermsOfServicePage })),
+)
 
 /** Full-screen centered content, used for the loading / error / auth gates. */
 function CenteredMessage({ children }: { children: React.ReactNode }) {
@@ -403,14 +419,16 @@ function AuthenticatedApp() {
   if (location.pathname.startsWith('/admin')) {
     return (
       <AdminRoute>
-        <Routes>
-          <Route path="/admin" element={<AdminLayout />}>
-            <Route index element={<Navigate to="/admin/users" replace />} />
-            <Route path="users" element={<AdminUsersPage />} />
-            <Route path="matches" element={<AdminMatchesPage />} />
-            <Route path="opensearch" element={<AdminOpenSearchPage />} />
-          </Route>
-        </Routes>
+        <Suspense fallback={<CenteredMessage>Loading…</CenteredMessage>}>
+          <Routes>
+            <Route path="/admin" element={<AdminLayout />}>
+              <Route index element={<Navigate to="/admin/users" replace />} />
+              <Route path="users" element={<AdminUsersPage />} />
+              <Route path="matches" element={<AdminMatchesPage />} />
+              <Route path="opensearch" element={<AdminOpenSearchPage />} />
+            </Route>
+          </Routes>
+        </Suspense>
       </AdminRoute>
     )
   }
@@ -433,8 +451,22 @@ function App() {
       <BrowserRouter>
         <OfflineBanner />
         <Routes>
-          <Route path="/privacy" element={<PrivacyPolicyPage />} />
-          <Route path="/terms" element={<TermsOfServicePage />} />
+          <Route
+            path="/privacy"
+            element={
+              <Suspense fallback={<CenteredMessage>Loading…</CenteredMessage>}>
+                <PrivacyPolicyPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/terms"
+            element={
+              <Suspense fallback={<CenteredMessage>Loading…</CenteredMessage>}>
+                <TermsOfServicePage />
+              </Suspense>
+            }
+          />
           <Route
             path="*"
             element={

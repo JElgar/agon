@@ -4,16 +4,77 @@ import { Check, ChevronRight, Circle } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
+/** The menu's open state, for `DropdownMenuTrigger`'s touch handling. */
+const DropdownMenuOpenContext = React.createContext<{
+  open: boolean
+  setOpen: (open: boolean) => void
+} | null>(null)
+
 // Non-modal by default: a modal menu sets `pointer-events: none` on <body>, and
 // when a menu item opens a dialog the handoff can leave it stuck, freezing the page.
 const DropdownMenu = ({
   modal = false,
+  open: openProp,
+  defaultOpen = false,
+  onOpenChange,
   ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) => (
-  <DropdownMenuPrimitive.Root modal={modal} {...props} />
-)
+}: React.ComponentProps<typeof DropdownMenuPrimitive.Root>) => {
+  const [uncontrolledOpen, setUncontrolledOpen] = React.useState(defaultOpen)
+  const open = openProp ?? uncontrolledOpen
+  const setOpen = React.useCallback(
+    (next: boolean) => {
+      if (openProp === undefined) setUncontrolledOpen(next)
+      onOpenChange?.(next)
+    },
+    [openProp, onOpenChange]
+  )
+  const openContext = React.useMemo(() => ({ open, setOpen }), [open, setOpen])
+  return (
+    <DropdownMenuOpenContext.Provider value={openContext}>
+      <DropdownMenuPrimitive.Root modal={modal} open={open} onOpenChange={setOpen} {...props} />
+    </DropdownMenuOpenContext.Provider>
+  )
+}
 
-const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger
+// Radix opens the menu on `pointerdown`, so on a phone a finger that lands on
+// the trigger to start scrolling pops the menu open and the scroll is lost,
+// and a mouse opens it on press rather than on click like any other button.
+// Skip Radix's `pointerdown` handler (it bails when the event is
+// default-prevented) and toggle on `click` instead, which the browser doesn't
+// fire once a touch turns into a scroll or the mouse is released elsewhere.
+// The keyboard is untouched: Radix toggles on Enter/Space keydown and cancels
+// the click those keys would otherwise fire.
+const DropdownMenuTrigger = React.forwardRef<
+  React.ElementRef<typeof DropdownMenuPrimitive.Trigger>,
+  React.ComponentPropsWithoutRef<typeof DropdownMenuPrimitive.Trigger>
+>(({ onPointerDown, onClick, ...props }, ref) => {
+  const openContext = React.useContext(DropdownMenuOpenContext)
+  // Open state as the press began: pressing the trigger of an open menu also
+  // counts as an outside press that closes it, so by `click` time `open` may
+  // already read false, and toggling that would reopen it.
+  const pressStartOpen = React.useRef<boolean | null>(null)
+  return (
+    <DropdownMenuPrimitive.Trigger
+      ref={ref}
+      onPointerDown={(event) => {
+        onPointerDown?.(event)
+        pressStartOpen.current = null
+        if (event.defaultPrevented || event.button !== 0 || !openContext) return
+        pressStartOpen.current = openContext.open
+        event.preventDefault()
+      }}
+      onClick={(event) => {
+        onClick?.(event)
+        const wasOpen = pressStartOpen.current
+        pressStartOpen.current = null
+        if (event.defaultPrevented || wasOpen === null || props.disabled) return
+        openContext?.setOpen(!wasOpen)
+      }}
+      {...props}
+    />
+  )
+})
+DropdownMenuTrigger.displayName = DropdownMenuPrimitive.Trigger.displayName
 
 const DropdownMenuGroup = DropdownMenuPrimitive.Group
 

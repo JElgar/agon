@@ -909,7 +909,7 @@ function StrengthDialog({
         {p && (
           <div className="flex flex-col gap-4">
             <DialogHeader className="flex-row items-center gap-3 space-y-0 text-left">
-              <Avatar name={name} imageUrl={imageUrl} size="xl" className="size-12 text-base" />
+              <Avatar name={name} imageUrl={imageUrl} size="xl" className="size-12 text-base" imagePx={48} />
               <div className="flex flex-col">
                 <DialogTitle className="font-display text-xl font-extrabold">{name}</DialogTitle>
                 <span className="text-[13px] text-muted-foreground">{detail.sideName}</span>

@@ -60,7 +60,7 @@ function SinglesPicker({ sideA, sideB, onSideAChange, onSideBChange, currentUser
         <div className="flex flex-col items-center gap-2 text-center">
           <div className="relative">
             {player.kind === 'user' ? (
-              <Avatar name={player.name} imageUrl={player.imageUrl} size="xl" className="size-14 text-base" />
+              <Avatar name={player.name} imageUrl={player.imageUrl} size="xl" className="size-14 text-base" imagePx={56} />
             ) : (
               <span className="flex size-14 items-center justify-center rounded-full bg-muted text-base font-bold text-muted-foreground">
                 {initials(player.name)}
@@ -199,7 +199,7 @@ function Pair({
           return (
             <div key={p.kind === 'user' ? p.id : p.name} className="flex h-11 items-center gap-2.5 rounded-[14px] bg-secondary px-1.5">
               {p.kind === 'user' ? (
-                <Avatar name={p.name} imageUrl={p.imageUrl} size="lg" className="size-8" />
+                <Avatar name={p.name} imageUrl={p.imageUrl} size="lg" className="size-8" imagePx={32} />
               ) : (
                 <span className="flex size-8 items-center justify-center rounded-full bg-muted text-xs font-bold text-muted-foreground">
                   {initials(p.name)}

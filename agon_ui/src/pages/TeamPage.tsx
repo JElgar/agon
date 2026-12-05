@@ -265,6 +265,7 @@ export function TeamPage() {
             imageUrl={team.logo?.image_url}
             size="xl"
             className="size-[76px] rounded-[20px] text-2xl"
+            imagePx={76}
           />
           <div className="min-w-0">
             <h1 className="truncate font-display text-2xl font-extrabold md:text-3xl">

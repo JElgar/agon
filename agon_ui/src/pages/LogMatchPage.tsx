@@ -1117,7 +1117,7 @@ function SideSummary({
   return (
     <div className="flex min-w-0 flex-col items-center gap-1.5 text-center">
       {team ? (
-        <Avatar name={team.name} imageUrl={team.logo?.image_url} size="lg" className="size-10 rounded-xl" />
+        <Avatar name={team.name} imageUrl={team.logo?.image_url} size="lg" className="size-10 rounded-xl" imagePx={40} />
       ) : colour ? (
         <span className="size-10 rounded-full border border-black/10" style={{ backgroundColor: colour }} />
       ) : (

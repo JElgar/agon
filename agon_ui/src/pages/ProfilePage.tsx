@@ -244,6 +244,7 @@ function OwnProfile({
               size="xl"
               ring="you"
               className="size-[84px] text-2xl"
+              imagePx={84}
             />
             <div className="flex min-w-0 flex-col gap-1">
               <h2 className="truncate font-display text-2xl font-extrabold tracking-tight">
@@ -456,6 +457,7 @@ function OtherProfile({
               imageUrl={profile.profile_image?.image_url}
               size="xl"
               className="size-[84px] text-2xl"
+              imagePx={84}
             />
             <div className="flex min-w-0 flex-col gap-1">
               <h2 className="truncate font-display text-2xl font-extrabold tracking-tight">

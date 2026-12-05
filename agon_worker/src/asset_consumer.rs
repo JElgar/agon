@@ -275,10 +275,8 @@ impl AssetConsumer {
 /// What an `Object Created` key in the assets bucket is.
 #[derive(Debug, PartialEq)]
 enum ObjectKey<'a> {
-    /// An upload to render: `originals/{purpose}/{id}`, or the bare
-    /// `{purpose}/{id}` the API used before originals moved under
-    /// `originals/` (an asset created just before that deploy).
-    /// `served_prefix` is `{purpose}/{id}`, where its variants go.
+    /// An upload to render: `originals/{purpose}/{id}`. `served_prefix` is
+    /// `{purpose}/{id}`, where its variants go.
     Original {
         served_prefix: String,
         asset_id: &'a str,
@@ -294,7 +292,7 @@ fn classify_key(key: &str) -> Option<ObjectKey<'_>> {
         return None;
     }
     match segments.as_slice() {
-        [ORIGINALS_PREFIX, purpose, id] | [purpose, id] if *purpose != ORIGINALS_PREFIX => {
+        [ORIGINALS_PREFIX, purpose, id] if *purpose != ORIGINALS_PREFIX => {
             Some(ObjectKey::Original {
                 served_prefix: format!("{purpose}/{id}"),
                 asset_id: id,
@@ -329,14 +327,6 @@ mod tests {
     }
 
     #[test]
-    fn classifies_legacy_bare_keys_as_originals() {
-        assert_eq!(
-            classify_key("team_logo/abc123"),
-            original("team_logo/abc123", "abc123")
-        );
-    }
-
-    #[test]
     fn classifies_variants() {
         assert_eq!(
             classify_key("profile_image/abc123/128.webp"),
@@ -348,6 +338,7 @@ mod tests {
     fn rejects_other_keys() {
         assert_eq!(classify_key("noslash"), None);
         assert_eq!(classify_key("profile_image/"), None);
+        assert_eq!(classify_key("team_logo/abc123"), None);
         assert_eq!(classify_key("originals/profile_image"), None);
         assert_eq!(classify_key("originals/profile_image/abc/extra"), None);
         assert_eq!(classify_key("a/b/c/d"), None);

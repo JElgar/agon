@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, MoreHorizontal, Play, Square } from 'lucide-react'
@@ -206,7 +206,10 @@ function SeriesMenu({
   onSelect: (action: SeriesAction) => void
 }) {
   return (
-    <DropdownMenu>
+    // modal={false}: a modal menu hands `pointer-events: none` on <body> to the
+    // confirm dialog it opens, and the dialog unmounting mid-close can leave it
+    // stuck, freezing the page.
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="ml-auto" aria-label="Series options">
           <MoreHorizontal className="size-5" />
@@ -271,7 +274,11 @@ function SeriesActionDialog({
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
 }) {
-  const copy = action ? ACTION_COPY[action] : null
+  // Keep the last action's copy while the dialog animates out, so its content
+  // doesn't vanish mid-close.
+  const lastAction = useRef(action)
+  if (action) lastAction.current = action
+  const copy = lastAction.current ? ACTION_COPY[lastAction.current] : null
   return (
     <Dialog open={!!action} onOpenChange={(open) => !pending && onOpenChange(open)}>
       <DialogContent className="max-w-sm">

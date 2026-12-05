@@ -1524,6 +1524,20 @@ async fn follow_and_unfollow_user() {
 }
 
 #[tokio::test]
+async fn cannot_follow_yourself() {
+    let (config, me) = new_user().await;
+
+    users_user_id_follow_post(&config, &me.profile.id)
+        .await
+        .expect_err("following yourself is rejected");
+
+    let profile = users_user_id_get(&config, &me.profile.id)
+        .await
+        .expect("get profile");
+    assert_eq!(profile.follower_count, 0);
+}
+
+#[tokio::test]
 async fn follow_and_unfollow_team() {
     let (owner_config, _owner) = new_user().await;
     let team = teams_post(

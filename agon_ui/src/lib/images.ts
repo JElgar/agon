@@ -7,9 +7,9 @@
  * the size segment is safe. Keep `VARIANT_SIZES` equal to the worker's list in
  * `agon_worker/src/image_variants.rs`.
  *
- * URLs that don't follow that shape are returned untouched: uploads from
- * before variants existed, and signed match-header URLs (their query string
- * signs the exact path, so the path can't change).
+ * URLs that don't follow that shape are returned untouched, notably signed
+ * match-header URLs (their query string signs the exact path, so the path
+ * can't change).
  */
 const VARIANT_SIZES = [128, 256, 512, 1024, 2048] as const
 

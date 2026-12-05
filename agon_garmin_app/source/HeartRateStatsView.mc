@@ -33,11 +33,11 @@ class HeartRateStatsView extends ActivityStatsView {
         drawTimeBox(dc, x, y, halfW, rowH, "HALF", durationLabel(getApp().activityRecorder.currentHalfTimerTimeMs()));
         drawTimeBox(dc, x + halfW, y, w - halfW, rowH, "TOTAL", durationLabel(info.timerTime));
 
-        var iconW = (hrH * 2) / 5;
+        var iconW = (hrH * 3) / 10;
         var gap = 8;
         drawZoneArc(dc, info.currentHeartRate, zoneBounds());
         var hrText = heartRateLabel(info.currentHeartRate);
-        var hrFont = fitFont(dc, hrText, w - iconW - gap, [Graphics.FONT_NUMBER_HOT, Graphics.FONT_NUMBER_MEDIUM, Graphics.FONT_NUMBER_MILD, Graphics.FONT_SMALL]);
+        var hrFont = fitFont(dc, hrText, w - iconW - gap, [Graphics.FONT_NUMBER_MILD, Graphics.FONT_SMALL]);
         var textW = dc.getTextWidthInPixels(hrText, hrFont);
         var hrY = y + rowH + hrH / 2;
         var startX = x + (w - (iconW + gap + textW)) / 2;
@@ -137,26 +137,52 @@ class HeartRateStatsView extends ActivityStatsView {
             }
             i += 1;
         }
+
+        // Thin black gaps between neighbouring zones.
+        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+        dc.setPenWidth(2);
+        var innerR = outer - thick - 2;
+        i = 1;
+        while (i < 5) {
+            if (isRound) {
+                drawRadial(dc, cx, cy, ARC_START_DEG + i * segDeg, innerR, outer);
+            } else {
+                var gapX = i * (width / 5);
+                dc.drawLine(gapX, height - thick - 2, gapX, height);
+            }
+            i += 1;
+        }
         dc.setPenWidth(1);
 
         if (zone < 0) {
             return;
         }
         var fraction = zoneFraction(heartRate as Number, zone, bounds as Array<Number>);
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.setPenWidth(3);
-        if (isRound) {
-            var angle = Math.toRadians(ARC_START_DEG + (zone + fraction) * segDeg);
-            var innerR = outer - thick - 2;
-            dc.drawLine(
-                cx + innerR * Math.cos(angle), cy - innerR * Math.sin(angle),
-                cx + outer * Math.cos(angle), cy - outer * Math.sin(angle)
-            );
-        } else {
-            var markX = ((zone + fraction) * (width / 5)).toNumber();
-            dc.drawLine(markX, height - thick - 2, markX, height);
+        var markDeg = ARC_START_DEG + (zone + fraction) * segDeg;
+        var markX = ((zone + fraction) * (width / 5)).toNumber();
+        // Black outline first, then the white line on top of it.
+        var layer = 0;
+        while (layer < 2) {
+            dc.setColor(layer == 0 ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            dc.setPenWidth(layer == 0 ? 7 : 3);
+            if (isRound) {
+                drawRadial(dc, cx, cy, markDeg, innerR, outer);
+            } else {
+                dc.drawLine(markX, height - thick - 2, markX, height);
+            }
+            layer += 1;
         }
         dc.setPenWidth(1);
+    }
+
+    //! A straight line along the radius at `deg` (counter-clockwise from
+    //! 3 o'clock) from `innerR` to `outerR`.
+    function drawRadial(dc as Dc, cx as Number, cy as Number, deg as Numeric, innerR as Number, outerR as Number) as Void {
+        var angle = Math.toRadians(deg);
+        dc.drawLine(
+            cx + innerR * Math.cos(angle), cy - innerR * Math.sin(angle),
+            cx + outerR * Math.cos(angle), cy - outerR * Math.sin(angle)
+        );
     }
 
     //! A filled heart: two circles for the lobes and a triangle for the

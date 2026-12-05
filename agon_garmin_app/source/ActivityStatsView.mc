@@ -196,7 +196,7 @@ class ActivityStatsView extends WatchUi.View {
         var valueY = y + (h * 65) / 100;
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(
-            cx, valueY, Graphics.FONT_NUMBER_MILD, value,
+            cx, valueY, fitFont(dc, value, w, [Graphics.FONT_NUMBER_MILD, Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_XTINY]), value,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
         );
     }
@@ -212,13 +212,31 @@ class ActivityStatsView extends WatchUi.View {
         var valueY = y + (h * 65) / 100;
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(
-            cx, valueY, Graphics.FONT_MEDIUM, value,
+            cx, valueY, fitFont(dc, value, w, [Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_XTINY]), value,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
         );
     }
 
     //! The small caps label near the top of a boxed field — shared by
     //! `drawTimeBox`/`drawTextBox` so both draw it identically.
+    //! The first font in `fonts` (largest first) whose rendering of `text`
+    //! fits within `maxWidth` minus a small margin, or the last (smallest)
+    //! one if none do. Stat values are sized this way, not with one fixed
+    //! font, because how wide e.g. "1:03:14" or "148 bpm" renders varies
+    //! with each watch's fonts and screen, and the grid cells are only
+    //! half the content width.
+    function fitFont(dc as Dc, text as String, maxWidth as Number, fonts as Array) as Graphics.FontType {
+        var limit = maxWidth - maxWidth / 10;
+        var i = 0;
+        while (i < fonts.size() - 1) {
+            if (dc.getTextWidthInPixels(text, fonts[i] as Graphics.FontType) <= limit) {
+                return fonts[i] as Graphics.FontType;
+            }
+            i += 1;
+        }
+        return fonts[fonts.size() - 1] as Graphics.FontType;
+    }
+
     function drawBoxLabel(dc as Dc, x as Number, y as Number, w as Number, h as Number, label as String) as Void {
         var cx = x + w / 2;
         var labelY = y + (h * 24) / 100;

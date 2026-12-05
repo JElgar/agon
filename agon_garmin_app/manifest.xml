@@ -114,6 +114,9 @@
                  pairing (fetching the QR code, polling POST /devices/pair)
                  and, eventually, real score API calls. -->
             <iq:uses-permission id="Communications"/>
+            <!-- UserProfile.getHeartRateZones, for the heart-rate page's
+                 zone arc. -->
+            <iq:uses-permission id="UserProfile"/>
         </iq:permissions>
         <!--
             Use "Monkey C: Edit Languages" from the Visual Studio Code command

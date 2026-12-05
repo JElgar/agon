@@ -32,11 +32,11 @@ class HeartRateStatsView extends ActivityStatsView {
         drawTimeBox(dc, x, y, halfW, rowH, "HALF", durationLabel(getApp().activityRecorder.currentHalfTimerTimeMs()));
         drawTimeBox(dc, x + halfW, y, w - halfW, rowH, "TOTAL", durationLabel(info.timerTime));
 
-        var iconW = hrH / 3;
+        var iconW = (hrH * 2) / 5;
         var gap = 8;
         drawZoneArc(dc, currentZone(info.currentHeartRate, zoneBounds()));
         var hrText = heartRateLabel(info.currentHeartRate);
-        var hrFont = fitFont(dc, hrText, w - iconW - gap, [Graphics.FONT_NUMBER_MEDIUM, Graphics.FONT_NUMBER_MILD, Graphics.FONT_SMALL]);
+        var hrFont = fitFont(dc, hrText, w - iconW - gap, [Graphics.FONT_NUMBER_HOT, Graphics.FONT_NUMBER_MEDIUM, Graphics.FONT_NUMBER_MILD, Graphics.FONT_SMALL]);
         var textW = dc.getTextWidthInPixels(hrText, hrFont);
         var hrY = y + rowH + hrH / 2;
         var startX = x + (w - (iconW + gap + textW)) / 2;
@@ -60,9 +60,9 @@ class HeartRateStatsView extends ActivityStatsView {
 
     //! Degrees (counter-clockwise from 3 o'clock) the zone arc spans along
     //! the bottom of a round screen, and the gap left between zones.
-    const ARC_START_DEG = 235;
-    const ARC_END_DEG = 305;
-    const ARC_GAP_DEG = 3;
+    const ARC_START_DEG = 225;
+    const ARC_END_DEG = 315;
+    const ARC_GAP_DEG = 4;
 
     //! The user's heart-rate zone boundaries (bpm, six values: bottom of
     //! zone 1 up to max), or null if the watch has none.
@@ -93,7 +93,7 @@ class HeartRateStatsView extends ActivityStatsView {
     function drawZoneArc(dc as Dc, zone as Number) as Void {
         var width = dc.getWidth();
         var height = dc.getHeight();
-        var thin = height / 60 + 1;
+        var thin = height / 40 + 1;
         var thick = thin * 2;
         var segDeg = (ARC_END_DEG - ARC_START_DEG) / 5;
         var isRound = System.getDeviceSettings().screenShape != System.SCREEN_SHAPE_RECTANGLE;

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use super::keys::Metric;
 use crate::sports::SportRecord;
 use serde::{Deserialize, Serialize};
 
@@ -1469,11 +1470,11 @@ pub enum MetricSamplesRecord {
 
 impl MetricSamplesRecord {
     /// The metric segment of this batch's sort key.
-    pub fn metric(&self) -> &'static str {
+    pub fn metric(&self) -> Metric {
         match self {
-            MetricSamplesRecord::HeartRate(_) => "heart_rate",
-            MetricSamplesRecord::Distance(_) => "distance",
-            MetricSamplesRecord::Gps(_) => "gps",
+            MetricSamplesRecord::HeartRate(_) => Metric::HeartRate,
+            MetricSamplesRecord::Distance(_) => Metric::Distance,
+            MetricSamplesRecord::Gps(_) => Metric::Gps,
         }
     }
 
@@ -2090,7 +2091,7 @@ pub struct GpsContributionRecord {
 }
 
 /// A player's running heart-rate summary for one match, accumulated from
-/// `Sk::MetricBatch { metric: "heart_rate", .. }` batches as they arrive.
+/// `Sk::MetricBatch { metric: Metric::HeartRate, .. }` batches as they arrive.
 /// `avg_bpm` is derived at read time from `sum_bpm / sample_count` rather
 /// than stored, so each new batch is a cheap atomic `ADD` instead of a
 /// read-recompute-write.

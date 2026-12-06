@@ -42,6 +42,44 @@ pub const DELIMITER: char = '#';
 /// generality when every value in these keys is ASCII by construction.
 pub const RATING_RANGE_SENTINEL: char = '~';
 
+/// Which wearable metric a `METRIC#` batch holds. The sort-key segment is the
+/// variant's `as_str`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metric {
+    HeartRate,
+    Distance,
+    Gps,
+}
+
+impl Metric {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Metric::HeartRate => "heart_rate",
+            Metric::Distance => "distance",
+            Metric::Gps => "gps",
+        }
+    }
+}
+
+impl fmt::Display for Metric {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Metric {
+    type Err = KeyError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "heart_rate" => Ok(Metric::HeartRate),
+            "distance" => Ok(Metric::Distance),
+            "gps" => Ok(Metric::Gps),
+            _ => Err(KeyError::Malformed(s.to_string())),
+        }
+    }
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum KeyError {
     #[error("key is empty")]
@@ -320,7 +358,7 @@ pub enum Sk {
     /// new batch is always a new item, the same append-only shape as
     /// [`Sk::LiveEvent`].
     MetricBatch {
-        metric: String,
+        metric: Metric,
         user_id: String,
         started_at: String,
     },
@@ -498,7 +536,7 @@ impl Sk {
         format!(
             "{}{DELIMITER}",
             Sk::MetricBatch {
-                metric: String::new(),
+                metric: Metric::HeartRate,
                 user_id: String::new(),
                 started_at: String::new(),
             }
@@ -508,13 +546,13 @@ impl Sk {
 
     /// Lists every player's batches for one metric in a match: `METRIC#<metric>#`
     /// — e.g. every player's GPS points for a heat map.
-    pub fn metric_prefix(metric: &str) -> String {
+    pub fn metric_prefix(metric: Metric) -> String {
         format!("{}{metric}{DELIMITER}", Sk::metric_stem())
     }
 
     /// Lists one player's batches for one metric, time-ordered:
     /// `METRIC#<metric>#<playerId>#` — e.g. one player's HR trace.
-    pub fn metric_player_prefix(metric: &str, user_id: &str) -> String {
+    pub fn metric_player_prefix(metric: Metric, user_id: &str) -> String {
         format!("{}{user_id}{DELIMITER}", Sk::metric_prefix(metric))
     }
 
@@ -748,7 +786,7 @@ impl FromStr for Sk {
             "METRIC" => {
                 let (metric, user_id, started_at) = three(rest)?;
                 Ok(Sk::MetricBatch {
-                    metric,
+                    metric: metric.parse()?,
                     user_id,
                     started_at,
                 })
@@ -878,7 +916,7 @@ mod tests {
     fn sk_metric_batch_variant_roundtrips() {
         sk_roundtrip(
             Sk::MetricBatch {
-                metric: "heart_rate".into(),
+                metric: Metric::HeartRate,
                 user_id: "p1".into(),
                 started_at: "2026-06-01T10:00:00.000Z".into(),
             },
@@ -1071,9 +1109,9 @@ mod tests {
             "RATING#squash#2026-06-01T10:00:00Z"
         );
         assert_eq!(Sk::rating_history_end("squash"), "RATING#squash#~");
-        assert_eq!(Sk::metric_prefix("heart_rate"), "METRIC#heart_rate#");
+        assert_eq!(Sk::metric_prefix(Metric::HeartRate), "METRIC#heart_rate#");
         assert_eq!(
-            Sk::metric_player_prefix("heart_rate", "p1"),
+            Sk::metric_player_prefix(Metric::HeartRate, "p1"),
             "METRIC#heart_rate#p1#"
         );
     }
@@ -1141,7 +1179,7 @@ mod tests {
         }
 
         let metric_stem = Sk::metric_stem();
-        for metric in ["heart_rate", "gps"] {
+        for metric in [Metric::HeartRate, Metric::Gps] {
             for prefix in [
                 Sk::metric_prefix(metric),
                 Sk::metric_player_prefix(metric, "p1"),

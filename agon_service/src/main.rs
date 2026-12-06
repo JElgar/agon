@@ -8188,7 +8188,7 @@ impl Api {
 
         let mut heart_rate = Vec::new();
         for batch in dao
-            .list_metric_batches(&match_id, &user_id, "heart_rate")
+            .list_metric_batches(&match_id, &user_id, dao::keys::Metric::HeartRate)
             .await
             .map_err(dao_internal)?
         {
@@ -8203,7 +8203,7 @@ impl Api {
         }
         let mut distance = Vec::new();
         for batch in dao
-            .list_metric_batches(&match_id, &user_id, "distance")
+            .list_metric_batches(&match_id, &user_id, dao::keys::Metric::Distance)
             .await
             .map_err(dao_internal)?
         {

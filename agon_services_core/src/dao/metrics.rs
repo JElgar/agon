@@ -16,7 +16,7 @@ use super::client::Dao;
 use super::error::{DaoError, DaoResult};
 use super::is_update_conditional_failure;
 use super::item::{ATTR_PK, ATTR_SK, from_item, item_sk, s, to_item};
-use super::keys::{Pk, Sk};
+use super::keys::{Metric, Pk, Sk};
 use super::records::{
     DistanceSampleRecord, GpsContributionRecord, GpsSampleRecord, HeartRateContributionRecord,
     HeartRateSampleRecord, MetricBatchRecord, MetricSamplesRecord, StatContributionRecord,
@@ -92,7 +92,7 @@ impl Dao {
         let item = to_item(
             &Pk::Match(match_id.into()),
             &Sk::MetricBatch {
-                metric: metric.into(),
+                metric,
                 user_id: user_id.into(),
                 started_at: started_at.into(),
             },
@@ -305,14 +305,13 @@ impl Dao {
         Ok(summaries)
     }
 
-    /// One player's batches of one kind for a match, oldest first. `metric`
-    /// is the sort-key segment (`MetricSamplesRecord::metric`).
+    /// One player's batches of one kind for a match, oldest first.
     #[tracing::instrument(skip(self))]
     pub async fn list_metric_batches(
         &self,
         match_id: &str,
         user_id: &str,
-        metric: &str,
+        metric: Metric,
     ) -> DaoResult<Vec<MetricBatchRecord>> {
         // A long recording can run past DynamoDB's 1 MB page, so follow
         // `last_evaluated_key` until the player's whole trace is read.
@@ -350,7 +349,10 @@ impl Dao {
         user_id: &str,
     ) -> DaoResult<Vec<GpsSampleRecord>> {
         let mut fixes = Vec::new();
-        for batch in self.list_metric_batches(match_id, user_id, "gps").await? {
+        for batch in self
+            .list_metric_batches(match_id, user_id, Metric::Gps)
+            .await?
+        {
             if let MetricSamplesRecord::Gps(samples) = batch.samples {
                 fixes.extend(samples);
             }

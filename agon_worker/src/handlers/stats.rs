@@ -29,11 +29,17 @@ use crate::event::ChangeEvent;
 
 /// Handle a stats-relevant change event: any non-remove write to a match's
 /// `#META`. Everything else is ignored.
+/// Whether `ev` could concern this handler: a write to a match's `#META`.
+/// Checked before fanning out so other events never enqueue a message for it.
+pub fn applies(ev: &ChangeEvent) -> bool {
+    !ev.kind.is_remove() && matches!((&ev.pk, &ev.sk), (Pk::Match(_), Sk::Meta))
+}
+
 pub async fn handle(dao: &Dao, ev: &ChangeEvent) -> WorkerResult<()> {
-    if ev.kind.is_remove() {
+    if !applies(ev) {
         return Ok(());
     }
-    let (Pk::Match(match_id), Sk::Meta) = (&ev.pk, &ev.sk) else {
+    let Pk::Match(match_id) = &ev.pk else {
         return Ok(());
     };
     reconcile_match_stats(dao, match_id).await

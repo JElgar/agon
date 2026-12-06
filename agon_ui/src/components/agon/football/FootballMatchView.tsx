@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ChevronRight, Flame, MessageCircle, MoreVertical, Plus, Share, ShieldMinus, ShieldPlus, User } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronUp, Flame, Heart, MessageCircle, Plus, Route, Share, ShieldMinus, ShieldPlus, User } from 'lucide-react'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { fetchClient } from '@/lib/api-client'
@@ -18,15 +18,15 @@ import {
   type FootballEventSource,
   type FootballEventView,
 } from '@/lib/liveScore'
-import { initials, memberAvatarUrl, memberName, playerId, type ScorePlayers, sideDisplayName } from '@/lib/members'
+import { initials, memberAvatarUrl, memberName, type ScorePlayers, sideDisplayName } from '@/lib/members'
 import { resolveSideColour } from '@/lib/sideColours'
+import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { FollowButton } from '@/components/agon/FollowButton'
 import { MatchLikesRow } from '@/components/agon/MatchLikes'
 import { PinnedActionBar } from '@/components/agon/PinnedActionBar'
-import { Button } from '@/components/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { useViewerFollowing } from '@/hooks/useViewerFollowing'
-import { useSetMatchPlayerRole } from '@/hooks/useSetMatchPlayerRole'
+import { PlayerMetricsPanel } from '@/components/agon/PlayerMetricsPanel'
+import { useMatchMetricsSummary } from '@/hooks/useMatchMetrics'
 import { sizedImageUrl } from '@/lib/images'
 
 type Match = components['schemas']['Match']
@@ -984,7 +984,6 @@ export function FootballPlayersTab({
   finished,
   footer,
   layout = 'stack',
-  canManage,
 }: {
   match: Match
   detail: FootballEventSource | null
@@ -996,8 +995,6 @@ export function FootballPlayersTab({
   /** `columns` (desktop) puts the sides side by side and leaves the top
    *  performer out; `top` renders only the top performer card. */
   layout?: PlayersLayout
-  /** Viewer is an owner/admin — shows the make/remove-admin menu on each row. */
-  canManage?: boolean
 }) {
   const following = useViewerFollowing(currentUserId)
   const stats = useMemo(() => {
@@ -1048,9 +1045,8 @@ export function FootballPlayersTab({
         player={p}
         first={i === 0}
         currentUserId={currentUserId}
-        followingIds={following.data}
+        followingIds={finished ? undefined : following.data}
         matchId={match.id}
-        canManage={canManage}
         line={statsLine(s?.goals ?? 0, s?.assists ?? 0)}
         badges={cards.map((color, ci) => (
           <span
@@ -1188,10 +1184,10 @@ export function PlayerRoleMenuItems({
 }
 
 /** One roster row: avatar, name (+ badges and a You/organiser tag), a stat
- *  line and a Follow button. Shared by every sport's Players tab. Every row
- *  with a user gets a "View profile" actions menu; when `canManage` and
- *  `matchId` are given, an owner/admin viewer also gets a make/remove-admin
- *  item on every row but their own and the owner's. */
+ *  line and a Follow button. Shared by every sport's Players tab. The avatar
+ *  opens the player's profile. When the player's watch recorded heart rate
+ *  or distance for the match (`matchId` given), the row is an accordion:
+ *  chips show the headline numbers and tapping the row opens the graphs. */
 export function PlayerRow({
   player,
   first,
@@ -1200,7 +1196,6 @@ export function PlayerRow({
   line,
   badges,
   matchId,
-  canManage,
 }: {
   player: MatchPlayer
   first: boolean
@@ -1209,7 +1204,6 @@ export function PlayerRow({
   line?: string | null
   badges?: React.ReactNode
   matchId?: string
-  canManage?: boolean
 }) {
   const name = memberName(player.member)
   const isMe = player.member.type === 'User' && player.member.user_id === currentUserId
@@ -1219,69 +1213,78 @@ export function PlayerRow({
     .join(' · ')
   const userId = player.member.type === 'User' ? player.member.user_id : undefined
   const subline = pending ? 'Invited' : line
-  const setRole = useSetMatchPlayerRole(matchId ?? '-')
-  const showRoleMenu = canManage && matchId && !isMe && player.role !== 'owner'
-  const showMenu = !!userId || showRoleMenu
+  const metrics = useMatchMetricsSummary(matchId)
+  const summary = userId ? metrics.data?.get(userId) : undefined
+  const expandable = !!matchId && !!summary && (summary.max_heart_rate_bpm != null || summary.distance_m != null)
+  const [open, setOpen] = useState(false)
+  const toggle = () => setOpen((v) => !v)
+  const avatar = <PersonAvatar name={name} imageUrl={memberAvatarUrl(player.member)} size={40} />
   return (
-    <div className={cn('flex min-h-16 items-center gap-3 px-4 py-2.5', !first && 'border-t border-hairline')}>
-      {userId ? (
-        <Link to={`/users/${userId}`} className="shrink-0">
-          <PersonAvatar name={name} imageUrl={memberAvatarUrl(player.member)} size={40} />
-        </Link>
-      ) : (
-        <PersonAvatar name={name} imageUrl={memberAvatarUrl(player.member)} size={40} />
-      )}
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="truncate text-[15px] font-semibold">
-          {userId ? (
-            <Link to={`/users/${userId}`} className="text-foreground hover:underline">
-              {name}
-            </Link>
-          ) : (
-            name
-          )}
-          {badges}
-          {roleTag && (
-            <span className="ml-1.5 inline-flex h-5 items-center rounded-full bg-muted px-[7px] align-[1px] text-[11px] font-bold text-ink-soft">
-              {roleTag.charAt(0).toUpperCase() + roleTag.slice(1)}
+    <div className={cn(!first && 'border-t border-hairline', open && 'bg-muted/30')}>
+      <div
+        className={cn('flex min-h-16 items-center gap-3 px-4 py-2.5', expandable && 'cursor-pointer')}
+        {...(expandable
+          ? {
+              role: 'button',
+              tabIndex: 0,
+              'aria-expanded': open,
+              'aria-label': `${name}, ${open ? 'hide' : 'show'} match stats`,
+              onClick: toggle,
+              onKeyDown: (e: React.KeyboardEvent) => {
+                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                  e.preventDefault()
+                  toggle()
+                }
+              },
+            }
+          : {})}
+      >
+        {userId ? (
+          <Link to={`/users/${userId}`} className="shrink-0" aria-label={`${name}'s profile`} onClick={(e) => e.stopPropagation()}>
+            {avatar}
+          </Link>
+        ) : (
+          avatar
+        )}
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-[15px] font-semibold">
+            {name}
+            {badges}
+            {roleTag && (
+              <span className="ml-1.5 inline-flex h-5 items-center rounded-full bg-muted px-[7px] align-[1px] text-[11px] font-bold text-ink-soft">
+                {roleTag.charAt(0).toUpperCase() + roleTag.slice(1)}
+              </span>
+            )}
+          </span>
+          {subline && <span className="text-[13px] text-muted-foreground">{subline}</span>}
+          {expandable && summary && (
+            <span className="mt-1 flex gap-1.5">
+              {summary.max_heart_rate_bpm != null && (
+                <span className="inline-flex h-[22px] items-center gap-1 rounded-full bg-[#FBE7DF] px-2 text-xs font-bold text-[#A3391B] dark:bg-[#D9542B]/20 dark:text-[#F0A58C]">
+                  <Heart className="size-[11px]" fill="#D9542B" stroke="#D9542B" />
+                  {summary.max_heart_rate_bpm}
+                </span>
+              )}
+              {summary.distance_m != null && (
+                <span className="inline-flex h-[22px] items-center gap-1 rounded-full bg-primary/10 px-2 text-xs font-bold text-primary">
+                  <Route className="size-[11px]" />
+                  {(summary.distance_m / 1000).toFixed(1)} km
+                </span>
+              )}
             </span>
           )}
-        </span>
-        {subline && <span className="text-[13px] text-muted-foreground">{subline}</span>}
+        </div>
+        {userId && !isMe && followingIds && (
+          <FollowButton
+            userId={userId}
+            isFollowing={followingIds.has(userId)}
+            tone="soft"
+            className="h-9 rounded-full px-3.5 text-[13px] font-bold"
+          />
+        )}
+        {expandable && (open ? <ChevronUp className="size-5 shrink-0" /> : <ChevronDown className="size-5 shrink-0 text-muted-foreground" />)}
       </div>
-      {userId && !isMe && followingIds && (
-        <FollowButton
-          userId={userId}
-          isFollowing={followingIds.has(userId)}
-          tone="soft"
-          className="h-9 rounded-full px-3.5 text-[13px] font-bold"
-        />
-      )}
-      {showMenu && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="size-8 shrink-0"
-              disabled={setRole.isPending}
-              aria-label={`${name} options`}
-            >
-              <MoreVertical className="size-4" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {userId && <ViewProfileMenuItem userId={userId} />}
-            {showRoleMenu && (
-              <PlayerRoleMenuItems
-                role={player.role}
-                disabled={setRole.isPending}
-                onSetRole={(role) => setRole.mutate({ playerId: playerId(player), role })}
-              />
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      {expandable && open && summary && matchId && <PlayerMetricsPanel matchId={matchId} summary={summary} />}
     </div>
   )
 }

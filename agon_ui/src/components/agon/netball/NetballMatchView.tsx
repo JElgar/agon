@@ -578,7 +578,6 @@ export function NetballPlayersTab({
   finished,
   footer,
   layout = 'stack',
-  canManage,
 }: {
   match: Match
   detail: NetballEventSource | null
@@ -590,8 +589,6 @@ export function NetballPlayersTab({
   /** `columns` (desktop) puts the sides side by side and leaves the top
    *  performer out; `top` renders only the top performer card. */
   layout?: PlayersLayout
-  /** Viewer is an owner/admin — shows the make/remove-admin menu on each row. */
-  canManage?: boolean
 }) {
   const following = useViewerFollowing(currentUserId)
   const scorers = useMemo(() => (detail ? scorerRows(match, detail) : []), [match, detail])
@@ -622,9 +619,8 @@ export function NetballPlayersTab({
       player={p}
       first={i === 0}
       currentUserId={currentUserId}
-      followingIds={following.data}
+      followingIds={finished ? undefined : following.data}
       matchId={match.id}
-      canManage={canManage}
       line={lineFor(p.member.id)}
     />
   )

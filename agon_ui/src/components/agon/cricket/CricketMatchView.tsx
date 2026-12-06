@@ -1105,6 +1105,7 @@ export function CricketPlayersTab({
   finished,
   footer,
   layout = 'stack',
+  canManage,
 }: {
   match: Match
   innings: CricketScoreInnings[]
@@ -1115,6 +1116,8 @@ export function CricketPlayersTab({
   /** `columns` (desktop) puts the sides side by side and leaves the top
    *  performer out; `top` renders only the top performer card. */
   layout?: PlayersLayout
+  /** Viewer is an owner/admin — shows the make/remove-admin menu on each row of a live match. */
+  canManage?: boolean
 }) {
   const following = useViewerFollowing(currentUserId)
   const stats = useMemo(() => {
@@ -1185,6 +1188,7 @@ export function CricketPlayersTab({
       currentUserId={currentUserId}
       followingIds={finished ? undefined : following.data}
       matchId={match.id}
+      canManage={canManage && !finished}
       line={lineFor(stats.get(p.member.id))}
     />
   )

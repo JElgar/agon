@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ChevronDown, ChevronRight, ChevronUp, Flame, Heart, MessageCircle, Plus, Route, Share, ShieldMinus, ShieldPlus, User } from 'lucide-react'
+import { ChevronDown, ChevronRight, ChevronUp, Flame, Heart, MessageCircle, MoreVertical, Plus, Route, Share, ShieldMinus, ShieldPlus, User } from 'lucide-react'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { fetchClient } from '@/lib/api-client'
@@ -18,14 +18,16 @@ import {
   type FootballEventSource,
   type FootballEventView,
 } from '@/lib/liveScore'
-import { initials, memberAvatarUrl, memberName, type ScorePlayers, sideDisplayName } from '@/lib/members'
+import { initials, memberAvatarUrl, memberName, playerId, type ScorePlayers, sideDisplayName } from '@/lib/members'
 import { resolveSideColour } from '@/lib/sideColours'
-import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { FollowButton } from '@/components/agon/FollowButton'
 import { MatchLikesRow } from '@/components/agon/MatchLikes'
 import { PinnedActionBar } from '@/components/agon/PinnedActionBar'
 import { useViewerFollowing } from '@/hooks/useViewerFollowing'
 import { PlayerMetricsPanel } from '@/components/agon/PlayerMetricsPanel'
+import { useSetMatchPlayerRole } from '@/hooks/useSetMatchPlayerRole'
 import { useMatchMetricsSummary } from '@/hooks/useMatchMetrics'
 import { sizedImageUrl } from '@/lib/images'
 
@@ -984,6 +986,7 @@ export function FootballPlayersTab({
   finished,
   footer,
   layout = 'stack',
+  canManage,
 }: {
   match: Match
   detail: FootballEventSource | null
@@ -995,6 +998,8 @@ export function FootballPlayersTab({
   /** `columns` (desktop) puts the sides side by side and leaves the top
    *  performer out; `top` renders only the top performer card. */
   layout?: PlayersLayout
+  /** Viewer is an owner/admin — shows the make/remove-admin menu on each row of a live match. */
+  canManage?: boolean
 }) {
   const following = useViewerFollowing(currentUserId)
   const stats = useMemo(() => {
@@ -1047,6 +1052,7 @@ export function FootballPlayersTab({
         currentUserId={currentUserId}
         followingIds={finished ? undefined : following.data}
         matchId={match.id}
+        canManage={canManage && !finished}
         line={statsLine(s?.goals ?? 0, s?.assists ?? 0)}
         badges={cards.map((color, ci) => (
           <span
@@ -1187,7 +1193,10 @@ export function PlayerRoleMenuItems({
  *  line and a Follow button. Shared by every sport's Players tab. The avatar
  *  opens the player's profile. When the player's watch recorded heart rate
  *  or distance for the match (`matchId` given), the row is an accordion:
- *  chips show the headline numbers and tapping the row opens the graphs. */
+ *  chips show the headline numbers and tapping the row opens the graphs.
+ *  `canManage` (an owner/admin viewer of a live match) adds an actions menu
+ *  (view profile, make/remove admin) on every row but their own and the
+ *  owner's. */
 export function PlayerRow({
   player,
   first,
@@ -1196,6 +1205,7 @@ export function PlayerRow({
   line,
   badges,
   matchId,
+  canManage,
 }: {
   player: MatchPlayer
   first: boolean
@@ -1204,6 +1214,7 @@ export function PlayerRow({
   line?: string | null
   badges?: React.ReactNode
   matchId?: string
+  canManage?: boolean
 }) {
   const name = memberName(player.member)
   const isMe = player.member.type === 'User' && player.member.user_id === currentUserId
@@ -1213,6 +1224,8 @@ export function PlayerRow({
     .join(' · ')
   const userId = player.member.type === 'User' ? player.member.user_id : undefined
   const subline = pending ? 'Invited' : line
+  const setRole = useSetMatchPlayerRole(matchId ?? '-')
+  const showRoleMenu = canManage && matchId && !isMe && player.role !== 'owner'
   const metrics = useMatchMetricsSummary(matchId)
   const summary = userId ? metrics.data?.get(userId) : undefined
   const expandable = !!matchId && !!summary && (summary.max_heart_rate_bpm != null || summary.distance_m != null)
@@ -1281,6 +1294,30 @@ export function PlayerRow({
             tone="soft"
             className="h-9 rounded-full px-3.5 text-[13px] font-bold"
           />
+        )}
+        {showRoleMenu && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-8 shrink-0"
+                disabled={setRole.isPending}
+                aria-label={`${name} options`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <MoreVertical className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {userId && <ViewProfileMenuItem userId={userId} />}
+              <PlayerRoleMenuItems
+                role={player.role}
+                disabled={setRole.isPending}
+                onSetRole={(role) => setRole.mutate({ playerId: playerId(player), role })}
+              />
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         {expandable && (open ? <ChevronUp className="size-5 shrink-0" /> : <ChevronDown className="size-5 shrink-0 text-muted-foreground" />)}
       </div>

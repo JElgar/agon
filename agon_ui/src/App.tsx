@@ -44,6 +44,7 @@ import { AcceptInvitePage } from '@/pages/AcceptInvitePage'
 import { JoinMatchPage } from '@/pages/JoinMatchPage'
 import { PairDevicePage } from '@/pages/PairDevicePage'
 import { PairedDevicesPage } from '@/pages/PairedDevicesPage'
+import { MatchRecordingPage } from '@/pages/MatchRecordingPage'
 import { YoutubeConnectionPage } from '@/pages/YoutubeConnectionPage'
 import { TeamsPage } from '@/pages/TeamsPage'
 import { TeamPage } from '@/pages/TeamPage'
@@ -193,6 +194,7 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/match-series/:seriesId" element={<MatchSeriesPage />} />
           <Route path="/matches/:matchId/live/setup" element={<LiveScoringSetupPage />} />
           <Route path="/matches/:matchId/live" element={<LiveScoringPage />} />
+          <Route path="/matches/:matchId/record" element={<MatchRecordingPage />} />
           <Route path="/teams" element={<TeamsPage />} />
           <Route path="/teams/:teamId" element={<TeamPage />} />
           <Route path="/tournaments/new" element={<CreateTournamentPage />} />

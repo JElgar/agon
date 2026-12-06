@@ -10,6 +10,7 @@ import {
   Navigation,
   Pencil,
   Radio,
+  Video,
   Repeat,
   Share,
   Trophy,
@@ -402,6 +403,11 @@ function MatchDetail({
         {canEdit && isLiveSport && !cancelled && match.status !== 'completed' && (
           <DropdownMenuItem onSelect={() => navigate(liveEntryPath)}>
             <Radio className="size-4" /> {hasLiveState ? 'Continue scoring' : 'Score live'}
+          </DropdownMenuItem>
+        )}
+        {canEdit && !cancelled && match.status !== 'completed' && (
+          <DropdownMenuItem onSelect={() => navigate(`/matches/${match.id}/record`)}>
+            <Video className="size-4" /> Record video
           </DropdownMenuItem>
         )}
         {canEdit && !cancelled && !hasLiveState && (

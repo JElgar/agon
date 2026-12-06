@@ -35,6 +35,7 @@ pub mod live_score_ops;
 pub mod match_ops;
 pub mod match_social;
 pub mod match_video;
+pub mod metrics;
 pub mod notification;
 pub mod open_join;
 pub mod paired_device;

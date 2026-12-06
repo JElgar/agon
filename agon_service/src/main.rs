@@ -2741,12 +2741,11 @@ enum AppendLiveEventsResponse {
     Conflict(Json<ErrorMessage>),
 }
 
-/// Up to this many samples in one `POST .../metrics/:metric/batches` call —
-/// generous headroom above the agreed 6-samples/30s device flush cadence
-/// (see the "Add Garmin heart rate to matches" design discussion), same
-/// "cap a batch, don't paginate a single call" reasoning as
-/// `MAX_LIVE_EVENTS_PER_BATCH`.
-const MAX_METRIC_SAMPLES_PER_BATCH: usize = 60;
+/// Up to this many samples in one `POST .../metrics/:metric/batches` call.
+/// The watch normally sends 6 per 30s, but a watch that was offline catches up
+/// in larger batches. 500 samples is about 40 KB of GPS fixes, well under
+/// DynamoDB's 400 KB item limit, and covers 40 minutes of 5s samples.
+const MAX_METRIC_SAMPLES_PER_BATCH: usize = 500;
 
 /// One wearable-metric sample to append, `offset_s` seconds after the
 /// batch's `started_at`.

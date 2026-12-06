@@ -16,8 +16,8 @@ config:
   agon_infra:googleOauthClientId: 169505942692-0m0vfg0ukb4mmcd4k3c51mk6ulsgbmiv.apps.googleusercontent.com
   agon_infra:googleOauthClientSecret:
     secure: AAABADrBOBxZhJhQjqFwGiqFOwKwJ2q7AHeIrG/n9S9be9zuEbwJdDDVDpFHANTFdTOlPA3PrOAkg6XFO4ZDYQepIg==
-  agon_infra:agonServiceImage: ghcr.io/jelgar/agon_service:sha-b36a3fb
-  agon_infra:agonWorkerImage: ghcr.io/jelgar/agon_worker:sha-b36a3fb
+  agon_infra:agonServiceImage: ghcr.io/jelgar/agon_service:sha-9868bde
+  agon_infra:agonWorkerImage: ghcr.io/jelgar/agon_worker:sha-9868bde
   agon_infra:agonUiImage: ghcr.io/jelgar/agon_ui:sha-fb6f17d
   aws:region: eu-west-1
   aws:accessKey:

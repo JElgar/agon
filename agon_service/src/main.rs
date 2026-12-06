@@ -324,13 +324,11 @@ struct UpdateUserInput {
 
 #[derive(Object)]
 pub struct Photo {
-    /// The image, re-encoded as WebP with all metadata stripped. For images
-    /// uploaded since resizing shipped it ends in `/2048.webp` (fits within
-    /// 2048×2048), and the same URL with that segment replaced by `128`,
-    /// `256`, `512` or `1024` is the image fitted to that box: fetch the
-    /// smallest that covers the rendered size. A URL without that suffix (an
-    /// older upload) or with a query string (a signed match header) must be
-    /// used as-is.
+    /// The image, re-encoded as WebP with all metadata stripped. It ends in
+    /// `/2048.webp` (fits within 2048×2048), and the same URL with that
+    /// segment replaced by `128`, `256`, `512` or `1024` is the image fitted
+    /// to that box: fetch the smallest that covers the rendered size. A URL
+    /// with a query string (a signed match header) must be used as-is.
     pub image_url: String,
     /// The asset backing this photo, when known — pass it back in
     /// `header_photo_asset_ids` to keep, reorder, or mix it with newly

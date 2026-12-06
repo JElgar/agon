@@ -28,12 +28,12 @@ use openssl::symm::{Cipher, decrypt_aead, encrypt_aead};
 use poem::web::Data;
 use poem_openapi::param::Path;
 use poem_openapi::payload::{Json, PlainText};
-use poem_openapi::{ApiResponse, Enum, Object, OpenApi};
+use poem_openapi::{ApiResponse, Enum, Object, OpenApi, Union};
 use serde::Deserialize;
 
 use agon_services_core::dao;
 use agon_services_core::dao::records::{
-    MatchVideoRecord, MatchVideoStatus, YoutubeConnectionRecord,
+    MatchVideoRecord, MatchVideoSource as RecordSource, MatchVideoStatus, YoutubeConnectionRecord,
 };
 
 use crate::AuthSchema;
@@ -236,9 +236,16 @@ struct UploadSession {
 }
 
 #[derive(Object)]
-struct RegisterVideoInput {
+struct AddYoutubeVideoInput {
     /// The id YouTube returned when the upload finished.
     video_id: String,
+}
+
+/// A video to add to a match, by where it is hosted.
+#[derive(Union)]
+#[oai(one_of, discriminator_name = "type")]
+enum AddMatchVideoInput {
+    Youtube(AddYoutubeVideoInput),
 }
 
 #[derive(Enum, Clone, Copy, PartialEq, Eq, Debug)]
@@ -260,21 +267,44 @@ impl From<MatchVideoStatus> for MatchVideoState {
 }
 
 #[derive(Object)]
-struct MatchVideo {
+struct YoutubeVideoSource {
     video_id: String,
-    status: MatchVideoState,
     /// `unlisted`, `public` or `private`. A private video can't be embedded.
     privacy_status: String,
     uploaded_by_user_id: String,
 }
 
+/// Where the video is hosted. Today only YouTube.
+#[derive(Union)]
+#[oai(one_of, discriminator_name = "type")]
+enum MatchVideoSource {
+    Youtube(YoutubeVideoSource),
+}
+
+#[derive(Object)]
+struct MatchVideo {
+    id: String,
+    status: MatchVideoState,
+    source: MatchVideoSource,
+}
+
 impl From<MatchVideoRecord> for MatchVideo {
     fn from(r: MatchVideoRecord) -> Self {
+        let source = match r.source {
+            RecordSource::Youtube {
+                video_id,
+                uploaded_by_user_id,
+                privacy_status,
+            } => MatchVideoSource::Youtube(YoutubeVideoSource {
+                video_id,
+                privacy_status,
+                uploaded_by_user_id,
+            }),
+        };
         Self {
-            video_id: r.video_id,
+            id: r.id,
             status: r.status.into(),
-            privacy_status: r.privacy_status,
-            uploaded_by_user_id: r.uploaded_by_user_id,
+            source,
         }
     }
 }
@@ -458,6 +488,40 @@ impl<'a> YoutubeServices<'a> {
             .map_err(|e| google_failed("looking up the video", e))?;
         Ok(list.items.into_iter().next())
     }
+}
+
+/// Re-checks a processing YouTube video with YouTube and saves any change. A
+/// failed check just leaves the last known state.
+async fn refresh_youtube_video(
+    dao: &dao::Dao,
+    youtube: &YoutubeServices<'_>,
+    record: &mut MatchVideoRecord,
+) -> Result<(), VideoApiError> {
+    let RecordSource::Youtube {
+        video_id,
+        uploaded_by_user_id,
+        privacy_status,
+    } = &mut record.source;
+    let Some(connection) = dao.get_youtube_connection(uploaded_by_user_id).await? else {
+        return Ok(());
+    };
+    let Ok(access_token) = youtube.access_token(&connection).await else {
+        return Ok(());
+    };
+    let Ok(found) = youtube.video(&access_token, video_id).await else {
+        return Ok(());
+    };
+    let (status, privacy) = match found.and_then(|v| v.status) {
+        Some(s) => (state_for_upload_status(&s.upload_status), s.privacy_status),
+        None => (MatchVideoStatus::Failed, privacy_status.clone()),
+    };
+    if status != record.status || privacy != *privacy_status {
+        *privacy_status = privacy;
+        record.status = status;
+        record.updated_at = chrono::Utc::now().to_rfc3339();
+        dao.put_match_video(record).await?;
+    }
+    Ok(())
 }
 
 async fn require_connection(
@@ -686,7 +750,10 @@ impl YoutubeApi {
     /// Starts a resumable upload of a match recording to the caller's own
     /// YouTube channel and returns the one-off URL to send the video to.
     /// Match admins only; the caller must have connected YouTube.
-    #[oai(path = "/matches/:match_id/video/upload-session", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/videos/youtube/upload-session",
+        method = "post"
+    )]
     async fn create_video_upload_session(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -742,9 +809,9 @@ impl YoutubeApi {
         Ok(Json(UploadSession { upload_url }))
     }
 
-    /// Attaches a finished upload to the match. The video must be on the
-    /// caller's connected channel. Replaces any video already on the match.
-    #[oai(path = "/matches/:match_id/video", method = "post")]
+    /// Adds a video to the match. A YouTube video must be on the caller's
+    /// connected channel. Adding one that's already on the match returns it.
+    #[oai(path = "/matches/:match_id/videos", method = "post")]
     async fn register_match_video(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -752,8 +819,9 @@ impl YoutubeApi {
         Data(cipher): Data<&Option<TokenCipher>>,
         AuthSchema(jwt): AuthSchema,
         Path(match_id): Path<String>,
-        Json(input): Json<RegisterVideoInput>,
+        Json(input): Json<AddMatchVideoInput>,
     ) -> Result<Json<MatchVideo>, VideoApiError> {
+        let AddMatchVideoInput::Youtube(input) = input;
         let uid = require_uid(dao, &jwt).await?;
         let youtube = YoutubeServices::new(oauth, cipher)?;
         require_match_admin(dao, &match_id, &uid).await?;
@@ -773,13 +841,24 @@ impl YoutubeApi {
             )));
         }
 
+        // Registering the same YouTube video twice keeps the one record.
+        let existing = dao.list_match_videos(&match_id).await?;
+        if let Some(found) = existing.into_iter().find(|v| {
+            matches!(&v.source, RecordSource::Youtube { video_id, .. } if *video_id == input.video_id)
+        }) {
+            return Ok(Json(found.into()));
+        }
+
         let now = chrono::Utc::now().to_rfc3339();
         let record = MatchVideoRecord {
+            id: agon_services_core::id::new_id(),
             match_id,
-            video_id: input.video_id,
-            uploaded_by_user_id: uid,
-            privacy_status: status.privacy_status,
             status: state_for_upload_status(&status.upload_status),
+            source: RecordSource::Youtube {
+                video_id: input.video_id,
+                uploaded_by_user_id: uid,
+                privacy_status: status.privacy_status,
+            },
             created_at: now.clone(),
             updated_at: now,
         };
@@ -787,59 +866,43 @@ impl YoutubeApi {
         Ok(Json(record.into()))
     }
 
-    /// The match's video, if it has one. While YouTube is still processing it,
-    /// this checks with YouTube and returns the latest state.
-    #[oai(path = "/matches/:match_id/video", method = "get")]
-    async fn get_match_video(
+    /// The match's videos, oldest first. Any still processing on YouTube are
+    /// checked with YouTube and returned in their latest state.
+    #[oai(path = "/matches/:match_id/videos", method = "get")]
+    async fn list_match_videos(
         &self,
         Data(dao): Data<&dao::Dao>,
         Data(oauth): Data<&Option<GoogleOAuthConfig>>,
         Data(cipher): Data<&Option<TokenCipher>>,
         AuthSchema(jwt): AuthSchema,
         Path(match_id): Path<String>,
-    ) -> Result<Json<MatchVideo>, VideoApiError> {
+    ) -> Result<Json<Vec<MatchVideo>>, VideoApiError> {
         require_uid(dao, &jwt).await?;
-        let mut record = dao
-            .get_match_video(&match_id)
-            .await?
-            .ok_or_else(|| VideoApiError::NotFound(PlainText("no video".into())))?;
-
-        if record.status == MatchVideoStatus::Processing
-            && let Ok(youtube) = YoutubeServices::new(oauth, cipher)
-            && let Some(connection) = dao
-                .get_youtube_connection(&record.uploaded_by_user_id)
-                .await?
-            && let Ok(access_token) = youtube.access_token(&connection).await
-        {
-            // A failed check just leaves the last known state.
-            if let Ok(found) = youtube.video(&access_token, &record.video_id).await {
-                let (status, privacy) = match found.and_then(|v| v.status) {
-                    Some(s) => (state_for_upload_status(&s.upload_status), s.privacy_status),
-                    None => (MatchVideoStatus::Failed, record.privacy_status.clone()),
-                };
-                if status != record.status || privacy != record.privacy_status {
-                    record.status = status;
-                    record.privacy_status = privacy;
-                    record.updated_at = chrono::Utc::now().to_rfc3339();
-                    dao.put_match_video(&record).await?;
-                }
+        let mut out = Vec::new();
+        for mut record in dao.list_match_videos(&match_id).await? {
+            if record.status == MatchVideoStatus::Processing
+                && let Ok(youtube) = YoutubeServices::new(oauth, cipher)
+            {
+                refresh_youtube_video(dao, &youtube, &mut record).await?;
             }
+            out.push(record.into());
         }
-        Ok(Json(record.into()))
+        Ok(Json(out))
     }
 
-    /// Detaches the match's video. It stays on the owner's YouTube channel.
-    /// Match admins only.
-    #[oai(path = "/matches/:match_id/video", method = "delete")]
+    /// Removes a video from the match. It stays wherever it is hosted (a
+    /// YouTube video stays on the owner's channel). Match admins only.
+    #[oai(path = "/matches/:match_id/videos/:video_id", method = "delete")]
     async fn delete_match_video(
         &self,
         Data(dao): Data<&dao::Dao>,
         AuthSchema(jwt): AuthSchema,
         Path(match_id): Path<String>,
+        Path(video_id): Path<String>,
     ) -> Result<PlainText<String>, VideoApiError> {
         let uid = require_uid(dao, &jwt).await?;
         require_match_admin(dao, &match_id, &uid).await?;
-        dao.delete_match_video(&match_id).await?;
+        dao.delete_match_video(&match_id, &video_id).await?;
         Ok(PlainText("removed".into()))
     }
 

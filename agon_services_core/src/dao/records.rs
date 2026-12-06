@@ -1777,18 +1777,29 @@ pub enum MatchVideoStatus {
     Failed,
 }
 
-/// `MATCH#<matchId>` / `#VIDEO` — the recording of a match uploaded to a
-/// user's own YouTube channel (see `dao::match_video`). One per match.
+/// Where a match's video is hosted and the details needed to play it. Other
+/// hosts (e.g. video Agon stores itself) get their own variant.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MatchVideoSource {
+    Youtube {
+        video_id: String,
+        /// The user whose channel holds the video, and whose connection is
+        /// used to check on it.
+        uploaded_by_user_id: String,
+        /// `unlisted`, `public` or `private`, as YouTube last reported it.
+        privacy_status: String,
+    },
+}
+
+/// `MATCH#<matchId>` / `VIDEO#<id>` — a video of a match (see
+/// `dao::match_video`). A match can have several.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MatchVideoRecord {
+    pub id: String,
     pub match_id: String,
-    pub video_id: String,
-    /// The user whose channel holds the video, and whose connection is used to
-    /// check on it.
-    pub uploaded_by_user_id: String,
-    /// `unlisted`, `public` or `private`, as YouTube last reported it.
-    pub privacy_status: String,
     pub status: MatchVideoStatus,
+    pub source: MatchVideoSource,
     pub created_at: String,
     pub updated_at: String,
 }

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Upload } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
 import { Button } from '@/components/ui/button'
-import { matchVideoQueryKey, useMatchVideo } from '@/hooks/useMatchVideo'
+import { matchVideosQueryKey } from '@/hooks/useMatchVideos'
 import { assembleRecording } from '@/lib/recording/chunkStore'
 import { UploadError, uploadToYoutube } from '@/lib/recording/youtubeUpload'
 
@@ -19,7 +19,7 @@ async function sendRecording(
   const file = await assembleRecording(matchId)
   if (!file) throw new UploadError('There is no saved recording to upload.')
 
-  const { data: session, response } = await fetchClient.POST('/matches/{match_id}/video/upload-session', {
+  const { data: session, response } = await fetchClient.POST('/matches/{match_id}/videos/youtube/upload-session', {
     params: { path: { match_id: matchId } },
     body: { privacy, title, content_type: file.type, content_length: file.size },
   })
@@ -30,9 +30,9 @@ async function sendRecording(
 
   const videoId = await uploadToYoutube(session.upload_url, file, (sent, total) => onProgress(sent / total))
 
-  const { error } = await fetchClient.POST('/matches/{match_id}/video', {
+  const { error } = await fetchClient.POST('/matches/{match_id}/videos', {
     params: { path: { match_id: matchId } },
-    body: { video_id: videoId },
+    body: { type: 'Youtube', video_id: videoId },
   })
   if (error) throw new UploadError('The video uploaded, but it could not be added to the match.')
 }
@@ -45,7 +45,6 @@ export function UploadRecordingCard({ matchId, matchName }: { matchId: string; m
   const queryClient = useQueryClient()
   const [privacy, setPrivacy] = useState<Privacy>('unlisted')
   const [progress, setProgress] = useState(0)
-  const existing = useMatchVideo(matchId)
 
   const connection = useQuery({
     queryKey: ['youtube-connection'],
@@ -61,10 +60,10 @@ export function UploadRecordingCard({ matchId, matchName }: { matchId: string; m
       setProgress(0)
       return sendRecording(matchId, matchName, privacy, setProgress)
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: matchVideoQueryKey(matchId) }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: matchVideosQueryKey(matchId) }),
   })
 
-  if (connection.isLoading || existing.isLoading) return null
+  if (connection.isLoading) return null
 
   if (!connection.data?.connected) {
     return (
@@ -80,10 +79,10 @@ export function UploadRecordingCard({ matchId, matchName }: { matchId: string; m
     )
   }
 
-  if (upload.isSuccess || existing.data) {
+  if (upload.isSuccess) {
     return (
       <div className="flex flex-col gap-2 rounded-xl border bg-card p-4">
-        <p className="font-medium">{upload.isSuccess ? 'Uploaded to YouTube' : 'Already on YouTube'}</p>
+        <p className="font-medium">Uploaded to YouTube</p>
         <p className="text-sm text-muted-foreground">
           The video is on the match page once YouTube has processed it.
         </p>
@@ -91,11 +90,9 @@ export function UploadRecordingCard({ matchId, matchName }: { matchId: string; m
           <Button asChild variant="outline">
             <Link to={`/matches/${matchId}`}>Go to match</Link>
           </Button>
-          {!upload.isSuccess && (
-            <Button variant="ghost" onClick={() => upload.mutate()}>
-              Upload this one instead
-            </Button>
-          )}
+          <Button variant="ghost" onClick={() => upload.reset()}>
+            Upload again
+          </Button>
         </div>
       </div>
     )

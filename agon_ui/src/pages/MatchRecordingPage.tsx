@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
 import { useMatchQuery } from '@/hooks/useMatch'
 import { useMatchScore } from '@/hooks/useMatchScore'
-import { useMatchVideo } from '@/hooks/useMatchVideo'
+import { useMatchVideos } from '@/hooks/useMatchVideos'
 import { canManageMatch } from '@/lib/members'
 import {
   assembleRecording,
@@ -62,7 +62,7 @@ export function MatchRecordingPage() {
 
   const [status, setStatus] = useState<RecorderStatus>(IDLE)
   const [confirmingReplace, setConfirmingReplace] = useState(false)
-  const uploadedVideo = !!useMatchVideo(matchId).data
+  const uploadedVideo = !!useMatchVideos(matchId).data?.length
   const [now, setNow] = useState(() => Date.now())
   const recorderRef = useRef<MatchRecorder | null>(null)
   const previewRef = useRef<HTMLDivElement | null>(null)
@@ -198,7 +198,7 @@ export function MatchRecordingPage() {
             <div className="flex flex-col gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4">
               <p className="text-sm">
                 {uploadedVideo
-                  ? "This match's video is already on YouTube. Recording again replaces the copy saved on this phone."
+                  ? "This match already has a video on YouTube. Recording again replaces the copy saved on this phone."
                   : "The saved recording hasn't been uploaded. Recording again deletes it, so upload or download it first if you want to keep it."}
               </p>
               <div className="flex gap-2">

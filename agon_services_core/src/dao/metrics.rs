@@ -312,23 +312,33 @@ impl Dao {
         match_id: &str,
         user_id: &str,
     ) -> DaoResult<Vec<GpsSampleRecord>> {
-        let out = self
-            .client
-            .query()
-            .table_name(self.table())
-            .key_condition_expression("#pk = :pk AND begins_with(SK, :sk)")
-            .expression_attribute_names("#pk", ATTR_PK)
-            .expression_attribute_values(":pk", s(Pk::Match(match_id.into()).to_string()))
-            .expression_attribute_values(":sk", s(Sk::metric_player_prefix("gps", user_id)))
-            .send()
-            .await
-            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
-
+        // A long recording can run past DynamoDB's 1 MB page, so follow
+        // `last_evaluated_key` until the player's whole track is read.
         let mut fixes = Vec::new();
-        for item in out.items.unwrap_or_default() {
-            let batch: MetricBatchRecord = from_item(item)?;
-            if let MetricSamplesRecord::Gps(samples) = batch.samples {
-                fixes.extend(samples);
+        let mut start_key = None;
+        loop {
+            let out = self
+                .client
+                .query()
+                .table_name(self.table())
+                .key_condition_expression("#pk = :pk AND begins_with(SK, :sk)")
+                .expression_attribute_names("#pk", ATTR_PK)
+                .expression_attribute_values(":pk", s(Pk::Match(match_id.into()).to_string()))
+                .expression_attribute_values(":sk", s(Sk::metric_player_prefix("gps", user_id)))
+                .set_exclusive_start_key(start_key)
+                .send()
+                .await
+                .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+
+            for item in out.items.unwrap_or_default() {
+                let batch: MetricBatchRecord = from_item(item)?;
+                if let MetricSamplesRecord::Gps(samples) = batch.samples {
+                    fixes.extend(samples);
+                }
+            }
+            start_key = out.last_evaluated_key;
+            if start_key.is_none() {
+                break;
             }
         }
         Ok(fixes)

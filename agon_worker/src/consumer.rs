@@ -4,7 +4,8 @@
 //! the inline handlers, and **deletes the message only after the work succeeds**
 //! — this is the ACK discipline that gives at-least-once processing (see
 //! docs/async-design.md §3). On a transient failure the message is left on the
-//! queue and redelivered after its visibility timeout; on a permanent failure
+//! queue and redelivered after a short backoff (2s, 4s, 8s, ... capped at 30s,
+//! via `ChangeMessageVisibility`) rather than the full visibility timeout; on a permanent failure
 //! (unparseable body / bad keys) the message is deleted so it can't loop, with
 //! the DLQ redrive policy as the ultimate backstop.
 //!
@@ -20,7 +21,7 @@ use std::sync::Arc;
 
 use agon_services_core::dao::Dao;
 use aws_sdk_sqs::Client as SqsClient;
-use aws_sdk_sqs::types::Message;
+use aws_sdk_sqs::types::{Message, MessageSystemAttributeName};
 use chrono::Utc;
 use futures::future::join_all;
 
@@ -102,6 +103,7 @@ impl Consumer {
             .max_number_of_messages(self.config.batch_size)
             .wait_time_seconds(self.config.wait_time_seconds)
             .visibility_timeout(self.config.visibility_timeout_seconds)
+            .message_system_attribute_names(MessageSystemAttributeName::ApproximateReceiveCount)
             .send()
             .await
             .map_err(|e| WorkerError::Sqs(e.to_string()))?;
@@ -145,7 +147,12 @@ impl Consumer {
             }
             Err(e) => {
                 // Transient — leave it for redelivery after the visibility timeout.
-                tracing::warn!(error = %e, "transient failure; will redeliver");
+                // Pull the redelivery in from the full visibility timeout: a
+                // transient failure is usually a write conflict between
+                // concurrent handlers that clears within seconds.
+                let delay = retry_delay_seconds(receive_count(msg));
+                tracing::warn!(error = %e, retry_in_seconds = delay, "transient failure; will redeliver");
+                self.retry_after(receipt, delay).await;
             }
         }
     }
@@ -216,6 +223,22 @@ impl Consumer {
         Ok(())
     }
 
+    /// Make a failed message visible again after `seconds`. Best effort: if this
+    /// fails the message still redelivers after the full visibility timeout.
+    async fn retry_after(&self, receipt_handle: &str, seconds: i32) {
+        if let Err(e) = self
+            .sqs
+            .change_message_visibility()
+            .queue_url(&self.config.events_queue_url)
+            .receipt_handle(receipt_handle)
+            .visibility_timeout(seconds)
+            .send()
+            .await
+        {
+            tracing::warn!(error = %e, "failed to shorten retry delay; using the visibility timeout");
+        }
+    }
+
     async fn delete(&self, receipt_handle: &str) {
         if let Err(e) = self
             .sqs
@@ -230,6 +253,21 @@ impl Consumer {
             tracing::error!(error = %e, "failed to delete message; it will redeliver");
         }
     }
+}
+
+/// How many times SQS has delivered this message, including this delivery.
+fn receive_count(msg: &Message) -> u32 {
+    msg.attributes()
+        .and_then(|a| a.get(&MessageSystemAttributeName::ApproximateReceiveCount))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1)
+}
+
+/// Seconds to wait before redelivering a message that has failed `receive_count`
+/// times: 2, 4, 8, 16, then capped at 30.
+fn retry_delay_seconds(receive_count: u32) -> i32 {
+    let exp = receive_count.saturating_sub(1).min(4);
+    (2i32 << exp).min(30)
 }
 
 /// Which Temporal workflow a stream event should start, if any. Kept separate
@@ -361,6 +399,13 @@ fn workflow_for(event: &ChangeEvent) -> Vec<WorkflowStart> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_delay_backs_off_and_caps() {
+        let delays: Vec<i32> = (0..7).map(retry_delay_seconds).collect();
+        assert_eq!(delays, [2, 2, 4, 8, 16, 30, 30]);
+    }
+
     use crate::event::{ChangeKind, Image};
     use agon_services_core::dao::records::{
         InvitationContextRecord, InvitationKindRecord, InvitationRecord,

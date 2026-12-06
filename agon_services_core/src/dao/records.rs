@@ -1432,13 +1432,26 @@ pub struct LiveEventRecord {
 }
 
 /// One wearable-metric sample within a batch, `offset_s` seconds after the
-/// batch's `started_at`. `value` is a plain scalar (beats per minute for
-/// `heart_rate`); a future metric whose samples aren't a single scalar (e.g.
-/// GPS lat/lng) would need its own sample shape rather than reusing this one.
+/// batch's `started_at`. Scalar metrics (`heart_rate` in bpm, `distance` in
+/// metres) set `value`; `gps` sets `position`. Exactly one is set, which the
+/// API enforces per metric.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct MetricSampleRecord {
     pub offset_s: i64,
-    pub value: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<PositionRecord>,
+}
+
+/// One GPS fix. `quality` is Connect IQ's `Position.Info.accuracy` enum
+/// (0 not available, 1 last known, 2 poor, 3 usable, 4 good) — the watch
+/// reports a quality band, not an error radius in metres.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct PositionRecord {
+    pub lat: f64,
+    pub lng: f64,
+    pub quality: u8,
 }
 
 /// `MATCH#<mid>` / `METRIC#<metric>#<userId>#<startedAt>` — a batch of raw
@@ -2026,6 +2039,18 @@ pub struct StatContributionRecord {
     /// reconciler, `None` until the player's watch has posted a batch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distance_m: Option<f64>,
+    /// How many GPS fixes this player's watch recorded and how many of them
+    /// were good quality, so a heat map can be gated on fix quality without
+    /// reading the raw track. `None` until a `gps` batch arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gps: Option<GpsContributionRecord>,
+}
+
+/// Running GPS fix counts for one player in one match.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
+pub struct GpsContributionRecord {
+    pub fix_count: u64,
+    pub good_count: u64,
 }
 
 /// A player's running heart-rate summary for one match, accumulated from
@@ -2420,6 +2445,7 @@ mod tests {
             counters: HashMap::new(),
             heart_rate: None,
             distance_m: None,
+            gps: None,
         };
         let item: HashMap<String, AttributeValue> = serde_dynamo::to_item(&rec).unwrap();
         assert!(!item.contains_key("heart_rate"));

@@ -2753,7 +2753,14 @@ const MAX_METRIC_SAMPLES_PER_BATCH: usize = 60;
 #[derive(Object)]
 struct MetricSampleInput {
     offset_s: i64,
-    value: f64,
+    /// Beats per minute for `heart_rate`, metres since the previous sample
+    /// for `distance`. Not used for `gps`.
+    value: Option<f64>,
+    /// GPS latitude in degrees. `gps` only, together with `lng` and `quality`.
+    lat: Option<f64>,
+    lng: Option<f64>,
+    /// Connect IQ position quality, 0 (not available) to 4 (good).
+    quality: Option<u8>,
 }
 
 /// A batch of wearable-metric samples to append for the calling device's own
@@ -2776,6 +2783,22 @@ struct PlayerWearableStats {
     avg_heart_rate_bpm: Option<u32>,
     /// Distance travelled during the match, in metres.
     distance_m: Option<f64>,
+    /// Whether this player's GPS fixes are good enough to draw a heat map:
+    /// enough fixes, and most of them at Connect IQ's top quality band.
+    gps_heat_map_available: bool,
+}
+
+#[derive(Object)]
+struct GpsFix {
+    lat: f64,
+    lng: f64,
+}
+
+#[derive(Object)]
+struct GpsTrack {
+    /// False when the player has no GPS track good enough for a heat map.
+    available: bool,
+    fixes: Vec<GpsFix>,
 }
 
 #[derive(Object)]
@@ -7966,12 +7989,13 @@ impl Api {
             .await?;
         let input = input.0;
 
-        // Only `heart_rate` is understood today — the key/DAO layer already
-        // accept any metric string (see `Sk::MetricBatch`'s doc comment), so
-        // widening this is just adding another arm here, not new plumbing.
+        // The key/DAO layer accepts any metric string (see
+        // `Sk::MetricBatch`); each metric here needs its sample shape
+        // validated.
         if ![
             dao::metrics::METRIC_HEART_RATE,
             dao::metrics::METRIC_DISTANCE,
+            dao::metrics::METRIC_GPS,
         ]
         .contains(&metric.as_str())
         {
@@ -8021,8 +8045,33 @@ impl Api {
             .map(|smp| dao::metrics::NewMetricSample {
                 offset_s: smp.offset_s,
                 value: smp.value,
+                position: match (smp.lat, smp.lng, smp.quality) {
+                    (Some(lat), Some(lng), Some(quality)) => {
+                        Some(dao::records::PositionRecord { lat, lng, quality })
+                    }
+                    _ => None,
+                },
             })
             .collect();
+        let well_formed = samples.iter().all(|smp| {
+            if metric == dao::metrics::METRIC_GPS {
+                smp.value.is_none()
+                    && smp.position.is_some_and(|p| {
+                        (-90.0..=90.0).contains(&p.lat)
+                            && (-180.0..=180.0).contains(&p.lng)
+                            && p.quality <= 4
+                    })
+            } else {
+                smp.value.is_some_and(f64::is_finite) && smp.position.is_none()
+            }
+        });
+        if !well_formed {
+            return Ok(AppendMetricBatchResponse::ValidationError(Json(
+                ErrorMessage {
+                    message: format!("samples do not match the shape of metric `{metric}`"),
+                },
+            )));
+        }
 
         dao.append_metric_batch(
             &match_id,
@@ -8060,9 +8109,54 @@ impl Api {
                     .filter(|h| h.sample_count > 0)
                     .map(|h| (h.sum_bpm as f64 / h.sample_count as f64).round() as u32),
                 distance_m: w.distance_m,
+                gps_heat_map_available: w.gps.is_some_and(|g| g.supports_heat_map()),
             })
             .collect();
         Ok(Json(MatchWearableStats { players }))
+    }
+
+    /// A player's good-quality GPS fixes for a match, oldest first, for
+    /// drawing a heat map. Empty unless the player's track as a whole is good
+    /// enough (see `GpsContributionRecord::supports_heat_map`).
+    #[oai(path = "/matches/:match_id/players/:user_id/gps-track", method = "get")]
+    async fn get_player_gps_track(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(_jwt_data): AuthSchema,
+        Path(match_id): Path<String>,
+        Path(user_id): Path<String>,
+    ) -> Result<Json<GpsTrack>> {
+        let summaries = dao
+            .list_wearable_summaries(&match_id)
+            .await
+            .map_err(dao_internal)?;
+        let eligible = summaries
+            .iter()
+            .any(|w| w.user_id == user_id && w.gps.is_some_and(|g| g.supports_heat_map()));
+        if !eligible {
+            return Ok(Json(GpsTrack {
+                available: false,
+                fixes: vec![],
+            }));
+        }
+        let batches = dao
+            .list_metric_batches(&match_id, dao::metrics::METRIC_GPS, &user_id)
+            .await
+            .map_err(dao_internal)?;
+        let fixes = batches
+            .into_iter()
+            .flat_map(|b| b.samples)
+            .filter_map(|smp| smp.position)
+            .filter(|p| p.quality >= dao::metrics::GPS_QUALITY_GOOD)
+            .map(|p| GpsFix {
+                lat: p.lat,
+                lng: p.lng,
+            })
+            .collect();
+        Ok(Json(GpsTrack {
+            available: true,
+            fixes,
+        }))
     }
 
     /// The incremental fast path for an append, either sport: applies just

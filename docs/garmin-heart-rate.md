@@ -113,3 +113,19 @@ each player whose watch recorded any.
 
 Batches are idempotent: the raw put is conditional on the item not existing,
 so a resent batch (same `started_at`) does not add to the summaries twice.
+
+## GPS
+
+`gps` batches carry a position per sample (`lat`, `lng`, `quality`) instead
+of a scalar. Connect IQ reports `Position.Info.accuracy` as a quality band
+(0 not available to 4 good), not an error in metres, so quality is what is
+stored and gated on. `StatContributionRecord.gps` keeps `fix_count` and
+`good_count`.
+
+A heat map is offered only when a player has at least 60 fixes and at least
+80% of them are good (`GpsContributionRecord::supports_heat_map`). The flag is
+`gps_heat_map_available` on `GET /matches/:id/wearable-stats`, and
+`GET /matches/:id/players/:user_id/gps-track` returns the good fixes (empty
+and `available: false` otherwise). Good quality is typically a few metres in
+open sky, fine for a full pitch and blurry on a small one; if small pitches
+need a stricter gate, pitch size will have to be known.

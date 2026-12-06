@@ -136,6 +136,7 @@ impl Dao {
         // rather than left to default back to `None` on every reconcile.
         let stored_heart_rate = stored.as_ref().and_then(|c| c.heart_rate);
         let stored_distance_m = stored.as_ref().and_then(|c| c.distance_m);
+        let stored_gps = stored.as_ref().and_then(|c| c.gps);
 
         let desired_record = StatContributionRecord {
             match_type: sport.to_string(),
@@ -146,6 +147,7 @@ impl Dao {
             counters: desired.counters.clone(),
             heart_rate: stored_heart_rate,
             distance_m: stored_distance_m,
+            gps: stored_gps,
         };
 
         // A missing contribution is effectively zero in the desired sport, so a
@@ -181,7 +183,10 @@ impl Dao {
         //    for everyone) that gets reconciled by an unrelated like/comment
         //    event while a watch is mid-match. Deleting here would silently
         //    wipe out heart-rate data that's still accumulating.
-        if desired_record.played == 0 && stored_heart_rate.is_none() && stored_distance_m.is_none()
+        if desired_record.played == 0
+            && stored_heart_rate.is_none()
+            && stored_distance_m.is_none()
+            && stored_gps.is_none()
         {
             let mut b = Delete::builder()
                 .table_name(self.table())

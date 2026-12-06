@@ -18,7 +18,8 @@ use super::is_update_conditional_failure;
 use super::item::{ATTR_PK, ATTR_SK, from_item, item_sk, s, to_item};
 use super::keys::{Pk, Sk};
 use super::records::{
-    HeartRateContributionRecord, MetricBatchRecord, MetricSampleRecord, StatContributionRecord,
+    GpsContributionRecord, HeartRateContributionRecord, MetricBatchRecord, MetricSampleRecord,
+    PositionRecord, StatContributionRecord,
 };
 
 /// Type tag for a raw metric-batch item.
@@ -33,12 +34,33 @@ pub const METRIC_HEART_RATE: &str = "heart_rate";
 /// previous sample. Folded into `StatContributionRecord::distance_m`.
 pub const METRIC_DISTANCE: &str = "distance";
 
+/// GPS fixes: each sample carries a `position`. Folded into
+/// `StatContributionRecord::gps` as fix counts.
+pub const METRIC_GPS: &str = "gps";
+
 /// One sample to append, as the caller supplies it.
 #[derive(Debug, Clone, Copy)]
 pub struct NewMetricSample {
     /// Seconds after the batch's `started_at`.
     pub offset_s: i64,
-    pub value: f64,
+    pub value: Option<f64>,
+    pub position: Option<PositionRecord>,
+}
+
+/// A GPS fix counts as good at Connect IQ's top quality band.
+pub const GPS_QUALITY_GOOD: u8 = 4;
+
+/// A heat map needs at least this many fixes (5 minutes at one per 5s) and
+/// at least this share of them good quality; fewer or noisier tracks are too
+/// blurry to say anything about where a player was.
+pub const HEAT_MAP_MIN_FIXES: u64 = 60;
+pub const HEAT_MAP_MIN_GOOD_SHARE: f64 = 0.8;
+
+impl GpsContributionRecord {
+    pub fn supports_heat_map(&self) -> bool {
+        self.fix_count >= HEAT_MAP_MIN_FIXES
+            && self.good_count as f64 >= HEAT_MAP_MIN_GOOD_SHARE * self.fix_count as f64
+    }
 }
 
 /// One player's wearable-derived figures for a match.
@@ -47,6 +69,7 @@ pub struct WearableSummary {
     pub user_id: String,
     pub heart_rate: Option<HeartRateContributionRecord>,
     pub distance_m: Option<f64>,
+    pub gps: Option<GpsContributionRecord>,
 }
 
 impl Dao {
@@ -90,6 +113,7 @@ impl Dao {
                 .map(|smp| MetricSampleRecord {
                     offset_s: smp.offset_s,
                     value: smp.value,
+                    position: smp.position,
                 })
                 .collect(),
             recorded_at: recorded_at.to_string(),
@@ -130,6 +154,7 @@ impl Dao {
                 self.apply_distance_batch(match_id, user_id, samples)
                     .await?
             }
+            METRIC_GPS => self.apply_gps_batch(match_id, user_id, samples).await?,
             _ => {}
         }
         Ok(())
@@ -159,13 +184,14 @@ impl Dao {
         let sk = s(Sk::StatContribution(user_id.into()).to_string());
 
         let count = samples.len() as u64;
-        let sum: f64 = samples.iter().map(|smp| smp.value).sum();
+        let sum: f64 = samples.iter().filter_map(|smp| smp.value).sum();
         // Samples are bpm, always >= 0, so truncating towards zero is exact
         // for any realistic value and matches `max_bpm`'s `u32` storage.
         let sum_bpm = sum.round() as u64;
         let batch_max = samples
             .iter()
-            .map(|smp| smp.value.round() as u32)
+            .filter_map(|smp| smp.value)
+            .map(|v| v.round() as u32)
             .max()
             .unwrap_or(0);
 
@@ -227,7 +253,11 @@ impl Dao {
         user_id: &str,
         samples: &[NewMetricSample],
     ) -> DaoResult<()> {
-        let metres: f64 = samples.iter().map(|smp| smp.value.max(0.0)).sum();
+        let metres: f64 = samples
+            .iter()
+            .filter_map(|smp| smp.value)
+            .map(|v| v.max(0.0))
+            .sum();
         self.client
             .update_item()
             .table_name(self.table())
@@ -235,6 +265,51 @@ impl Dao {
             .key(ATTR_SK, s(Sk::StatContribution(user_id.into()).to_string()))
             .update_expression("ADD distance_m :m")
             .expression_attribute_values(":m", AttributeValue::N(metres.to_string()))
+            .send()
+            .await
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Add one batch's fix counts to this player's running GPS summary.
+    async fn apply_gps_batch(
+        &self,
+        match_id: &str,
+        user_id: &str,
+        samples: &[NewMetricSample],
+    ) -> DaoResult<()> {
+        let pk = s(Pk::Match(match_id.into()).to_string());
+        let sk = s(Sk::StatContribution(user_id.into()).to_string());
+        let fixes = samples.iter().filter_map(|smp| smp.position).count();
+        let good = samples
+            .iter()
+            .filter_map(|smp| smp.position)
+            .filter(|p| p.quality >= GPS_QUALITY_GOOD)
+            .count();
+        let zeroed = AttributeValue::M(
+            ["fix_count", "good_count"]
+                .into_iter()
+                .map(|k| (k.to_string(), AttributeValue::N("0".to_string())))
+                .collect(),
+        );
+        self.client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, pk.clone())
+            .key(ATTR_SK, sk.clone())
+            .update_expression("SET gps = if_not_exists(gps, :zeroed)")
+            .expression_attribute_values(":zeroed", zeroed)
+            .send()
+            .await
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+        self.client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, pk)
+            .key(ATTR_SK, sk)
+            .update_expression("ADD gps.fix_count :fixes, gps.good_count :good")
+            .expression_attribute_values(":fixes", AttributeValue::N(fixes.to_string()))
+            .expression_attribute_values(":good", AttributeValue::N(good.to_string()))
             .send()
             .await
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
@@ -263,11 +338,12 @@ impl Dao {
                 continue;
             };
             let rec: StatContributionRecord = from_item(item)?;
-            if rec.heart_rate.is_some() || rec.distance_m.is_some() {
+            if rec.heart_rate.is_some() || rec.distance_m.is_some() || rec.gps.is_some() {
                 summaries.push(WearableSummary {
                     user_id,
                     heart_rate: rec.heart_rate,
                     distance_m: rec.distance_m,
+                    gps: rec.gps,
                 });
             }
         }
@@ -321,6 +397,18 @@ mod tests {
         // tags in this DAO are relied on by debugging/ops queries.
         assert_eq!(TYPE_METRIC_BATCH, "metric_batch");
         assert_eq!(METRIC_HEART_RATE, "heart_rate");
+    }
+
+    #[test]
+    fn heat_map_needs_enough_good_fixes() {
+        let g = |fix_count, good_count| GpsContributionRecord {
+            fix_count,
+            good_count,
+        };
+        assert!(g(100, 80).supports_heat_map());
+        assert!(!g(100, 79).supports_heat_map());
+        assert!(!g(59, 59).supports_heat_map());
+        assert!(!g(0, 0).supports_heat_map());
     }
 }
 

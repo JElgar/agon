@@ -2747,19 +2747,35 @@ enum AppendLiveEventsResponse {
 /// DynamoDB's 400 KB item limit, and covers 40 minutes of 5s samples.
 const MAX_METRIC_SAMPLES_PER_BATCH: usize = 500;
 
-/// One wearable-metric sample to append, `offset_s` seconds after the
-/// batch's `started_at`.
+/// A reading of a scalar metric: beats per minute for `heart_rate`, metres
+/// covered since the previous sample for `distance`.
 #[derive(Object)]
-struct MetricSampleInput {
+struct ScalarSampleInput {
+    /// Seconds after the batch's `started_at`.
     offset_s: i64,
-    /// Beats per minute for `heart_rate`, metres since the previous sample
-    /// for `distance`. Not used for `gps`.
-    value: Option<f64>,
-    /// GPS latitude in degrees. `gps` only, together with `lng` and `quality`.
-    lat: Option<f64>,
-    lng: Option<f64>,
+    value: f64,
+}
+
+/// A GPS fix, for the `gps` metric.
+#[derive(Object)]
+struct PositionSampleInput {
+    /// Seconds after the batch's `started_at`.
+    offset_s: i64,
+    /// Degrees.
+    lat: f64,
+    lng: f64,
     /// Connect IQ position quality, 0 (not available) to 4 (good).
-    quality: Option<u8>,
+    quality: u8,
+}
+
+/// One wearable-metric sample to append.
+#[derive(Union)]
+#[oai(one_of, discriminator_name = "type")]
+enum MetricSampleInput {
+    #[oai(mapping = "scalar")]
+    Scalar(ScalarSampleInput),
+    #[oai(mapping = "position")]
+    Position(PositionSampleInput),
 }
 
 /// A batch of wearable-metric samples to append for the calling device's own
@@ -8038,30 +8054,31 @@ impl Api {
             .started_at
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let recorded_at = now_iso();
-        let samples: Vec<dao::metrics::NewMetricSample> = input
+        let samples: Vec<dao::records::MetricSampleRecord> = input
             .samples
             .iter()
-            .map(|smp| dao::metrics::NewMetricSample {
-                offset_s: smp.offset_s,
-                value: smp.value,
-                position: match (smp.lat, smp.lng, smp.quality) {
-                    (Some(lat), Some(lng), Some(quality)) => {
-                        Some(dao::records::PositionRecord { lat, lng, quality })
-                    }
-                    _ => None,
+            .map(|smp| match smp {
+                MetricSampleInput::Scalar(s) => dao::records::MetricSampleRecord::Scalar {
+                    offset_s: s.offset_s,
+                    value: s.value,
+                },
+                MetricSampleInput::Position(p) => dao::records::MetricSampleRecord::Position {
+                    offset_s: p.offset_s,
+                    lat: p.lat,
+                    lng: p.lng,
+                    quality: p.quality,
                 },
             })
             .collect();
         let well_formed = samples.iter().all(|smp| {
             if metric == dao::metrics::METRIC_GPS {
-                smp.value.is_none()
-                    && smp.position.is_some_and(|p| {
-                        (-90.0..=90.0).contains(&p.lat)
-                            && (-180.0..=180.0).contains(&p.lng)
-                            && p.quality <= 4
-                    })
+                smp.position().is_some_and(|p| {
+                    (-90.0..=90.0).contains(&p.lat)
+                        && (-180.0..=180.0).contains(&p.lng)
+                        && p.quality <= 4
+                })
             } else {
-                smp.value.is_some_and(f64::is_finite) && smp.position.is_none()
+                smp.scalar().is_some_and(f64::is_finite)
             }
         });
         if !well_formed {
@@ -8145,7 +8162,7 @@ impl Api {
         let fixes = batches
             .into_iter()
             .flat_map(|b| b.samples)
-            .filter_map(|smp| smp.position)
+            .filter_map(|smp| smp.position())
             .filter(|p| p.quality >= dao::metrics::GPS_QUALITY_GOOD)
             .map(|p| GpsFix {
                 lat: p.lat,

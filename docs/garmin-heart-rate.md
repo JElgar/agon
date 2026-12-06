@@ -129,3 +129,10 @@ A heat map is offered only when a player has at least 60 fixes and at least
 and `available: false` otherwise). Good quality is typically a few metres in
 open sky, fine for a full pitch and blurry on a small one; if small pitches
 need a stricter gate, pitch size will have to be known.
+
+## Sample shapes
+
+A sample is one of two shapes, discriminated by `type`: `scalar`
+(`{type, offset_s, value}`, for `heart_rate` and `distance`) or `position`
+(`{type, offset_s, lat, lng, quality}`, for `gps`). The endpoint rejects a
+batch whose samples don't match the metric in the path.

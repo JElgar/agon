@@ -1432,22 +1432,50 @@ pub struct LiveEventRecord {
 }
 
 /// One wearable-metric sample within a batch, `offset_s` seconds after the
-/// batch's `started_at`. Scalar metrics (`heart_rate` in bpm, `distance` in
-/// metres) set `value`; `gps` sets `position`. Exactly one is set, which the
-/// API enforces per metric.
+/// batch's `started_at`. `heart_rate` (bpm) and `distance` (metres since the
+/// previous sample) are scalars; `gps` is a position.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
-pub struct MetricSampleRecord {
-    pub offset_s: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub value: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub position: Option<PositionRecord>,
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MetricSampleRecord {
+    Scalar {
+        offset_s: i64,
+        value: f64,
+    },
+    /// One GPS fix. `quality` is Connect IQ's `Position.Info.accuracy` enum
+    /// (0 not available, 1 last known, 2 poor, 3 usable, 4 good) — the watch
+    /// reports a quality band, not an error radius in metres.
+    Position {
+        offset_s: i64,
+        lat: f64,
+        lng: f64,
+        quality: u8,
+    },
 }
 
-/// One GPS fix. `quality` is Connect IQ's `Position.Info.accuracy` enum
-/// (0 not available, 1 last known, 2 poor, 3 usable, 4 good) — the watch
-/// reports a quality band, not an error radius in metres.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+impl MetricSampleRecord {
+    pub fn scalar(&self) -> Option<f64> {
+        match self {
+            MetricSampleRecord::Scalar { value, .. } => Some(*value),
+            MetricSampleRecord::Position { .. } => None,
+        }
+    }
+
+    pub fn position(&self) -> Option<PositionRecord> {
+        match self {
+            MetricSampleRecord::Position {
+                lat, lng, quality, ..
+            } => Some(PositionRecord {
+                lat: *lat,
+                lng: *lng,
+                quality: *quality,
+            }),
+            MetricSampleRecord::Scalar { .. } => None,
+        }
+    }
+}
+
+/// A GPS fix, without its time offset.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PositionRecord {
     pub lat: f64,
     pub lng: f64,
@@ -2622,6 +2650,26 @@ mod tests {
         ];
         for (what, changed) in changes {
             assert!(!base.has_same_effect_as(&changed), "{what}");
+        }
+    }
+
+    #[test]
+    fn metric_samples_roundtrip_through_dynamo() {
+        for sample in [
+            MetricSampleRecord::Scalar {
+                offset_s: 5,
+                value: 142.0,
+            },
+            MetricSampleRecord::Position {
+                offset_s: 10,
+                lat: 51.5,
+                lng: -0.12,
+                quality: 4,
+            },
+        ] {
+            let item: HashMap<String, AttributeValue> = serde_dynamo::to_item(sample).unwrap();
+            let back: MetricSampleRecord = serde_dynamo::from_item(item).unwrap();
+            assert_eq!(back, sample);
         }
     }
 }

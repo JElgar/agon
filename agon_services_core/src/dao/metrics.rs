@@ -19,7 +19,7 @@ use super::item::{ATTR_PK, ATTR_SK, from_item, item_sk, s, to_item};
 use super::keys::{Pk, Sk};
 use super::records::{
     GpsContributionRecord, HeartRateContributionRecord, MetricBatchRecord, MetricSampleRecord,
-    PositionRecord, StatContributionRecord,
+    StatContributionRecord,
 };
 
 /// Type tag for a raw metric-batch item.
@@ -37,15 +37,6 @@ pub const METRIC_DISTANCE: &str = "distance";
 /// GPS fixes: each sample carries a `position`. Folded into
 /// `StatContributionRecord::gps` as fix counts.
 pub const METRIC_GPS: &str = "gps";
-
-/// One sample to append, as the caller supplies it.
-#[derive(Debug, Clone, Copy)]
-pub struct NewMetricSample {
-    /// Seconds after the batch's `started_at`.
-    pub offset_s: i64,
-    pub value: Option<f64>,
-    pub position: Option<PositionRecord>,
-}
 
 /// A GPS fix counts as good at Connect IQ's top quality band.
 pub const GPS_QUALITY_GOOD: u8 = 4;
@@ -97,7 +88,7 @@ impl Dao {
         metric: &str,
         user_id: &str,
         started_at: &str,
-        samples: &[NewMetricSample],
+        samples: &[MetricSampleRecord],
         recorded_at: &str,
     ) -> DaoResult<()> {
         if samples.is_empty() {
@@ -108,14 +99,7 @@ impl Dao {
             metric: metric.to_string(),
             user_id: user_id.to_string(),
             started_at: started_at.to_string(),
-            samples: samples
-                .iter()
-                .map(|smp| MetricSampleRecord {
-                    offset_s: smp.offset_s,
-                    value: smp.value,
-                    position: smp.position,
-                })
-                .collect(),
+            samples: samples.to_vec(),
             recorded_at: recorded_at.to_string(),
         };
         let item = to_item(
@@ -178,19 +162,19 @@ impl Dao {
         &self,
         match_id: &str,
         user_id: &str,
-        samples: &[NewMetricSample],
+        samples: &[MetricSampleRecord],
     ) -> DaoResult<()> {
         let pk = s(Pk::Match(match_id.into()).to_string());
         let sk = s(Sk::StatContribution(user_id.into()).to_string());
 
         let count = samples.len() as u64;
-        let sum: f64 = samples.iter().filter_map(|smp| smp.value).sum();
+        let sum: f64 = samples.iter().filter_map(|smp| smp.scalar()).sum();
         // Samples are bpm, always >= 0, so truncating towards zero is exact
         // for any realistic value and matches `max_bpm`'s `u32` storage.
         let sum_bpm = sum.round() as u64;
         let batch_max = samples
             .iter()
-            .filter_map(|smp| smp.value)
+            .filter_map(|smp| smp.scalar())
             .map(|v| v.round() as u32)
             .max()
             .unwrap_or(0);
@@ -251,11 +235,11 @@ impl Dao {
         &self,
         match_id: &str,
         user_id: &str,
-        samples: &[NewMetricSample],
+        samples: &[MetricSampleRecord],
     ) -> DaoResult<()> {
         let metres: f64 = samples
             .iter()
-            .filter_map(|smp| smp.value)
+            .filter_map(|smp| smp.scalar())
             .map(|v| v.max(0.0))
             .sum();
         self.client
@@ -276,14 +260,14 @@ impl Dao {
         &self,
         match_id: &str,
         user_id: &str,
-        samples: &[NewMetricSample],
+        samples: &[MetricSampleRecord],
     ) -> DaoResult<()> {
         let pk = s(Pk::Match(match_id.into()).to_string());
         let sk = s(Sk::StatContribution(user_id.into()).to_string());
-        let fixes = samples.iter().filter_map(|smp| smp.position).count();
+        let fixes = samples.iter().filter_map(|smp| smp.position()).count();
         let good = samples
             .iter()
-            .filter_map(|smp| smp.position)
+            .filter_map(|smp| smp.position())
             .filter(|p| p.quality >= GPS_QUALITY_GOOD)
             .count();
         let zeroed = AttributeValue::M(
@@ -386,6 +370,17 @@ impl Dao {
     }
 }
 
+fn is_put_conditional_failure(
+    err: &aws_sdk_dynamodb::error::SdkError<aws_sdk_dynamodb::operation::put_item::PutItemError>,
+) -> bool {
+    use aws_sdk_dynamodb::{error::SdkError, operation::put_item::PutItemError};
+    matches!(
+        err,
+        SdkError::ServiceError(se)
+            if matches!(se.err(), PutItemError::ConditionalCheckFailedException(_))
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -410,15 +405,4 @@ mod tests {
         assert!(!g(59, 59).supports_heat_map());
         assert!(!g(0, 0).supports_heat_map());
     }
-}
-
-fn is_put_conditional_failure(
-    err: &aws_sdk_dynamodb::error::SdkError<aws_sdk_dynamodb::operation::put_item::PutItemError>,
-) -> bool {
-    use aws_sdk_dynamodb::{error::SdkError, operation::put_item::PutItemError};
-    matches!(
-        err,
-        SdkError::ServiceError(se)
-            if matches!(se.err(), PutItemError::ConditionalCheckFailedException(_))
-    )
 }

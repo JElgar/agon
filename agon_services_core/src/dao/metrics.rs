@@ -341,24 +341,6 @@ impl Dao {
         }
         Ok(batches)
     }
-
-    /// One player's GPS fixes for a match, oldest first.
-    pub async fn list_gps_fixes(
-        &self,
-        match_id: &str,
-        user_id: &str,
-    ) -> DaoResult<Vec<GpsSampleRecord>> {
-        let mut fixes = Vec::new();
-        for batch in self
-            .list_metric_batches(match_id, user_id, Metric::Gps)
-            .await?
-        {
-            if let MetricSamplesRecord::Gps(samples) = batch.samples {
-                fixes.extend(samples);
-            }
-        }
-        Ok(fixes)
-    }
 }
 
 fn is_put_conditional_failure(

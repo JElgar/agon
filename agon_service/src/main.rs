@@ -2838,25 +2838,52 @@ struct DistancePoint {
     metres: f64,
 }
 
-/// A player's heart rate and distance over a match, oldest first, for
-/// plotting.
 #[derive(Object)]
-struct PlayerMetricSeries {
-    heart_rate: Vec<HeartRatePoint>,
-    distance: Vec<DistancePoint>,
-}
-
-#[derive(Object)]
-struct GpsFix {
+struct GpsPoint {
+    at: chrono::DateTime<chrono::Utc>,
     lat: f64,
     lng: f64,
 }
 
+/// Which wearable metric to read.
+#[derive(Enum, Clone, Copy)]
+#[oai(rename_all = "snake_case")]
+enum MetricKind {
+    HeartRate,
+    Distance,
+    Gps,
+}
+
 #[derive(Object)]
-struct GpsTrack {
-    /// False when the player has no GPS track good enough for a heat map.
+struct HeartRateSeries {
+    points: Vec<HeartRatePoint>,
+}
+
+#[derive(Object)]
+struct DistanceSeries {
+    points: Vec<DistancePoint>,
+}
+
+#[derive(Object)]
+struct GpsSeries {
+    /// False when the player's GPS track isn't good enough for a heat map
+    /// (see `GpsContributionRecord::supports_heat_map`); `points` is then
+    /// empty.
     available: bool,
-    fixes: Vec<GpsFix>,
+    /// Good-quality fixes only.
+    points: Vec<GpsPoint>,
+}
+
+/// One player's readings of one metric over a match, oldest first.
+#[derive(Union)]
+#[oai(one_of, discriminator_name = "metric")]
+enum PlayerMetricSeries {
+    #[oai(mapping = "heart_rate")]
+    HeartRate(HeartRateSeries),
+    #[oai(mapping = "distance")]
+    Distance(DistanceSeries),
+    #[oai(mapping = "gps")]
+    Gps(GpsSeries),
 }
 
 #[derive(Object)]
@@ -8170,8 +8197,10 @@ impl Api {
         Ok(Json(MatchWearableStats { players }))
     }
 
-    /// A player's heart-rate and distance readings for a match, each with its
-    /// own timestamp.
+    /// One player's readings of a single metric for a match, each point with
+    /// its own timestamp, for plotting. Ask for one metric at a time.
+    /// `gps` is empty (`available: false`) unless the player's whole track is
+    /// good enough for a heat map.
     #[oai(path = "/matches/:match_id/players/:user_id/metrics", method = "get")]
     async fn get_player_metric_series(
         &self,
@@ -8179,6 +8208,7 @@ impl Api {
         AuthSchema(_jwt_data): AuthSchema,
         Path(match_id): Path<String>,
         Path(user_id): Path<String>,
+        Query(metric): Query<MetricKind>,
     ) -> Result<Json<PlayerMetricSeries>> {
         let at = |started_at: &str, offset_s: i64| -> Result<chrono::DateTime<chrono::Utc>> {
             let start = chrono::DateTime::parse_from_rfc3339(started_at)
@@ -8186,80 +8216,76 @@ impl Api {
             Ok(start.with_timezone(&chrono::Utc) + chrono::Duration::seconds(offset_s))
         };
 
-        let mut heart_rate = Vec::new();
-        for batch in dao
-            .list_metric_batches(&match_id, &user_id, dao::keys::Metric::HeartRate)
-            .await
-            .map_err(dao_internal)?
-        {
-            if let dao::records::MetricSamplesRecord::HeartRate(samples) = batch.samples {
-                for s in samples {
-                    heart_rate.push(HeartRatePoint {
-                        at: at(&batch.started_at, s.offset_s)?,
-                        bpm: s.bpm,
-                    });
-                }
+        let key = match metric {
+            MetricKind::HeartRate => dao::keys::Metric::HeartRate,
+            MetricKind::Distance => dao::keys::Metric::Distance,
+            MetricKind::Gps => dao::keys::Metric::Gps,
+        };
+        if matches!(metric, MetricKind::Gps) {
+            let eligible = dao
+                .list_wearable_summaries(&match_id)
+                .await
+                .map_err(dao_internal)?
+                .iter()
+                .any(|w| w.user_id == user_id && w.gps.is_some_and(|g| g.supports_heat_map()));
+            if !eligible {
+                return Ok(Json(PlayerMetricSeries::Gps(GpsSeries {
+                    available: false,
+                    points: vec![],
+                })));
             }
         }
-        let mut distance = Vec::new();
-        for batch in dao
-            .list_metric_batches(&match_id, &user_id, dao::keys::Metric::Distance)
-            .await
-            .map_err(dao_internal)?
-        {
-            if let dao::records::MetricSamplesRecord::Distance(samples) = batch.samples {
-                for s in samples {
-                    distance.push(DistancePoint {
-                        at: at(&batch.started_at, s.offset_s)?,
-                        metres: s.metres,
-                    });
-                }
-            }
-        }
-        Ok(Json(PlayerMetricSeries {
-            heart_rate,
-            distance,
-        }))
-    }
 
-    /// A player's good-quality GPS fixes for a match, oldest first, for
-    /// drawing a heat map. Empty unless the player's track as a whole is good
-    /// enough (see `GpsContributionRecord::supports_heat_map`).
-    #[oai(path = "/matches/:match_id/players/:user_id/gps-track", method = "get")]
-    async fn get_player_gps_track(
-        &self,
-        Data(dao): Data<&dao::Dao>,
-        AuthSchema(_jwt_data): AuthSchema,
-        Path(match_id): Path<String>,
-        Path(user_id): Path<String>,
-    ) -> Result<Json<GpsTrack>> {
-        let summaries = dao
-            .list_wearable_summaries(&match_id)
+        let batches = dao
+            .list_metric_batches(&match_id, &user_id, key)
             .await
             .map_err(dao_internal)?;
-        let eligible = summaries
-            .iter()
-            .any(|w| w.user_id == user_id && w.gps.is_some_and(|g| g.supports_heat_map()));
-        if !eligible {
-            return Ok(Json(GpsTrack {
-                available: false,
-                fixes: vec![],
-            }));
+        let mut heart_rate = Vec::new();
+        let mut distance = Vec::new();
+        let mut gps = Vec::new();
+        for batch in batches {
+            match batch.samples {
+                dao::records::MetricSamplesRecord::HeartRate(samples) => {
+                    for s in samples {
+                        heart_rate.push(HeartRatePoint {
+                            at: at(&batch.started_at, s.offset_s)?,
+                            bpm: s.bpm,
+                        });
+                    }
+                }
+                dao::records::MetricSamplesRecord::Distance(samples) => {
+                    for s in samples {
+                        distance.push(DistancePoint {
+                            at: at(&batch.started_at, s.offset_s)?,
+                            metres: s.metres,
+                        });
+                    }
+                }
+                dao::records::MetricSamplesRecord::Gps(samples) => {
+                    for s in samples
+                        .into_iter()
+                        .filter(|s| s.quality >= dao::metrics::GPS_QUALITY_GOOD)
+                    {
+                        gps.push(GpsPoint {
+                            at: at(&batch.started_at, s.offset_s)?,
+                            lat: s.lat,
+                            lng: s.lng,
+                        });
+                    }
+                }
+            }
         }
-        let fixes = dao
-            .list_gps_fixes(&match_id, &user_id)
-            .await
-            .map_err(dao_internal)?
-            .into_iter()
-            .filter(|p| p.quality >= dao::metrics::GPS_QUALITY_GOOD)
-            .map(|p| GpsFix {
-                lat: p.lat,
-                lng: p.lng,
-            })
-            .collect();
-        Ok(Json(GpsTrack {
-            available: true,
-            fixes,
+        Ok(Json(match metric {
+            MetricKind::HeartRate => {
+                PlayerMetricSeries::HeartRate(HeartRateSeries { points: heart_rate })
+            }
+            MetricKind::Distance => {
+                PlayerMetricSeries::Distance(DistanceSeries { points: distance })
+            }
+            MetricKind::Gps => PlayerMetricSeries::Gps(GpsSeries {
+                available: true,
+                points: gps,
+            }),
         }))
     }
 

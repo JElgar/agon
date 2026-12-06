@@ -125,8 +125,8 @@ stored and gated on. `StatContributionRecord.gps` keeps `fix_count` and
 A heat map is offered only when a player has at least 60 fixes and at least
 80% of them are good (`GpsContributionRecord::supports_heat_map`). The flag is
 `gps_heat_map_available` on `GET /matches/:id/wearable-stats`, and
-`GET /matches/:id/players/:user_id/gps-track` returns the good fixes (empty
-and `available: false` otherwise). Good quality is typically a few metres in
+`GET /matches/:id/players/:user_id/metrics?metric=gps` returns the good fixes
+(empty and `available: false` otherwise). Good quality is typically a few metres in
 open sky, fine for a full pitch and blurry on a small one; if small pitches
 need a stricter gate, pitch size will have to be known.
 
@@ -141,6 +141,9 @@ new metric is a new variant on `MetricSamplesRecord` and the API union.
 
 ## Reading series for graphs
 
-`GET /matches/:match_id/players/:user_id/metrics` returns the player's
-`heart_rate` (`{at, bpm}`) and `distance` (`{at, metres}`) points oldest first,
-with absolute timestamps (the batch's `started_at` plus each sample's offset).
+`GET /matches/:match_id/players/:user_id/metrics?metric=heart_rate|distance|gps`
+returns one metric's points oldest first, each with an absolute timestamp (the
+batch's `started_at` plus the sample's offset). Heart rate points are
+`{at, bpm}`, distance `{at, metres}`, GPS `{at, lat, lng}`. For `gps`, only good
+quality fixes are returned, and `available: false` with no points when the
+track is not good enough for a heat map.

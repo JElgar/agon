@@ -1431,55 +1431,63 @@ pub struct LiveEventRecord {
     pub recorded_at: String,
 }
 
-/// One wearable-metric sample within a batch, `offset_s` seconds after the
-/// batch's `started_at`. `heart_rate` (bpm) and `distance` (metres since the
-/// previous sample) are scalars; `gps` is a position.
+/// One heart-rate reading, `offset_s` seconds after the batch's `started_at`.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum MetricSampleRecord {
-    Scalar {
-        offset_s: i64,
-        value: f64,
-    },
-    /// One GPS fix. `quality` is Connect IQ's `Position.Info.accuracy` enum
-    /// (0 not available, 1 last known, 2 poor, 3 usable, 4 good) — the watch
-    /// reports a quality band, not an error radius in metres.
-    Position {
-        offset_s: i64,
-        lat: f64,
-        lng: f64,
-        quality: u8,
-    },
+pub struct HeartRateSampleRecord {
+    pub offset_s: i64,
+    pub bpm: u32,
 }
 
-impl MetricSampleRecord {
-    pub fn scalar(&self) -> Option<f64> {
-        match self {
-            MetricSampleRecord::Scalar { value, .. } => Some(*value),
-            MetricSampleRecord::Position { .. } => None,
-        }
-    }
-
-    pub fn position(&self) -> Option<PositionRecord> {
-        match self {
-            MetricSampleRecord::Position {
-                lat, lng, quality, ..
-            } => Some(PositionRecord {
-                lat: *lat,
-                lng: *lng,
-                quality: *quality,
-            }),
-            MetricSampleRecord::Scalar { .. } => None,
-        }
-    }
+/// Metres covered since the previous distance sample.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct DistanceSampleRecord {
+    pub offset_s: i64,
+    pub metres: f64,
 }
 
-/// A GPS fix, without its time offset.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PositionRecord {
+/// One GPS fix. `quality` is Connect IQ's `Position.Info.accuracy` enum
+/// (0 not available, 1 last known, 2 poor, 3 usable, 4 good) — the watch
+/// reports a quality band, not an error radius in metres.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct GpsSampleRecord {
+    pub offset_s: i64,
     pub lat: f64,
     pub lng: f64,
     pub quality: u8,
+}
+
+/// The samples in one batch, one variant per metric. The variant is stored as
+/// `metric` (the same string that appears in the batch's sort key) next to
+/// `samples`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "metric", content = "samples", rename_all = "snake_case")]
+pub enum MetricSamplesRecord {
+    HeartRate(Vec<HeartRateSampleRecord>),
+    Distance(Vec<DistanceSampleRecord>),
+    Gps(Vec<GpsSampleRecord>),
+}
+
+impl MetricSamplesRecord {
+    /// The metric segment of this batch's sort key.
+    pub fn metric(&self) -> &'static str {
+        match self {
+            MetricSamplesRecord::HeartRate(_) => "heart_rate",
+            MetricSamplesRecord::Distance(_) => "distance",
+            MetricSamplesRecord::Gps(_) => "gps",
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        match self {
+            MetricSamplesRecord::HeartRate(v) => v.len(),
+            MetricSamplesRecord::Distance(v) => v.len(),
+            MetricSamplesRecord::Gps(v) => v.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// `MATCH#<mid>` / `METRIC#<metric>#<userId>#<startedAt>` — a batch of raw
@@ -1491,10 +1499,10 @@ pub struct PositionRecord {
 /// no shared sequence counter to gate on.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MetricBatchRecord {
-    pub metric: String,
     pub user_id: String,
     pub started_at: String,
-    pub samples: Vec<MetricSampleRecord>,
+    #[serde(flatten)]
+    pub samples: MetricSamplesRecord,
     /// When the server received/persisted the batch.
     pub recorded_at: String,
 }
@@ -2654,22 +2662,32 @@ mod tests {
     }
 
     #[test]
-    fn metric_samples_roundtrip_through_dynamo() {
-        for sample in [
-            MetricSampleRecord::Scalar {
+    fn metric_batches_roundtrip_through_dynamo() {
+        for samples in [
+            MetricSamplesRecord::HeartRate(vec![HeartRateSampleRecord {
                 offset_s: 5,
-                value: 142.0,
-            },
-            MetricSampleRecord::Position {
+                bpm: 142,
+            }]),
+            MetricSamplesRecord::Distance(vec![DistanceSampleRecord {
+                offset_s: 5,
+                metres: 12.5,
+            }]),
+            MetricSamplesRecord::Gps(vec![GpsSampleRecord {
                 offset_s: 10,
                 lat: 51.5,
                 lng: -0.12,
                 quality: 4,
-            },
+            }]),
         ] {
-            let item: HashMap<String, AttributeValue> = serde_dynamo::to_item(sample).unwrap();
-            let back: MetricSampleRecord = serde_dynamo::from_item(item).unwrap();
-            assert_eq!(back, sample);
+            let batch = MetricBatchRecord {
+                user_id: "u1".into(),
+                started_at: "2026-06-01T10:00:00.000Z".into(),
+                samples,
+                recorded_at: "2026-06-01T10:00:30.000Z".into(),
+            };
+            let item: HashMap<String, AttributeValue> = serde_dynamo::to_item(&batch).unwrap();
+            let back: MetricBatchRecord = serde_dynamo::from_item(item).unwrap();
+            assert_eq!(back, batch);
         }
     }
 }

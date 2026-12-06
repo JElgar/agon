@@ -18,25 +18,12 @@ use super::is_update_conditional_failure;
 use super::item::{ATTR_PK, ATTR_SK, from_item, item_sk, s, to_item};
 use super::keys::{Pk, Sk};
 use super::records::{
-    GpsContributionRecord, HeartRateContributionRecord, MetricBatchRecord, MetricSampleRecord,
-    StatContributionRecord,
+    DistanceSampleRecord, GpsContributionRecord, GpsSampleRecord, HeartRateContributionRecord,
+    HeartRateSampleRecord, MetricBatchRecord, MetricSamplesRecord, StatContributionRecord,
 };
 
 /// Type tag for a raw metric-batch item.
 pub const TYPE_METRIC_BATCH: &str = "metric_batch";
-
-/// The one metric name this DAO currently folds into a derived summary
-/// (`StatContributionRecord::heart_rate`). Any other `metric` value is still
-/// accepted and stored as a raw batch — it just has no derived summary yet.
-pub const METRIC_HEART_RATE: &str = "heart_rate";
-
-/// Distance travelled: each sample's value is the metres covered since the
-/// previous sample. Folded into `StatContributionRecord::distance_m`.
-pub const METRIC_DISTANCE: &str = "distance";
-
-/// GPS fixes: each sample carries a `position`. Folded into
-/// `StatContributionRecord::gps` as fix counts.
-pub const METRIC_GPS: &str = "gps";
 
 /// A GPS fix counts as good at Connect IQ's top quality band.
 pub const GPS_QUALITY_GOOD: u8 = 4;
@@ -70,8 +57,9 @@ impl Dao {
     /// retry that resends the same `started_at` just overwrites the same
     /// item with the same content.
     ///
-    /// For `metric == METRIC_HEART_RATE`, also folds the batch into this
-    /// player's running `StatContributionRecord.heart_rate` — deliberately
+    /// Also folds the batch into this player's running summary on
+    /// `StatContributionRecord` (heart rate, distance or GPS fix counts) —
+    /// deliberately
     /// a second, best-effort write rather than bundled into one
     /// `TransactWriteItems` with the batch put: the max-bpm update below is
     /// itself conditional (it only applies when the batch actually beats
@@ -85,21 +73,20 @@ impl Dao {
     pub async fn append_metric_batch(
         &self,
         match_id: &str,
-        metric: &str,
         user_id: &str,
         started_at: &str,
-        samples: &[MetricSampleRecord],
+        samples: MetricSamplesRecord,
         recorded_at: &str,
     ) -> DaoResult<()> {
         if samples.is_empty() {
             return Err(DaoError::Malformed("no samples to append".into()));
         }
 
+        let metric = samples.metric();
         let record = MetricBatchRecord {
-            metric: metric.to_string(),
             user_id: user_id.to_string(),
             started_at: started_at.to_string(),
-            samples: samples.to_vec(),
+            samples,
             recorded_at: recorded_at.to_string(),
         };
         let item = to_item(
@@ -129,17 +116,14 @@ impl Dao {
             Err(e) => return Err(DaoError::Dynamo(e.to_string())),
         }
 
-        match metric {
-            METRIC_HEART_RATE => {
-                self.apply_heart_rate_batch(match_id, user_id, samples)
-                    .await?
+        match &record.samples {
+            MetricSamplesRecord::HeartRate(s) => {
+                self.apply_heart_rate_batch(match_id, user_id, s).await?
             }
-            METRIC_DISTANCE => {
-                self.apply_distance_batch(match_id, user_id, samples)
-                    .await?
+            MetricSamplesRecord::Distance(s) => {
+                self.apply_distance_batch(match_id, user_id, s).await?
             }
-            METRIC_GPS => self.apply_gps_batch(match_id, user_id, samples).await?,
-            _ => {}
+            MetricSamplesRecord::Gps(s) => self.apply_gps_batch(match_id, user_id, s).await?,
         }
         Ok(())
     }
@@ -162,22 +146,14 @@ impl Dao {
         &self,
         match_id: &str,
         user_id: &str,
-        samples: &[MetricSampleRecord],
+        samples: &[HeartRateSampleRecord],
     ) -> DaoResult<()> {
         let pk = s(Pk::Match(match_id.into()).to_string());
         let sk = s(Sk::StatContribution(user_id.into()).to_string());
 
         let count = samples.len() as u64;
-        let sum: f64 = samples.iter().filter_map(|smp| smp.scalar()).sum();
-        // Samples are bpm, always >= 0, so truncating towards zero is exact
-        // for any realistic value and matches `max_bpm`'s `u32` storage.
-        let sum_bpm = sum.round() as u64;
-        let batch_max = samples
-            .iter()
-            .filter_map(|smp| smp.scalar())
-            .map(|v| v.round() as u32)
-            .max()
-            .unwrap_or(0);
+        let sum_bpm: u64 = samples.iter().map(|smp| u64::from(smp.bpm)).sum();
+        let batch_max = samples.iter().map(|smp| smp.bpm).max().unwrap_or(0);
 
         // DynamoDB can't `ADD` into a nested path whose parent map doesn't
         // exist (nor `SET` and `ADD` overlapping paths in one expression), so
@@ -235,13 +211,9 @@ impl Dao {
         &self,
         match_id: &str,
         user_id: &str,
-        samples: &[MetricSampleRecord],
+        samples: &[DistanceSampleRecord],
     ) -> DaoResult<()> {
-        let metres: f64 = samples
-            .iter()
-            .filter_map(|smp| smp.scalar())
-            .map(|v| v.max(0.0))
-            .sum();
+        let metres: f64 = samples.iter().map(|smp| smp.metres.max(0.0)).sum();
         self.client
             .update_item()
             .table_name(self.table())
@@ -260,14 +232,13 @@ impl Dao {
         &self,
         match_id: &str,
         user_id: &str,
-        samples: &[MetricSampleRecord],
+        samples: &[GpsSampleRecord],
     ) -> DaoResult<()> {
         let pk = s(Pk::Match(match_id.into()).to_string());
         let sk = s(Sk::StatContribution(user_id.into()).to_string());
-        let fixes = samples.iter().filter_map(|smp| smp.position()).count();
+        let fixes = samples.len();
         let good = samples
             .iter()
-            .filter_map(|smp| smp.position())
             .filter(|p| p.quality >= GPS_QUALITY_GOOD)
             .count();
         let zeroed = AttributeValue::M(
@@ -334,17 +305,13 @@ impl Dao {
         Ok(summaries)
     }
 
-    /// One player's batches for one metric, oldest first — a full trace
-    /// (e.g. a heart-rate graph), not a paginated list: a single match's
-    /// worth of batches is small (a few hundred at most at the agreed 30s
-    /// flush cadence).
+    /// One player's GPS fixes for a match, oldest first.
     #[tracing::instrument(skip(self))]
-    pub async fn list_metric_batches(
+    pub async fn list_gps_fixes(
         &self,
         match_id: &str,
-        metric: &str,
         user_id: &str,
-    ) -> DaoResult<Vec<MetricBatchRecord>> {
+    ) -> DaoResult<Vec<GpsSampleRecord>> {
         let out = self
             .client
             .query()
@@ -352,21 +319,19 @@ impl Dao {
             .key_condition_expression("#pk = :pk AND begins_with(SK, :sk)")
             .expression_attribute_names("#pk", ATTR_PK)
             .expression_attribute_values(":pk", s(Pk::Match(match_id.into()).to_string()))
-            .expression_attribute_values(":sk", s(Sk::metric_player_prefix(metric, user_id)))
+            .expression_attribute_values(":sk", s(Sk::metric_player_prefix("gps", user_id)))
             .send()
             .await
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
 
-        let mut batches = Vec::new();
+        let mut fixes = Vec::new();
         for item in out.items.unwrap_or_default() {
-            // Guard against a hypothetical future SK that merely shares this
-            // prefix (mirrors the care `list_stat_contribution_user_ids`
-            // takes) — parse the key before trusting the item's shape.
-            if let Sk::MetricBatch { .. } = item_sk(&item)? {
-                batches.push(from_item(item)?);
+            let batch: MetricBatchRecord = from_item(item)?;
+            if let MetricSamplesRecord::Gps(samples) = batch.samples {
+                fixes.extend(samples);
             }
         }
-        Ok(batches)
+        Ok(fixes)
     }
 }
 
@@ -391,7 +356,6 @@ mod tests {
         // `type` attribute is read back by nothing today, but other `TYPE_*`
         // tags in this DAO are relied on by debugging/ops queries.
         assert_eq!(TYPE_METRIC_BATCH, "metric_batch");
-        assert_eq!(METRIC_HEART_RATE, "heart_rate");
     }
 
     #[test]

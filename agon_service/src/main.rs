@@ -2741,24 +2741,32 @@ enum AppendLiveEventsResponse {
     Conflict(Json<ErrorMessage>),
 }
 
-/// Up to this many samples in one `POST .../metrics/:metric/batches` call.
+/// Up to this many samples in one `POST .../metrics` call.
 /// The watch normally sends 6 per 30s, but a watch that was offline catches up
 /// in larger batches. 500 samples is about 40 KB of GPS fixes, well under
 /// DynamoDB's 400 KB item limit, and covers 40 minutes of 5s samples.
 const MAX_METRIC_SAMPLES_PER_BATCH: usize = 500;
 
-/// A reading of a scalar metric: beats per minute for `heart_rate`, metres
-/// covered since the previous sample for `distance`.
+/// A heart-rate reading.
 #[derive(Object)]
-struct ScalarSampleInput {
+struct HeartRateSampleInput {
     /// Seconds after the batch's `started_at`.
     offset_s: i64,
-    value: f64,
+    /// Beats per minute.
+    bpm: u32,
 }
 
-/// A GPS fix, for the `gps` metric.
+/// Distance covered since the previous distance sample.
 #[derive(Object)]
-struct PositionSampleInput {
+struct DistanceSampleInput {
+    /// Seconds after the batch's `started_at`.
+    offset_s: i64,
+    metres: f64,
+}
+
+/// A GPS fix.
+#[derive(Object)]
+struct GpsSampleInput {
     /// Seconds after the batch's `started_at`.
     offset_s: i64,
     /// Degrees.
@@ -2768,24 +2776,38 @@ struct PositionSampleInput {
     quality: u8,
 }
 
-/// One wearable-metric sample to append.
-#[derive(Union)]
-#[oai(one_of, discriminator_name = "type")]
-enum MetricSampleInput {
-    #[oai(mapping = "scalar")]
-    Scalar(ScalarSampleInput),
-    #[oai(mapping = "position")]
-    Position(PositionSampleInput),
+/// A batch of heart-rate readings.
+#[derive(Object)]
+struct HeartRateBatchInput {
+    /// When the device took the batch's first sample; `offset_s` on each
+    /// sample is relative to this.
+    started_at: chrono::DateTime<chrono::Utc>,
+    samples: Vec<HeartRateSampleInput>,
+}
+
+#[derive(Object)]
+struct DistanceBatchInput {
+    started_at: chrono::DateTime<chrono::Utc>,
+    samples: Vec<DistanceSampleInput>,
+}
+
+#[derive(Object)]
+struct GpsBatchInput {
+    started_at: chrono::DateTime<chrono::Utc>,
+    samples: Vec<GpsSampleInput>,
 }
 
 /// A batch of wearable-metric samples to append for the calling device's own
-/// account.
-#[derive(Object)]
-struct AppendMetricBatchInput {
-    /// When the device started this batch (its first sample's wall-clock
-    /// time) — `offset_s` on each sample is relative to this.
-    started_at: chrono::DateTime<chrono::Utc>,
-    samples: Vec<MetricSampleInput>,
+/// account; the `metric` says which kind.
+#[derive(Union)]
+#[oai(one_of, discriminator_name = "metric")]
+enum AppendMetricBatchInput {
+    #[oai(mapping = "heart_rate")]
+    HeartRate(HeartRateBatchInput),
+    #[oai(mapping = "distance")]
+    Distance(DistanceBatchInput),
+    #[oai(mapping = "gps")]
+    Gps(GpsBatchInput),
 }
 
 /// One player's heart rate and distance for a match, from their watch.
@@ -7990,50 +8012,90 @@ impl Api {
     /// token *is* the `user_id` samples are attributed to, never a
     /// caller-supplied id, so there's no way to post on anyone else's
     /// behalf.
-    #[oai(path = "/matches/:match_id/metrics/:metric/batches", method = "post")]
+    #[oai(path = "/matches/:match_id/metrics", method = "post")]
     async fn append_metric_batch(
         &self,
         Data(dao): Data<&dao::Dao>,
         AuthSchema(jwt_data): AuthSchema,
         Path(match_id): Path<String>,
-        Path(metric): Path<String>,
         input: Json<AppendMetricBatchInput>,
     ) -> Result<AppendMetricBatchResponse> {
         let caller_uid = self
             .require_uid_scoped(dao, &jwt_data, SCOPE_LIVE_SCORING)
             .await?;
-        let input = input.0;
 
-        // The key/DAO layer accepts any metric string (see
-        // `Sk::MetricBatch`); each metric here needs its sample shape
-        // validated.
-        if ![
-            dao::metrics::METRIC_HEART_RATE,
-            dao::metrics::METRIC_DISTANCE,
-            dao::metrics::METRIC_GPS,
-        ]
-        .contains(&metric.as_str())
-        {
+        let (started_at, samples) = match input.0 {
+            AppendMetricBatchInput::HeartRate(b) => (
+                b.started_at,
+                dao::records::MetricSamplesRecord::HeartRate(
+                    b.samples
+                        .into_iter()
+                        .map(|s| dao::records::HeartRateSampleRecord {
+                            offset_s: s.offset_s,
+                            bpm: s.bpm,
+                        })
+                        .collect(),
+                ),
+            ),
+            AppendMetricBatchInput::Distance(b) => (
+                b.started_at,
+                dao::records::MetricSamplesRecord::Distance(
+                    b.samples
+                        .into_iter()
+                        .map(|s| dao::records::DistanceSampleRecord {
+                            offset_s: s.offset_s,
+                            metres: s.metres,
+                        })
+                        .collect(),
+                ),
+            ),
+            AppendMetricBatchInput::Gps(b) => (
+                b.started_at,
+                dao::records::MetricSamplesRecord::Gps(
+                    b.samples
+                        .into_iter()
+                        .map(|s| dao::records::GpsSampleRecord {
+                            offset_s: s.offset_s,
+                            lat: s.lat,
+                            lng: s.lng,
+                            quality: s.quality,
+                        })
+                        .collect(),
+                ),
+            ),
+        };
+
+        let invalid = match &samples {
+            dao::records::MetricSamplesRecord::HeartRate(_) => false,
+            dao::records::MetricSamplesRecord::Distance(s) => {
+                s.iter().any(|x| !x.metres.is_finite())
+            }
+            dao::records::MetricSamplesRecord::Gps(s) => s.iter().any(|x| {
+                !(-90.0..=90.0).contains(&x.lat)
+                    || !(-180.0..=180.0).contains(&x.lng)
+                    || x.quality > 4
+            }),
+        };
+        if invalid {
             return Ok(AppendMetricBatchResponse::ValidationError(Json(
                 ErrorMessage {
-                    message: format!("unsupported metric `{metric}`"),
+                    message: "sample values out of range".into(),
                 },
             )));
         }
-
-        if input.samples.is_empty() {
+        if samples.is_empty() {
             return Ok(AppendMetricBatchResponse::ValidationError(Json(
                 ErrorMessage {
                     message: "samples must not be empty".into(),
                 },
             )));
         }
-        if input.samples.len() > MAX_METRIC_SAMPLES_PER_BATCH {
+        if samples.len() > MAX_METRIC_SAMPLES_PER_BATCH {
             return Ok(AppendMetricBatchResponse::ValidationError(Json(
                 ErrorMessage {
                     message: format!(
                         "batch of {} exceeds the {MAX_METRIC_SAMPLES_PER_BATCH}-sample limit per request",
-                        input.samples.len()
+                        samples.len()
                     ),
                 },
             )));
@@ -8050,55 +8112,11 @@ impl Api {
             })));
         }
 
-        let started_at = input
-            .started_at
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let started_at = started_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let recorded_at = now_iso();
-        let samples: Vec<dao::records::MetricSampleRecord> = input
-            .samples
-            .iter()
-            .map(|smp| match smp {
-                MetricSampleInput::Scalar(s) => dao::records::MetricSampleRecord::Scalar {
-                    offset_s: s.offset_s,
-                    value: s.value,
-                },
-                MetricSampleInput::Position(p) => dao::records::MetricSampleRecord::Position {
-                    offset_s: p.offset_s,
-                    lat: p.lat,
-                    lng: p.lng,
-                    quality: p.quality,
-                },
-            })
-            .collect();
-        let well_formed = samples.iter().all(|smp| {
-            if metric == dao::metrics::METRIC_GPS {
-                smp.position().is_some_and(|p| {
-                    (-90.0..=90.0).contains(&p.lat)
-                        && (-180.0..=180.0).contains(&p.lng)
-                        && p.quality <= 4
-                })
-            } else {
-                smp.scalar().is_some_and(f64::is_finite)
-            }
-        });
-        if !well_formed {
-            return Ok(AppendMetricBatchResponse::ValidationError(Json(
-                ErrorMessage {
-                    message: format!("samples do not match the shape of metric `{metric}`"),
-                },
-            )));
-        }
-
-        dao.append_metric_batch(
-            &match_id,
-            &metric,
-            &caller_uid,
-            &started_at,
-            &samples,
-            &recorded_at,
-        )
-        .await
-        .map_err(dao_internal)?;
+        dao.append_metric_batch(&match_id, &caller_uid, &started_at, samples, &recorded_at)
+            .await
+            .map_err(dao_internal)?;
 
         Ok(AppendMetricBatchResponse::Ok)
     }
@@ -8155,14 +8173,11 @@ impl Api {
                 fixes: vec![],
             }));
         }
-        let batches = dao
-            .list_metric_batches(&match_id, dao::metrics::METRIC_GPS, &user_id)
+        let fixes = dao
+            .list_gps_fixes(&match_id, &user_id)
             .await
-            .map_err(dao_internal)?;
-        let fixes = batches
+            .map_err(dao_internal)?
             .into_iter()
-            .flat_map(|b| b.samples)
-            .filter_map(|smp| smp.position())
             .filter(|p| p.quality >= dao::metrics::GPS_QUALITY_GOOD)
             .map(|p| GpsFix {
                 lat: p.lat,

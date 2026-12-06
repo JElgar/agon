@@ -46,7 +46,7 @@ user, one match — generalized beyond heart rate from the start, since GPS
   `player_id`) so it lines up with `StatContributionRecord`'s own key, and
   so a device can only ever attribute samples to its own paired account —
   no caller-supplied id, no impersonation surface. Appended via
-  `POST /matches/:match_id/metrics/:metric/batches` (device-scoped,
+  `POST /matches/:match_id/metrics` (device-scoped,
   `SCOPE_LIVE_SCORING` — same paired-device identity as live scoring, but no
   match-admin check: posting your own heart rate isn't an organiser action).
 - **Per-player derived stats**: a new top-level `heart_rate` field on the
@@ -82,7 +82,7 @@ user, one match — generalized beyond heart rate from the start, since GPS
 Backend: the generalized `MetricBatch` key, `MetricBatchRecord`/
 `HeartRateContributionRecord`, `Dao::append_metric_batch`/
 `list_metric_batches`, the reconciler fix above, and
-`POST /matches/:match_id/metrics/:metric/batches` (heart rate only for
+`POST /matches/:match_id/metrics` (heart rate only for
 now — any other `metric` is rejected with a validation error until it gets
 its own payload shape and, where it needs one, its own derived summary).
 Unit-tested (key round-trips, partial-item deserialization, the
@@ -130,9 +130,11 @@ and `available: false` otherwise). Good quality is typically a few metres in
 open sky, fine for a full pitch and blurry on a small one; if small pitches
 need a stricter gate, pitch size will have to be known.
 
-## Sample shapes
+## Batch shapes
 
-A sample is one of two shapes, discriminated by `type`: `scalar`
-(`{type, offset_s, value}`, for `heart_rate` and `distance`) or `position`
-(`{type, offset_s, lat, lng, quality}`, for `gps`). The endpoint rejects a
-batch whose samples don't match the metric in the path.
+`POST /matches/:match_id/metrics` takes one of three batch types, discriminated
+by `metric`: `heart_rate` (`samples: [{offset_s, bpm}]`), `distance`
+(`samples: [{offset_s, metres}]`) or `gps` (`samples: [{offset_s, lat, lng,
+quality}]`), each with a `started_at`. The metric is the variant, not a path
+segment or free string, so a batch can't carry samples of the wrong shape. A
+new metric is a new variant on `MetricSamplesRecord` and the API union.

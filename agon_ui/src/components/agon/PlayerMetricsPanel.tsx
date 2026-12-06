@@ -1,5 +1,5 @@
 import { useId, useMemo } from 'react'
-import { Heart, Info, MapPin, Route } from 'lucide-react'
+import { Heart, MapPin, Route } from 'lucide-react'
 import { Skeleton } from '@/components/ui/skeleton'
 import { layOutOnPitch } from '@/lib/heatMap'
 import {
@@ -33,7 +33,7 @@ export function PlayerMetricsPanel({ matchId, summary }: { matchId: string; summ
       </div>
       {hasHeart && <HeartRateGraph matchId={matchId} userId={userId} avg={summary.avg_heart_rate_bpm} />}
       {hasDistance && <DistanceGraph matchId={matchId} userId={userId} />}
-      <HeatMap matchId={matchId} userId={userId} available={summary.gps_heat_map_available} />
+      {summary.gps_heat_map_available && <HeatMap matchId={matchId} userId={userId} />}
     </div>
   )
 }
@@ -207,9 +207,9 @@ function DistanceGraph({ matchId, userId }: { matchId: string; userId: string })
   )
 }
 
-function HeatMap({ matchId, userId, available }: { matchId: string; userId: string; available: boolean }) {
+function HeatMap({ matchId, userId }: { matchId: string; userId: string }) {
   const filterId = useId()
-  const series = usePlayerMetricSeries(matchId, userId, 'gps', available)
+  const series = usePlayerMetricSeries(matchId, userId, 'gps', true)
   const layout = useMemo(() => {
     const pts = series.data?.points
     if (!pts) return null
@@ -224,10 +224,12 @@ function HeatMap({ matchId, userId, available }: { matchId: string; userId: stri
   const step = layout ? Math.max(1, Math.ceil(layout.points.length / MAX_HEAT_POINTS)) : 1
   const drawn = layout ? layout.points.filter((_, i) => i % step === 0) : []
 
+  if (!series.isPending && !layout) return null
+
   return (
     <div className="flex flex-col gap-2.5">
-      <SubHead icon={<MapPin className="size-3.5 text-[#C2410C]" />} title="Heat map" note={available ? 'where they spent the match' : undefined} />
-      {available && series.isPending ? (
+      <SubHead icon={<MapPin className="size-3.5 text-[#C2410C]" />} title="Heat map" note="where they spent the match" />
+      {series.isPending ? (
         <GraphSkeleton height={H} />
       ) : (
         <div className="relative overflow-hidden rounded-[14px]">
@@ -237,7 +239,7 @@ function HeatMap({ matchId, userId, available }: { matchId: string; userId: stri
                 <feGaussianBlur stdDeviation={W / 45} />
               </filter>
             </defs>
-            <rect width={W} height={H} fill={layout ? '#CFE3D4' : '#E7E4DB'} />
+            <rect width={W} height={H} fill="#CFE3D4" />
             {layout &&
               [0, 2, 4, 6, 8].map((i) => <rect key={i} x={(W * i) / 10} y={0} width={W / 10} height={H} fill="#fff" opacity={0.14} />)}
             <rect x={m} y={m} width={W - 2 * m} height={H - 2 * m} {...line} />
@@ -256,16 +258,6 @@ function HeatMap({ matchId, userId, available }: { matchId: string; userId: stri
               </g>
             )}
           </svg>
-          {!available && (
-            <div className="absolute inset-0 flex items-center justify-center p-[22px]">
-              <div className="flex items-start gap-2.5 rounded-[14px] border border-dashed border-muted-foreground/60 bg-card/95 px-3.5 py-3">
-                <Info className="mt-0.5 size-[18px] shrink-0 text-muted-foreground" />
-                <span className="text-[13px] leading-[1.4] text-ink-soft">
-                  Not shown: the watch&apos;s GPS wasn&apos;t accurate enough in this match for a reliable heat map. Heart rate and distance are still counted.
-                </span>
-              </div>
-            </div>
-          )}
         </div>
       )}
       {layout && (

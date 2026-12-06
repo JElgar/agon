@@ -147,3 +147,15 @@ batch's `started_at` plus the sample's offset). Heart rate points are
 `{at, bpm}`, distance `{at, metres}`, GPS `{at, lat, lng}`. For `gps`, only good
 quality fixes are returned, and `available: false` with no points when the
 track is not good enough for a heat map.
+
+## Watch
+
+`MetricUploader` (`agon_garmin_app/source/MetricUploader.mc`) starts with the
+activity recording and stops, flushing what is left, when it is saved or
+discarded. It samples heart rate, distance and a GPS fix every 5s while the
+timer is running (nothing is sampled while paused, e.g. at half-time) and
+posts one batch per metric every 5 minutes through `LiveApiClient`'s request
+queue. A failed batch is re-sent once; the server ignores a batch it already
+has. GPS fixes with no position or `QUALITY_NOT_AVAILABLE` are not sent. CI
+does not build the Garmin app, so this is untested until built with the
+Connect IQ SDK.

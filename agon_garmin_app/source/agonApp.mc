@@ -16,6 +16,8 @@ class agonApp extends Application.AppBase {
     //! until MatchPickerView calls `setMatch` once a match is actually
     //! chosen.
     var liveApiClient as LiveApiClient;
+    //! Uploads heart rate and distance while recording.
+    var metricUploader as MetricUploader;
 
     function initialize() {
         AppBase.initialize();
@@ -23,6 +25,7 @@ class agonApp extends Application.AppBase {
         matchContext = new MatchContext();
         liveApiClient = new LiveApiClient();
         score = new FootballScore(liveApiClient);
+        metricUploader = new MetricUploader(liveApiClient);
     }
 
     // onStart() is called on application start up
@@ -39,6 +42,7 @@ class agonApp extends Application.AppBase {
         // unsaved. A no-op after End match, which has already saved or
         // discarded it.
         activityRecorder.stopAndSave();
+        metricUploader.stop();
         activityRecorder.disableGps();
     }
 

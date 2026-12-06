@@ -108,7 +108,7 @@ DynamoDB table (this sandbox has none wired up) or `monkeybrains.jar`.
 `value` is the metres covered since the previous sample, and the total is
 folded into `StatContributionRecord.distance_m` (an atomic `ADD`, carried
 forward by the reconciler like `heart_rate`). `GET
-/matches/:match_id/wearable-stats` returns max/avg heart rate and distance for
+/matches/:match_id/metrics/summary` returns max/avg heart rate and distance for
 each player whose watch recorded any.
 
 Batches are idempotent: the raw put is conditional on the item not existing,
@@ -124,7 +124,7 @@ stored and gated on. `StatContributionRecord.gps` keeps `fix_count` and
 
 A heat map is offered only when a player has at least 60 fixes and at least
 80% of them are good (`GpsContributionRecord::supports_heat_map`). The flag is
-`gps_heat_map_available` on `GET /matches/:id/wearable-stats`, and
+`gps_heat_map_available` on `GET /matches/:id/metrics/summary`, and
 `GET /matches/:id/players/:user_id/metrics?metric=gps` returns the good fixes
 (empty and `available: false` otherwise). Good quality is typically a few metres in
 open sky, fine for a full pitch and blurry on a small one; if small pitches

@@ -43,7 +43,7 @@ impl GpsContributionRecord {
 
 /// One player's wearable-derived figures for a match.
 #[derive(Debug, Clone, PartialEq)]
-pub struct WearableSummary {
+pub struct MetricsSummary {
     pub user_id: String,
     pub heart_rate: Option<HeartRateContributionRecord>,
     pub distance_m: Option<f64>,
@@ -274,7 +274,7 @@ impl Dao {
     /// Every player's wearable summary for a match: heart rate and distance
     /// from their `StatContributionRecord`, for players who have either.
     #[tracing::instrument(skip(self))]
-    pub async fn list_wearable_summaries(&self, match_id: &str) -> DaoResult<Vec<WearableSummary>> {
+    pub async fn list_metrics_summaries(&self, match_id: &str) -> DaoResult<Vec<MetricsSummary>> {
         let out = self
             .client
             .query()
@@ -294,7 +294,7 @@ impl Dao {
             };
             let rec: StatContributionRecord = from_item(item)?;
             if rec.heart_rate.is_some() || rec.distance_m.is_some() || rec.gps.is_some() {
-                summaries.push(WearableSummary {
+                summaries.push(MetricsSummary {
                     user_id,
                     heart_rate: rec.heart_rate,
                     distance_m: rec.distance_m,

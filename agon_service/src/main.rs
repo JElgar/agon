@@ -2812,7 +2812,7 @@ enum AppendMetricBatchInput {
 
 /// One player's heart rate and distance for a match, from their watch.
 #[derive(Object)]
-struct PlayerWearableStats {
+struct PlayerMetricsSummary {
     user_id: String,
     /// Highest heart rate recorded, in beats per minute.
     max_heart_rate_bpm: Option<u32>,
@@ -2887,9 +2887,9 @@ enum PlayerMetricSeries {
 }
 
 #[derive(Object)]
-struct MatchWearableStats {
+struct MatchMetricsSummary {
     /// Only players whose watch recorded something.
-    players: Vec<PlayerWearableStats>,
+    players: Vec<PlayerMetricsSummary>,
 }
 
 #[derive(ApiResponse)]
@@ -8171,19 +8171,19 @@ impl Api {
 
     /// Heart rate and distance summaries for every player in a match whose
     /// watch recorded them.
-    #[oai(path = "/matches/:match_id/wearable-stats", method = "get")]
-    async fn get_match_wearable_stats(
+    #[oai(path = "/matches/:match_id/metrics/summary", method = "get")]
+    async fn get_match_metrics_summary(
         &self,
         Data(dao): Data<&dao::Dao>,
         AuthSchema(_jwt_data): AuthSchema,
         Path(match_id): Path<String>,
-    ) -> Result<Json<MatchWearableStats>> {
+    ) -> Result<Json<MatchMetricsSummary>> {
         let players = dao
-            .list_wearable_summaries(&match_id)
+            .list_metrics_summaries(&match_id)
             .await
             .map_err(dao_internal)?
             .into_iter()
-            .map(|w| PlayerWearableStats {
+            .map(|w| PlayerMetricsSummary {
                 user_id: w.user_id,
                 max_heart_rate_bpm: w.heart_rate.map(|h| h.max_bpm),
                 avg_heart_rate_bpm: w
@@ -8194,7 +8194,7 @@ impl Api {
                 gps_heat_map_available: w.gps.is_some_and(|g| g.supports_heat_map()),
             })
             .collect();
-        Ok(Json(MatchWearableStats { players }))
+        Ok(Json(MatchMetricsSummary { players }))
     }
 
     /// One player's readings of a single metric for a match, each point with
@@ -8223,7 +8223,7 @@ impl Api {
         };
         if matches!(metric, MetricKind::Gps) {
             let eligible = dao
-                .list_wearable_summaries(&match_id)
+                .list_metrics_summaries(&match_id)
                 .await
                 .map_err(dao_internal)?
                 .iter()

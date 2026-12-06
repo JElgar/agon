@@ -8183,18 +8183,38 @@ impl Api {
             .await
             .map_err(dao_internal)?
             .into_iter()
-            .map(|w| PlayerMetricsSummary {
-                user_id: w.user_id,
-                max_heart_rate_bpm: w.heart_rate.map(|h| h.max_bpm),
-                avg_heart_rate_bpm: w
-                    .heart_rate
-                    .filter(|h| h.sample_count > 0)
-                    .map(|h| (h.sum_bpm as f64 / h.sample_count as f64).round() as u32),
-                distance_m: w.distance_m,
-                gps_heat_map_available: w.gps.is_some_and(|g| g.supports_heat_map()),
-            })
+            .map(player_metrics_summary)
             .collect();
         Ok(Json(MatchMetricsSummary { players }))
+    }
+
+    /// One player's metrics summary for a match. All fields are empty when
+    /// their watch recorded nothing.
+    #[oai(
+        path = "/matches/:match_id/players/:user_id/metrics/summary",
+        method = "get"
+    )]
+    async fn get_player_metrics_summary(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(_jwt_data): AuthSchema,
+        Path(match_id): Path<String>,
+        Path(user_id): Path<String>,
+    ) -> Result<Json<PlayerMetricsSummary>> {
+        let summary = dao
+            .get_metrics_summary(&match_id, &user_id)
+            .await
+            .map_err(dao_internal)?;
+        Ok(Json(match summary {
+            Some(w) => player_metrics_summary(w),
+            None => PlayerMetricsSummary {
+                user_id,
+                max_heart_rate_bpm: None,
+                avg_heart_rate_bpm: None,
+                distance_m: None,
+                gps_heat_map_available: false,
+            },
+        }))
     }
 
     /// One player's readings of a single metric for a match, each point with
@@ -8223,11 +8243,11 @@ impl Api {
         };
         if matches!(metric, MetricKind::Gps) {
             let eligible = dao
-                .list_metrics_summaries(&match_id)
+                .get_metrics_summary(&match_id, &user_id)
                 .await
                 .map_err(dao_internal)?
-                .iter()
-                .any(|w| w.user_id == user_id && w.gps.is_some_and(|g| g.supports_heat_map()));
+                .and_then(|w| w.gps)
+                .is_some_and(|g| g.supports_heat_map());
             if !eligible {
                 return Ok(Json(PlayerMetricSeries::Gps(GpsSeries {
                     available: false,
@@ -13788,6 +13808,19 @@ async fn tournament_team_refusal(dao: &dao::Dao, team_id: &str) -> Result<Option
         .map(|_| {
             "this is a tournament squad's team; manage it from its tournament instead".to_string()
         }))
+}
+
+fn player_metrics_summary(w: dao::metrics::MetricsSummary) -> PlayerMetricsSummary {
+    PlayerMetricsSummary {
+        user_id: w.user_id,
+        max_heart_rate_bpm: w.heart_rate.map(|h| h.max_bpm),
+        avg_heart_rate_bpm: w
+            .heart_rate
+            .filter(|h| h.sample_count > 0)
+            .map(|h| (h.sum_bpm as f64 / h.sample_count as f64).round() as u32),
+        distance_m: w.distance_m,
+        gps_heat_map_available: w.gps.is_some_and(|g| g.supports_heat_map()),
+    }
 }
 
 async fn require_uid(dao: &dao::Dao, jwt: &JwtClaims) -> Result<String> {

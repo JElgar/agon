@@ -50,6 +50,22 @@ pub struct MetricsSummary {
     pub gps: Option<GpsContributionRecord>,
 }
 
+impl MetricsSummary {
+    /// `None` when the contribution carries no metrics (a plain box-score
+    /// contribution).
+    fn from_contribution(user_id: String, rec: StatContributionRecord) -> Option<Self> {
+        if rec.heart_rate.is_none() && rec.distance_m.is_none() && rec.gps.is_none() {
+            return None;
+        }
+        Some(MetricsSummary {
+            user_id,
+            heart_rate: rec.heart_rate,
+            distance_m: rec.distance_m,
+            gps: rec.gps,
+        })
+    }
+}
+
 impl Dao {
     /// Append one batch of wearable-metric samples for a player. Always a
     /// plain append — unlike live-scoring events, samples never conflict
@@ -271,8 +287,33 @@ impl Dao {
         Ok(())
     }
 
-    /// Every player's wearable summary for a match: heart rate and distance
-    /// from their `StatContributionRecord`, for players who have either.
+    /// One player's metrics summary for a match, or `None` when their watch
+    /// recorded nothing.
+    #[tracing::instrument(skip(self))]
+    pub async fn get_metrics_summary(
+        &self,
+        match_id: &str,
+        user_id: &str,
+    ) -> DaoResult<Option<MetricsSummary>> {
+        let out = self
+            .client
+            .get_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Match(match_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::StatContribution(user_id.into()).to_string()))
+            .send()
+            .await
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+        let Some(item) = out.item else {
+            return Ok(None);
+        };
+        let rec: StatContributionRecord = from_item(item)?;
+        Ok(MetricsSummary::from_contribution(user_id.to_string(), rec))
+    }
+
+    /// Every player's metrics summary for a match: heart rate, distance and
+    /// GPS fix counts from their `StatContributionRecord`, for players who
+    /// have any.
     #[tracing::instrument(skip(self))]
     pub async fn list_metrics_summaries(&self, match_id: &str) -> DaoResult<Vec<MetricsSummary>> {
         let out = self
@@ -293,14 +334,7 @@ impl Dao {
                 continue;
             };
             let rec: StatContributionRecord = from_item(item)?;
-            if rec.heart_rate.is_some() || rec.distance_m.is_some() || rec.gps.is_some() {
-                summaries.push(MetricsSummary {
-                    user_id,
-                    heart_rate: rec.heart_rate,
-                    distance_m: rec.distance_m,
-                    gps: rec.gps,
-                });
-            }
+            summaries.extend(MetricsSummary::from_contribution(user_id, rec));
         }
         Ok(summaries)
     }

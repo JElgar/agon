@@ -80,7 +80,7 @@ export function RosterTab({
   footer?: React.ReactNode
   /** `columns` puts the sides side by side on the desktop board. */
   layout?: PlayersLayout
-  /** Viewer is an owner/admin — shows the make/remove-admin menu on each row. */
+  /** Viewer is an owner/admin — shows the make/remove-admin menu on each row of a live match. */
   canManage?: boolean
 }) {
   const following = useViewerFollowing(currentUserId)
@@ -91,9 +91,9 @@ export function RosterTab({
       player={p}
       first={i === 0}
       currentUserId={currentUserId}
-      followingIds={following.data}
+      followingIds={result && Object.keys(result).length > 0 ? undefined : following.data}
       matchId={match.id}
-      canManage={canManage}
+      canManage={canManage && !(result && Object.keys(result).length > 0)}
     />
   )
   const count = (n: number) => `${n} ${n === 1 ? 'player' : 'players'}`

@@ -12,21 +12,29 @@
 //! module's only handler that talks to Google's token endpoint. Nothing
 //! here ever sees the user's Agon password or vice versa.
 //!
+//! Uploading a match recording: the browser can't hold a long-lived Google
+//! credential, so `POST /matches/:id/video/upload-session` starts a resumable
+//! upload server-side with the user's stored refresh token and hands the
+//! browser only the one-off upload URL. The browser sends the video straight
+//! to Google, then registers the finished upload with `POST
+//! /matches/:id/video`, where the video is checked to be on the caller's own
+//! channel before it is attached to the match.
+//!
 //! What's NOT built yet (Phase 2, native-app-gated — see the design doc):
-//! creating a live broadcast with the stored refresh token. This PR is
-//! just the connection itself.
+//! creating a live broadcast with the stored refresh token.
 
 use openssl::rand::rand_bytes;
-#[cfg(test)]
-use openssl::symm::decrypt_aead;
-use openssl::symm::{Cipher, encrypt_aead};
+use openssl::symm::{Cipher, decrypt_aead, encrypt_aead};
 use poem::web::Data;
+use poem_openapi::param::Path;
 use poem_openapi::payload::{Json, PlainText};
-use poem_openapi::{ApiResponse, Object, OpenApi};
+use poem_openapi::{ApiResponse, Enum, Object, OpenApi};
 use serde::Deserialize;
 
 use agon_services_core::dao;
-use agon_services_core::dao::records::YoutubeConnectionRecord;
+use agon_services_core::dao::records::{
+    MatchVideoRecord, MatchVideoStatus, YoutubeConnectionRecord,
+};
 
 use crate::AuthSchema;
 use crate::mapping::dao_internal;
@@ -38,6 +46,11 @@ const YOUTUBE_SCOPE: &str = "https://www.googleapis.com/auth/youtube";
 const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 const YOUTUBE_CHANNELS_URL: &str =
     "https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true";
+const YOUTUBE_UPLOAD_URL: &str = "https://www.googleapis.com/upload/youtube/v3/videos\
+     ?uploadType=resumable&part=snippet,status";
+const YOUTUBE_VIDEOS_URL: &str = "https://www.googleapis.com/youtube/v3/videos";
+/// YouTube's cap on a video title.
+const MAX_TITLE_CHARS: usize = 100;
 
 /// Google OAuth client config, loaded once at startup. `None` (via
 /// `from_env`) means YouTube connection isn't configured on this
@@ -163,7 +176,6 @@ impl TokenCipher {
         ))
     }
 
-    #[cfg(test)]
     fn decrypt(&self, blob: &str) -> Option<String> {
         let bytes =
             base64::Engine::decode(&base64::engine::general_purpose::STANDARD, blob).ok()?;
@@ -183,6 +195,295 @@ impl TokenCipher {
         .ok()?;
         String::from_utf8(plaintext).ok()
     }
+}
+
+/// Who can see a match's video on YouTube. `private` is deliberately absent:
+/// a private video can't be embedded for the other people in the match.
+#[derive(Enum, Clone, Copy, PartialEq, Eq, Debug)]
+#[oai(rename_all = "snake_case")]
+enum VideoPrivacy {
+    /// Anyone with the link can watch; not listed on the channel.
+    Unlisted,
+    Public,
+}
+
+impl VideoPrivacy {
+    fn as_youtube(self) -> &'static str {
+        match self {
+            VideoPrivacy::Unlisted => "unlisted",
+            VideoPrivacy::Public => "public",
+        }
+    }
+}
+
+#[derive(Object)]
+struct UploadSessionInput {
+    privacy: VideoPrivacy,
+    /// Shown as the video's title on YouTube. Trimmed and cut to YouTube's
+    /// 100-character limit.
+    title: String,
+    /// The recording's MIME type, e.g. `video/webm`.
+    content_type: String,
+    /// The recording's size in bytes.
+    content_length: u64,
+}
+
+#[derive(Object)]
+struct UploadSession {
+    /// A one-off URL the browser uploads the video to. It needs no other
+    /// credential and works only for this video.
+    upload_url: String,
+}
+
+#[derive(Object)]
+struct RegisterVideoInput {
+    /// The id YouTube returned when the upload finished.
+    video_id: String,
+}
+
+#[derive(Enum, Clone, Copy, PartialEq, Eq, Debug)]
+#[oai(rename_all = "snake_case")]
+enum MatchVideoState {
+    Processing,
+    Ready,
+    Failed,
+}
+
+impl From<MatchVideoStatus> for MatchVideoState {
+    fn from(s: MatchVideoStatus) -> Self {
+        match s {
+            MatchVideoStatus::Processing => MatchVideoState::Processing,
+            MatchVideoStatus::Ready => MatchVideoState::Ready,
+            MatchVideoStatus::Failed => MatchVideoState::Failed,
+        }
+    }
+}
+
+#[derive(Object)]
+struct MatchVideo {
+    video_id: String,
+    status: MatchVideoState,
+    /// `unlisted`, `public` or `private`. A private video can't be embedded.
+    privacy_status: String,
+    uploaded_by_user_id: String,
+}
+
+impl From<MatchVideoRecord> for MatchVideo {
+    fn from(r: MatchVideoRecord) -> Self {
+        Self {
+            video_id: r.video_id,
+            status: r.status.into(),
+            privacy_status: r.privacy_status,
+            uploaded_by_user_id: r.uploaded_by_user_id,
+        }
+    }
+}
+
+/// What can go wrong on the video endpoints, shared so each handler can use
+/// `?` on any step.
+#[derive(ApiResponse)]
+enum VideoApiError {
+    /// Not a match admin, or the video isn't on the caller's own channel.
+    #[oai(status = 403)]
+    Forbidden(PlainText<String>),
+    /// No such match, or the match has no video.
+    #[oai(status = 404)]
+    NotFound(PlainText<String>),
+    /// The caller hasn't connected YouTube, or Google no longer accepts the
+    /// stored connection (access was revoked); either way they need to
+    /// connect again.
+    #[oai(status = 409)]
+    NotConnected(PlainText<String>),
+    /// Google's API failed or refused the request.
+    #[oai(status = 502)]
+    Google(PlainText<String>),
+    /// YouTube isn't configured on this deployment.
+    #[oai(status = 503)]
+    NotConfigured(PlainText<String>),
+    #[oai(status = 500)]
+    Internal(PlainText<String>),
+}
+
+impl From<poem::Error> for VideoApiError {
+    fn from(e: poem::Error) -> Self {
+        VideoApiError::Internal(PlainText(e.to_string()))
+    }
+}
+
+impl From<agon_services_core::dao::DaoError> for VideoApiError {
+    fn from(e: agon_services_core::dao::DaoError) -> Self {
+        tracing::error!(error = %e, "dao error on match video");
+        VideoApiError::Internal(PlainText("internal error".into()))
+    }
+}
+
+fn google_failed(what: &str, e: impl std::fmt::Display) -> VideoApiError {
+    tracing::warn!(error = %e, "{what}");
+    VideoApiError::Google(PlainText(format!("{what} failed")))
+}
+
+#[derive(Deserialize)]
+struct RefreshedToken {
+    access_token: String,
+}
+
+#[derive(Deserialize)]
+struct VideosListResponse {
+    items: Vec<VideoItem>,
+}
+
+#[derive(Deserialize)]
+struct VideoItem {
+    snippet: Option<VideoSnippet>,
+    status: Option<VideoStatusPart>,
+}
+
+#[derive(Deserialize)]
+struct VideoSnippet {
+    #[serde(rename = "channelId")]
+    channel_id: String,
+}
+
+#[derive(Deserialize)]
+struct VideoStatusPart {
+    #[serde(rename = "uploadStatus")]
+    upload_status: String,
+    #[serde(rename = "privacyStatus")]
+    privacy_status: String,
+}
+
+/// YouTube's `uploadStatus` as a match video state: `processed` is playable,
+/// any of the failure states is final, and everything else is still going.
+fn state_for_upload_status(upload_status: &str) -> MatchVideoStatus {
+    match upload_status {
+        "processed" => MatchVideoStatus::Ready,
+        "failed" | "rejected" | "deleted" => MatchVideoStatus::Failed,
+        _ => MatchVideoStatus::Processing,
+    }
+}
+
+fn clean_title(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let title: String = trimmed.chars().take(MAX_TITLE_CHARS).collect();
+    if title.is_empty() {
+        "Match recording".into()
+    } else {
+        title
+    }
+}
+
+/// The origin Google should allow the browser's upload from: the UI's own,
+/// taken from where Google redirects back to after connecting.
+fn ui_origin(redirect_uri: &str) -> Option<String> {
+    let url = url::Url::parse(redirect_uri).ok()?;
+    Some(url.origin().ascii_serialization())
+}
+
+/// Everything the video endpoints need from the deployment's configuration.
+struct YoutubeServices<'a> {
+    oauth: &'a GoogleOAuthConfig,
+    cipher: &'a TokenCipher,
+}
+
+impl<'a> YoutubeServices<'a> {
+    fn new(
+        oauth: &'a Option<GoogleOAuthConfig>,
+        cipher: &'a Option<TokenCipher>,
+    ) -> Result<Self, VideoApiError> {
+        match (oauth, cipher) {
+            (Some(oauth), Some(cipher)) => Ok(Self { oauth, cipher }),
+            _ => Err(VideoApiError::NotConfigured(PlainText(
+                "YouTube is not configured on this deployment".into(),
+            ))),
+        }
+    }
+
+    /// A short-lived access token for the user's connection.
+    async fn access_token(&self, c: &YoutubeConnectionRecord) -> Result<String, VideoApiError> {
+        let refresh_token = self
+            .cipher
+            .decrypt(&c.encrypted_refresh_token)
+            .ok_or_else(|| {
+                VideoApiError::Internal(PlainText("stored YouTube token could not be read".into()))
+            })?;
+        let res = self
+            .oauth
+            .http
+            .post(GOOGLE_TOKEN_URL)
+            .form(&[
+                ("refresh_token", refresh_token.as_str()),
+                ("client_id", self.oauth.client_id.as_str()),
+                ("client_secret", self.oauth.client_secret.as_str()),
+                ("grant_type", "refresh_token"),
+            ])
+            .send()
+            .await
+            .map_err(|e| google_failed("refreshing the YouTube token", e))?;
+        if res.status() == reqwest::StatusCode::BAD_REQUEST {
+            // `invalid_grant`: the user revoked access or it expired.
+            return Err(VideoApiError::NotConnected(PlainText(
+                "YouTube access was revoked; connect YouTube again".into(),
+            )));
+        }
+        if !res.status().is_success() {
+            return Err(google_failed("refreshing the YouTube token", res.status()));
+        }
+        let token: RefreshedToken = res
+            .json()
+            .await
+            .map_err(|e| google_failed("refreshing the YouTube token", e))?;
+        Ok(token.access_token)
+    }
+
+    async fn video(
+        &self,
+        access_token: &str,
+        video_id: &str,
+    ) -> Result<Option<VideoItem>, VideoApiError> {
+        let res = self
+            .oauth
+            .http
+            .get(YOUTUBE_VIDEOS_URL)
+            .query(&[("part", "snippet,status"), ("id", video_id)])
+            .bearer_auth(access_token)
+            .send()
+            .await
+            .map_err(|e| google_failed("looking up the video", e))?;
+        if !res.status().is_success() {
+            return Err(google_failed("looking up the video", res.status()));
+        }
+        let list: VideosListResponse = res
+            .json()
+            .await
+            .map_err(|e| google_failed("looking up the video", e))?;
+        Ok(list.items.into_iter().next())
+    }
+}
+
+async fn require_connection(
+    dao: &dao::Dao,
+    uid: &str,
+) -> Result<YoutubeConnectionRecord, VideoApiError> {
+    dao.get_youtube_connection(uid)
+        .await?
+        .ok_or_else(|| VideoApiError::NotConnected(PlainText("connect YouTube first".into())))
+}
+
+async fn require_match_admin(
+    dao: &dao::Dao,
+    match_id: &str,
+    uid: &str,
+) -> Result<(), VideoApiError> {
+    let agg = dao
+        .get_match(match_id)
+        .await?
+        .ok_or_else(|| VideoApiError::NotFound(PlainText("match not found".into())))?;
+    if !crate::caller_is_match_admin(dao, &agg, uid).await? {
+        return Err(VideoApiError::Forbidden(PlainText(
+            "only a match admin can manage this match's video".into(),
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Object)]
@@ -382,6 +683,166 @@ impl YoutubeApi {
         )))
     }
 
+    /// Starts a resumable upload of a match recording to the caller's own
+    /// YouTube channel and returns the one-off URL to send the video to.
+    /// Match admins only; the caller must have connected YouTube.
+    #[oai(path = "/matches/:match_id/video/upload-session", method = "post")]
+    async fn create_video_upload_session(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        Data(oauth): Data<&Option<GoogleOAuthConfig>>,
+        Data(cipher): Data<&Option<TokenCipher>>,
+        AuthSchema(jwt): AuthSchema,
+        Path(match_id): Path<String>,
+        Json(input): Json<UploadSessionInput>,
+    ) -> Result<Json<UploadSession>, VideoApiError> {
+        let uid = require_uid(dao, &jwt).await?;
+        let youtube = YoutubeServices::new(oauth, cipher)?;
+        require_match_admin(dao, &match_id, &uid).await?;
+        let connection = require_connection(dao, &uid).await?;
+        let access_token = youtube.access_token(&connection).await?;
+
+        let mut request = youtube
+            .oauth
+            .http
+            .post(YOUTUBE_UPLOAD_URL)
+            .bearer_auth(&access_token)
+            .header("X-Upload-Content-Length", input.content_length.to_string())
+            .header("X-Upload-Content-Type", &input.content_type)
+            .json(&serde_json::json!({
+                "snippet": { "title": clean_title(&input.title) },
+                "status": {
+                    "privacyStatus": input.privacy.as_youtube(),
+                    "selfDeclaredMadeForKids": false,
+                },
+            }));
+        // With the UI's origin on the start request, Google lets the browser
+        // upload to the returned URL (CORS).
+        if let Some(origin) = ui_origin(&youtube.oauth.redirect_uri) {
+            request = request.header("Origin", origin);
+        }
+        let res = request
+            .send()
+            .await
+            .map_err(|e| google_failed("starting the upload", e))?;
+        if !res.status().is_success() {
+            let status = res.status();
+            let body = res.text().await.unwrap_or_default();
+            tracing::warn!(%status, %body, "starting the YouTube upload failed");
+            return Err(VideoApiError::Google(PlainText(
+                "starting the upload failed".into(),
+            )));
+        }
+        let upload_url = res
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .ok_or_else(|| google_failed("starting the upload", "no upload URL returned"))?;
+        Ok(Json(UploadSession { upload_url }))
+    }
+
+    /// Attaches a finished upload to the match. The video must be on the
+    /// caller's connected channel. Replaces any video already on the match.
+    #[oai(path = "/matches/:match_id/video", method = "post")]
+    async fn register_match_video(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        Data(oauth): Data<&Option<GoogleOAuthConfig>>,
+        Data(cipher): Data<&Option<TokenCipher>>,
+        AuthSchema(jwt): AuthSchema,
+        Path(match_id): Path<String>,
+        Json(input): Json<RegisterVideoInput>,
+    ) -> Result<Json<MatchVideo>, VideoApiError> {
+        let uid = require_uid(dao, &jwt).await?;
+        let youtube = YoutubeServices::new(oauth, cipher)?;
+        require_match_admin(dao, &match_id, &uid).await?;
+        let connection = require_connection(dao, &uid).await?;
+        let access_token = youtube.access_token(&connection).await?;
+
+        let video = youtube
+            .video(&access_token, &input.video_id)
+            .await?
+            .ok_or_else(|| VideoApiError::NotFound(PlainText("video not found".into())))?;
+        let (Some(snippet), Some(status)) = (video.snippet, video.status) else {
+            return Err(google_failed("looking up the video", "incomplete response"));
+        };
+        if snippet.channel_id != connection.channel_id {
+            return Err(VideoApiError::Forbidden(PlainText(
+                "that video isn't on your connected channel".into(),
+            )));
+        }
+
+        let now = chrono::Utc::now().to_rfc3339();
+        let record = MatchVideoRecord {
+            match_id,
+            video_id: input.video_id,
+            uploaded_by_user_id: uid,
+            privacy_status: status.privacy_status,
+            status: state_for_upload_status(&status.upload_status),
+            created_at: now.clone(),
+            updated_at: now,
+        };
+        dao.put_match_video(&record).await?;
+        Ok(Json(record.into()))
+    }
+
+    /// The match's video, if it has one. While YouTube is still processing it,
+    /// this checks with YouTube and returns the latest state.
+    #[oai(path = "/matches/:match_id/video", method = "get")]
+    async fn get_match_video(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        Data(oauth): Data<&Option<GoogleOAuthConfig>>,
+        Data(cipher): Data<&Option<TokenCipher>>,
+        AuthSchema(jwt): AuthSchema,
+        Path(match_id): Path<String>,
+    ) -> Result<Json<MatchVideo>, VideoApiError> {
+        require_uid(dao, &jwt).await?;
+        let mut record = dao
+            .get_match_video(&match_id)
+            .await?
+            .ok_or_else(|| VideoApiError::NotFound(PlainText("no video".into())))?;
+
+        if record.status == MatchVideoStatus::Processing
+            && let Ok(youtube) = YoutubeServices::new(oauth, cipher)
+            && let Some(connection) = dao
+                .get_youtube_connection(&record.uploaded_by_user_id)
+                .await?
+            && let Ok(access_token) = youtube.access_token(&connection).await
+        {
+            // A failed check just leaves the last known state.
+            if let Ok(found) = youtube.video(&access_token, &record.video_id).await {
+                let (status, privacy) = match found.and_then(|v| v.status) {
+                    Some(s) => (state_for_upload_status(&s.upload_status), s.privacy_status),
+                    None => (MatchVideoStatus::Failed, record.privacy_status.clone()),
+                };
+                if status != record.status || privacy != record.privacy_status {
+                    record.status = status;
+                    record.privacy_status = privacy;
+                    record.updated_at = chrono::Utc::now().to_rfc3339();
+                    dao.put_match_video(&record).await?;
+                }
+            }
+        }
+        Ok(Json(record.into()))
+    }
+
+    /// Detaches the match's video. It stays on the owner's YouTube channel.
+    /// Match admins only.
+    #[oai(path = "/matches/:match_id/video", method = "delete")]
+    async fn delete_match_video(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(jwt): AuthSchema,
+        Path(match_id): Path<String>,
+    ) -> Result<PlainText<String>, VideoApiError> {
+        let uid = require_uid(dao, &jwt).await?;
+        require_match_admin(dao, &match_id, &uid).await?;
+        dao.delete_match_video(&match_id).await?;
+        Ok(PlainText("removed".into()))
+    }
+
     /// Disconnect YouTube. Doesn't revoke the grant on Google's side (the
     /// user can do that from their Google account) — just stops Agon from
     /// being able to use it.
@@ -445,6 +906,44 @@ mod tests {
         blob[last] ^= 0xFF;
         let tampered = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, blob);
         assert!(c.decrypt(&tampered).is_none());
+    }
+
+    #[test]
+    fn upload_status_maps_to_video_state() {
+        assert_eq!(
+            state_for_upload_status("processed"),
+            MatchVideoStatus::Ready
+        );
+        assert_eq!(
+            state_for_upload_status("uploaded"),
+            MatchVideoStatus::Processing
+        );
+        for failed in ["failed", "rejected", "deleted"] {
+            assert_eq!(state_for_upload_status(failed), MatchVideoStatus::Failed);
+        }
+    }
+
+    #[test]
+    fn titles_are_trimmed_capped_and_never_empty() {
+        assert_eq!(clean_title("  Sunday five-a-side  "), "Sunday five-a-side");
+        assert_eq!(
+            clean_title(&"x".repeat(150)).chars().count(),
+            MAX_TITLE_CHARS
+        );
+        assert_eq!(clean_title("   "), "Match recording");
+    }
+
+    #[test]
+    fn upload_origin_is_the_uis_origin() {
+        assert_eq!(
+            ui_origin("https://get-agon.com/settings/youtube").as_deref(),
+            Some("https://get-agon.com")
+        );
+        assert_eq!(
+            ui_origin("http://localhost:5173/settings/youtube").as_deref(),
+            Some("http://localhost:5173")
+        );
+        assert!(ui_origin("not a url").is_none());
     }
 
     #[test]

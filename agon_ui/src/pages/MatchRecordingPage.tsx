@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, Circle, Download, Square, Trash2 } from 'lucide-react'
+import { UploadRecordingCard } from '@/components/agon/UploadRecordingCard'
 import { Button } from '@/components/ui/button'
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
 import { useMatchQuery } from '@/hooks/useMatch'
@@ -195,6 +196,8 @@ export function MatchRecordingPage() {
               <Square className="size-4 fill-current" /> Stop recording
             </Button>
           )}
+
+          {!busy && hasSaved && <UploadRecordingCard matchId={matchId} matchName={match.name} />}
 
           {!busy && hasSaved && (
             <div className="flex flex-col gap-3 rounded-xl border bg-card p-4">

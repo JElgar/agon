@@ -271,6 +271,10 @@ pub enum Sk {
     /// has at most one connection, reconnecting replaces it in place rather
     /// than creating a second item.
     YoutubeConnection,
+    /// The recording of a match uploaded to YouTube (see `dao::match_video`),
+    /// in the match's partition. `#VIDEO` — a singleton marker: a match has
+    /// at most one video.
+    MatchVideo,
     /// Records what a match contributed to one participant's per-sport stats
     /// (`{ played, won }`), in the match's partition. `STATCONTRIB#<userId>`.
     /// The async stats reconciler diffs the desired contribution (from the
@@ -344,6 +348,7 @@ impl Sk {
             Sk::Meta => "#META",
             Sk::Guard => "#GUARD",
             Sk::YoutubeConnection => "#YOUTUBE",
+            Sk::MatchVideo => "#VIDEO",
             Sk::Follower(_) => "FOLLOWER",
             Sk::Member(_) => "MEMBER",
             Sk::Side(_) => "SIDE",
@@ -547,7 +552,7 @@ impl fmt::Display for Sk {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             // Marker keys (the prefix is the whole key).
-            Sk::Profile | Sk::Meta | Sk::Guard | Sk::YoutubeConnection => {
+            Sk::Profile | Sk::Meta | Sk::Guard | Sk::YoutubeConnection | Sk::MatchVideo => {
                 write!(f, "{}", self.prefix())
             }
 
@@ -610,6 +615,7 @@ impl FromStr for Sk {
         match s {
             "#PROFILE" => return Ok(Sk::Profile),
             "#YOUTUBE" => return Ok(Sk::YoutubeConnection),
+            "#VIDEO" => return Ok(Sk::MatchVideo),
             "#META" => return Ok(Sk::Meta),
             "#GUARD" => return Ok(Sk::Guard),
             _ => {}
@@ -730,6 +736,7 @@ mod tests {
         sk_roundtrip(Sk::Meta, "#META");
         sk_roundtrip(Sk::Guard, "#GUARD");
         sk_roundtrip(Sk::YoutubeConnection, "#YOUTUBE");
+        sk_roundtrip(Sk::MatchVideo, "#VIDEO");
     }
 
     #[test]

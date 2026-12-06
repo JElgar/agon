@@ -305,16 +305,18 @@ impl Dao {
         Ok(summaries)
     }
 
-    /// One player's GPS fixes for a match, oldest first.
+    /// One player's batches of one kind for a match, oldest first. `metric`
+    /// is the sort-key segment (`MetricSamplesRecord::metric`).
     #[tracing::instrument(skip(self))]
-    pub async fn list_gps_fixes(
+    pub async fn list_metric_batches(
         &self,
         match_id: &str,
         user_id: &str,
-    ) -> DaoResult<Vec<GpsSampleRecord>> {
+        metric: &str,
+    ) -> DaoResult<Vec<MetricBatchRecord>> {
         // A long recording can run past DynamoDB's 1 MB page, so follow
-        // `last_evaluated_key` until the player's whole track is read.
-        let mut fixes = Vec::new();
+        // `last_evaluated_key` until the player's whole trace is read.
+        let mut batches = Vec::new();
         let mut start_key = None;
         loop {
             let out = self
@@ -324,21 +326,33 @@ impl Dao {
                 .key_condition_expression("#pk = :pk AND begins_with(SK, :sk)")
                 .expression_attribute_names("#pk", ATTR_PK)
                 .expression_attribute_values(":pk", s(Pk::Match(match_id.into()).to_string()))
-                .expression_attribute_values(":sk", s(Sk::metric_player_prefix("gps", user_id)))
+                .expression_attribute_values(":sk", s(Sk::metric_player_prefix(metric, user_id)))
                 .set_exclusive_start_key(start_key)
                 .send()
                 .await
                 .map_err(|e| DaoError::Dynamo(e.to_string()))?;
 
             for item in out.items.unwrap_or_default() {
-                let batch: MetricBatchRecord = from_item(item)?;
-                if let MetricSamplesRecord::Gps(samples) = batch.samples {
-                    fixes.extend(samples);
-                }
+                batches.push(from_item(item)?);
             }
             start_key = out.last_evaluated_key;
             if start_key.is_none() {
                 break;
+            }
+        }
+        Ok(batches)
+    }
+
+    /// One player's GPS fixes for a match, oldest first.
+    pub async fn list_gps_fixes(
+        &self,
+        match_id: &str,
+        user_id: &str,
+    ) -> DaoResult<Vec<GpsSampleRecord>> {
+        let mut fixes = Vec::new();
+        for batch in self.list_metric_batches(match_id, user_id, "gps").await? {
+            if let MetricSamplesRecord::Gps(samples) = batch.samples {
+                fixes.extend(samples);
             }
         }
         Ok(fixes)

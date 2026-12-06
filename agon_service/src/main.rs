@@ -2826,6 +2826,27 @@ struct PlayerWearableStats {
 }
 
 #[derive(Object)]
+struct HeartRatePoint {
+    at: chrono::DateTime<chrono::Utc>,
+    bpm: u32,
+}
+
+#[derive(Object)]
+struct DistancePoint {
+    at: chrono::DateTime<chrono::Utc>,
+    /// Metres covered since the previous point.
+    metres: f64,
+}
+
+/// A player's heart rate and distance over a match, oldest first, for
+/// plotting.
+#[derive(Object)]
+struct PlayerMetricSeries {
+    heart_rate: Vec<HeartRatePoint>,
+    distance: Vec<DistancePoint>,
+}
+
+#[derive(Object)]
 struct GpsFix {
     lat: f64,
     lng: f64,
@@ -8147,6 +8168,58 @@ impl Api {
             })
             .collect();
         Ok(Json(MatchWearableStats { players }))
+    }
+
+    /// A player's heart-rate and distance readings for a match, each with its
+    /// own timestamp.
+    #[oai(path = "/matches/:match_id/players/:user_id/metrics", method = "get")]
+    async fn get_player_metric_series(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(_jwt_data): AuthSchema,
+        Path(match_id): Path<String>,
+        Path(user_id): Path<String>,
+    ) -> Result<Json<PlayerMetricSeries>> {
+        let at = |started_at: &str, offset_s: i64| -> Result<chrono::DateTime<chrono::Utc>> {
+            let start = chrono::DateTime::parse_from_rfc3339(started_at)
+                .map_err(|e| dao_internal(dao::DaoError::Malformed(e.to_string())))?;
+            Ok(start.with_timezone(&chrono::Utc) + chrono::Duration::seconds(offset_s))
+        };
+
+        let mut heart_rate = Vec::new();
+        for batch in dao
+            .list_metric_batches(&match_id, &user_id, "heart_rate")
+            .await
+            .map_err(dao_internal)?
+        {
+            if let dao::records::MetricSamplesRecord::HeartRate(samples) = batch.samples {
+                for s in samples {
+                    heart_rate.push(HeartRatePoint {
+                        at: at(&batch.started_at, s.offset_s)?,
+                        bpm: s.bpm,
+                    });
+                }
+            }
+        }
+        let mut distance = Vec::new();
+        for batch in dao
+            .list_metric_batches(&match_id, &user_id, "distance")
+            .await
+            .map_err(dao_internal)?
+        {
+            if let dao::records::MetricSamplesRecord::Distance(samples) = batch.samples {
+                for s in samples {
+                    distance.push(DistancePoint {
+                        at: at(&batch.started_at, s.offset_s)?,
+                        metres: s.metres,
+                    });
+                }
+            }
+        }
+        Ok(Json(PlayerMetricSeries {
+            heart_rate,
+            distance,
+        }))
     }
 
     /// A player's good-quality GPS fixes for a match, oldest first, for

@@ -138,3 +138,9 @@ by `metric`: `heart_rate` (`samples: [{offset_s, bpm}]`), `distance`
 quality}]`), each with a `started_at`. The metric is the variant, not a path
 segment or free string, so a batch can't carry samples of the wrong shape. A
 new metric is a new variant on `MetricSamplesRecord` and the API union.
+
+## Reading series for graphs
+
+`GET /matches/:match_id/players/:user_id/metrics` returns the player's
+`heart_rate` (`{at, bpm}`) and `distance` (`{at, metres}`) points oldest first,
+with absolute timestamps (the batch's `started_at` plus each sample's offset).

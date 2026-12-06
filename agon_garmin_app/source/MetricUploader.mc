@@ -10,7 +10,7 @@ import Toybox.Timer;
 //! recording and posts them to `POST /matches/:id/metrics`.
 //!
 //! Samples are taken every `SAMPLE_INTERVAL_MS` and flushed in one batch per
-//! metric every `SAMPLES_PER_BATCH` samples (2 minutes), through
+//! metric every `SAMPLES_PER_BATCH` samples (5 minutes), through
 //! `LiveApiClient.enqueueRequest` so they share its one-request-at-a-time
 //! queue. A batch whose request fails is re-sent once; the server ignores a
 //! batch it already has (same `started_at`), so a resend can't double count.
@@ -24,7 +24,7 @@ import Toybox.Timer;
 class MetricUploader {
 
     const SAMPLE_INTERVAL_MS = 5000;
-    const SAMPLES_PER_BATCH = 24;
+    const SAMPLES_PER_BATCH = 60;
 
     var _timer as Timer.Timer or Null;
     var _liveApi as LiveApiClient;

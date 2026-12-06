@@ -22,6 +22,7 @@ import { cn } from '@/lib/utils'
 import { scheduledDateTime } from '@/lib/datetime'
 import { directionsUrl } from '@/lib/location'
 import { MatchLocation } from '@/components/agon/MatchLocation'
+import { MatchVideoCard } from '@/components/agon/MatchVideoCard'
 import { addMatchToCalendar } from '@/lib/calendar'
 import { Button } from '@/components/ui/button'
 import { WaitlistSection } from '@/components/agon/WaitlistSection'
@@ -935,6 +936,7 @@ function MatchDetail({
           {yourGameCard}
           {statCards}
           {!singles && <WhoPlayedCard match={match} title="Who played" onClick={() => setMatchTab('players')} />}
+          <MatchVideoCard matchId={match.id} canManage={canEdit} />
           {commentsCard}
           {rulesCard}
           {adminFooter}

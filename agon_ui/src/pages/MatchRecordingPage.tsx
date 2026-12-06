@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronLeft, Circle, Download, Square, Trash2 } from 'lucide-react'
+import { UploadRecordingCard } from '@/components/agon/UploadRecordingCard'
 import { Button } from '@/components/ui/button'
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
 import { useMatchQuery } from '@/hooks/useMatch'
 import { useMatchScore } from '@/hooks/useMatchScore'
+import { useMatchVideos } from '@/hooks/useMatchVideos'
 import { canManageMatch } from '@/lib/members'
 import {
   assembleRecording,
@@ -59,6 +61,8 @@ export function MatchRecordingPage() {
   const scoreQuery = useMatchScore(matchId, { refetchInterval: 5000 })
 
   const [status, setStatus] = useState<RecorderStatus>(IDLE)
+  const [confirmingReplace, setConfirmingReplace] = useState(false)
+  const uploadedVideo = !!useMatchVideos(matchId).data?.length
   const [now, setNow] = useState(() => Date.now())
   const recorderRef = useRef<MatchRecorder | null>(null)
   const previewRef = useRef<HTMLDivElement | null>(null)
@@ -184,17 +188,42 @@ export function MatchRecordingPage() {
             </p>
           )}
 
-          {!busy && (
-            <Button size="lg" onClick={start}>
+          {!busy && !confirmingReplace && (
+            <Button size="lg" onClick={() => (hasSaved ? setConfirmingReplace(true) : void start())}>
               <Circle className="size-4 fill-current" />
               {hasSaved ? 'Start a new recording' : 'Start recording'}
             </Button>
+          )}
+          {!busy && confirmingReplace && (
+            <div className="flex flex-col gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-4">
+              <p className="text-sm">
+                {uploadedVideo
+                  ? "This match already has a video on YouTube. Recording again replaces the copy saved on this phone."
+                  : "The saved recording hasn't been uploaded. Recording again deletes it, so upload or download it first if you want to keep it."}
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  variant="destructive"
+                  onClick={() => {
+                    setConfirmingReplace(false)
+                    void start()
+                  }}
+                >
+                  Replace and record
+                </Button>
+                <Button variant="ghost" onClick={() => setConfirmingReplace(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
           )}
           {recording && (
             <Button size="lg" variant="destructive" onClick={() => void recorderRef.current?.stop()}>
               <Square className="size-4 fill-current" /> Stop recording
             </Button>
           )}
+
+          {!busy && hasSaved && <UploadRecordingCard matchId={matchId} matchName={match.name} />}
 
           {!busy && hasSaved && (
             <div className="flex flex-col gap-3 rounded-xl border bg-card p-4">

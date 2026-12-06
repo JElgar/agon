@@ -1765,6 +1765,45 @@ pub struct YoutubeConnectionRecord {
     pub connected_at: String,
 }
 
+/// Where a match's YouTube video is in its life.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchVideoStatus {
+    /// Uploaded; YouTube is still processing it, so it can't play yet.
+    Processing,
+    /// Processed and playable.
+    Ready,
+    /// YouTube rejected, failed or removed it.
+    Failed,
+}
+
+/// Where a match's video is hosted and the details needed to play it. Other
+/// hosts (e.g. video Agon stores itself) get their own variant.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MatchVideoSource {
+    Youtube {
+        video_id: String,
+        /// The user whose channel holds the video, and whose connection is
+        /// used to check on it.
+        uploaded_by_user_id: String,
+        /// `unlisted`, `public` or `private`, as YouTube last reported it.
+        privacy_status: String,
+    },
+}
+
+/// `MATCH#<matchId>` / `VIDEO#<id>` — a video of a match (see
+/// `dao::match_video`). A match can have several.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MatchVideoRecord {
+    pub id: String,
+    pub match_id: String,
+    pub status: MatchVideoStatus,
+    pub source: MatchVideoSource,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 /// `ASSET#<assetId>` / `#META` — an uploadable asset.
 ///
 /// `status` is "pending" | "uploaded" | "failed". `url` is set once uploaded.

@@ -271,6 +271,9 @@ pub enum Sk {
     /// has at most one connection, reconnecting replaces it in place rather
     /// than creating a second item.
     YoutubeConnection,
+    /// A video of a match (see `dao::match_video`), in the match's partition.
+    /// `VIDEO#<videoId>` — a match can have any number.
+    MatchVideo(String),
     /// Records what a match contributed to one participant's per-sport stats
     /// (`{ played, won }`), in the match's partition. `STATCONTRIB#<userId>`.
     /// The async stats reconciler diffs the desired contribution (from the
@@ -344,6 +347,7 @@ impl Sk {
             Sk::Meta => "#META",
             Sk::Guard => "#GUARD",
             Sk::YoutubeConnection => "#YOUTUBE",
+            Sk::MatchVideo(_) => "VIDEO",
             Sk::Follower(_) => "FOLLOWER",
             Sk::Member(_) => "MEMBER",
             Sk::Side(_) => "SIDE",
@@ -423,6 +427,11 @@ impl Sk {
     /// Lists a series' claimed occurrences, ordered by `starts_at`: `OCCURRENCE#`.
     pub fn occurrence_prefix() -> String {
         format!("{}{DELIMITER}", Sk::Occurrence(String::new()).prefix())
+    }
+
+    /// Lists a match's videos: `VIDEO#`.
+    pub fn match_video_prefix() -> String {
+        format!("{}{DELIMITER}", Sk::MatchVideo(String::new()).prefix())
     }
 
     /// Lists a match's likes: `LIKE#`.
@@ -561,6 +570,7 @@ impl fmt::Display for Sk {
             | Sk::Occurrence(v)
             | Sk::Score(v)
             | Sk::Like(v)
+            | Sk::MatchVideo(v)
             | Sk::ScoreSubmission(v)
             | Sk::Comment(v)
             | Sk::Reply(v)
@@ -649,6 +659,7 @@ impl FromStr for Sk {
             "OCCURRENCE" => Ok(Sk::Occurrence(rest.into())),
             "LIVESCORE" => Ok(Sk::Score(rest.into())),
             "LIKE" => Ok(Sk::Like(rest.into())),
+            "VIDEO" => Ok(Sk::MatchVideo(rest.into())),
             "LIVEEVT" => rest
                 .parse::<u32>()
                 .map(Sk::LiveEvent)
@@ -730,6 +741,7 @@ mod tests {
         sk_roundtrip(Sk::Meta, "#META");
         sk_roundtrip(Sk::Guard, "#GUARD");
         sk_roundtrip(Sk::YoutubeConnection, "#YOUTUBE");
+        sk_roundtrip(Sk::MatchVideo("v1".into()), "VIDEO#v1");
     }
 
     #[test]

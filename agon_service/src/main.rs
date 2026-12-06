@@ -2894,14 +2894,15 @@ struct MatchMetricsSummary {
 
 #[derive(ApiResponse)]
 enum AppendMetricBatchResponse {
-    /// Appended; the current derived summary (if any) is read separately,
-    /// not echoed back here — see `docs/garmin-heart-rate.md`'s follow-up
-    /// notes on the read endpoint.
+    /// Appended. The summary and series are read from their own endpoints.
     #[oai(status = 204)]
     Ok,
 
     #[oai(status = 400)]
     ValidationError(Json<ErrorMessage>),
+
+    #[oai(status = 403)]
+    Forbidden(Json<ErrorMessage>),
 
     #[oai(status = 404)]
     NotFound(Json<ErrorMessage>),
@@ -8149,14 +8150,19 @@ impl Api {
             )));
         }
 
-        if dao
-            .get_match(&match_id)
-            .await
-            .map_err(dao_internal)?
-            .is_none()
-        {
+        let Some(agg) = dao.get_match(&match_id).await.map_err(dao_internal)? else {
             return Ok(AppendMetricBatchResponse::NotFound(Json(ErrorMessage {
                 message: "match not found".into(),
+            })));
+        };
+        // Metrics are the caller's own, so they must be on the roster.
+        if !agg
+            .players
+            .iter()
+            .any(|p| p.user_id.as_deref() == Some(caller_uid.as_str()) && p.occupies_slot())
+        {
+            return Ok(AppendMetricBatchResponse::Forbidden(Json(ErrorMessage {
+                message: "only players in the match can record metrics for it".into(),
             })));
         }
 

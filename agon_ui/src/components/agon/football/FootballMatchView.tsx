@@ -1295,6 +1295,7 @@ export function PlayerRow({
             className="h-9 rounded-full px-3.5 text-[13px] font-bold"
           />
         )}
+        {expandable && (open ? <ChevronUp className="size-5 shrink-0" /> : <ChevronDown className="size-5 shrink-0 text-muted-foreground" />)}
         {showRoleMenu && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1319,7 +1320,6 @@ export function PlayerRow({
             </DropdownMenuContent>
           </DropdownMenu>
         )}
-        {expandable && (open ? <ChevronUp className="size-5 shrink-0" /> : <ChevronDown className="size-5 shrink-0 text-muted-foreground" />)}
       </div>
       {expandable && open && summary && matchId && <PlayerMetricsPanel matchId={matchId} summary={summary} />}
     </div>

@@ -841,6 +841,7 @@ function MatchDetail({
             {yourGameCard}
             {!editingRoster && isLiveSport && matchView === 'finished' && playersView('top')}
             {statCards}
+            <MatchVideoCard matchId={match.id} canManage={canEdit} />
             {rulesCard}
             {adminFooter}
           </div>

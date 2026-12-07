@@ -50,7 +50,30 @@ pub struct JwtClaims {
     pub email: Option<String>,
     #[serde(default)]
     pub device_scope: Option<String>,
+    /// Set by Supabase's OAuth server on a token it issued to a third-party
+    /// client (an API integration or MCP client) acting for the user. Absent
+    /// on a direct login. Such a token is restricted to the endpoints that
+    /// accept `SCOPE_MATCHES_API` (see `JwtClaims::scope`).
+    #[serde(default)]
+    pub client_id: Option<String>,
 }
+
+impl JwtClaims {
+    /// The restriction this credential carries, if any: a paired device's
+    /// `device_scope`, or `SCOPE_MATCHES_API` for an OAuth client token.
+    /// `None` is a full login.
+    pub fn scope(&self) -> Option<&str> {
+        match (&self.device_scope, &self.client_id) {
+            (Some(s), _) => Some(s.as_str()),
+            (None, Some(_)) => Some(SCOPE_MATCHES_API),
+            (None, None) => None,
+        }
+    }
+}
+
+/// The scope of an OAuth client token: creating and reading matches, on
+/// behalf of the user who authorized the client.
+pub const SCOPE_MATCHES_API: &str = "matches_api";
 
 /// The one scope a paired device's token ever carries today — narrows it to
 /// exactly the live-scoring endpoints a watch needs (see
@@ -324,6 +347,7 @@ impl DeviceTokenSigner {
             role: None,
             email: None,
             device_scope: Some(SCOPE_LIVE_SCORING.to_string()),
+            client_id: None,
         };
 
         let mut header = Header::new(Algorithm::ES256);
@@ -380,6 +404,7 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
             role: None,
             email: Some("user-1@example.com".into()),
             device_scope: None,
+            client_id: None,
         }
     }
 

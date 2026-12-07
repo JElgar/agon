@@ -35,7 +35,7 @@ use agon_services_core::dao;
 // JWT verification (asymmetric; Supabase JWKS + static test key).
 mod admin;
 mod auth;
-use auth::{DeviceTokenSigner, JwtClaims, JwtVerifier, SCOPE_LIVE_SCORING};
+use auth::{DeviceTokenSigner, JwtClaims, JwtVerifier, SCOPE_LIVE_SCORING, SCOPE_MATCHES_API};
 // Boundary mapping between API models and DAO records.
 mod mapping;
 // Per-sport API-side surface (types, event fold, dispatch helpers, DAO
@@ -3584,6 +3584,20 @@ impl Api {
             .ok_or_else(|| Error::from_string("user not found", StatusCode::UNAUTHORIZED))
     }
 
+    /// `require_uid_scoped` for an endpoint that accepts several scopes.
+    async fn require_uid_scoped_any(
+        &self,
+        dao: &dao::Dao,
+        jwt: &JwtClaims,
+        allowed_scopes: &[&str],
+    ) -> Result<String> {
+        check_scope_any(jwt, allowed_scopes)?;
+        dao.get_user_id_by_sub(&jwt.sub)
+            .await
+            .map_err(dao_internal)?
+            .ok_or_else(|| Error::from_string("user not found", StatusCode::UNAUTHORIZED))
+    }
+
     #[oai(path = "/users/me", method = "get")]
     async fn get_current_user(
         &self,
@@ -4376,7 +4390,9 @@ impl Api {
     ) -> Result<CreateMatchResponse> {
         info!("Creating match {}", input.name);
         let mut input = input.0;
-        let uid = self.require_uid(dao, &jwt_data).await?;
+        let uid = self
+            .require_uid_scoped(dao, &jwt_data, SCOPE_MATCHES_API)
+            .await?;
 
         // Adding this match to an existing tournament (manual-generation
         // league only — see `CreateMatchInput::tournament_id`'s doc
@@ -5066,9 +5082,10 @@ impl Api {
     ) -> Result<GetMatchResponse> {
         info!("Getting match {match_id}");
         // Scoped (not just require_uid) so a paired device can look up
-        // match details for its picker — see docs/garmin-live-scoring.md.
+        // match details for its picker — see docs/garmin-live-scoring.md —
+        // and an OAuth client can read a match it was authorized for.
         let uid = self
-            .require_uid_scoped(dao, &jwt_data, SCOPE_LIVE_SCORING)
+            .require_uid_scoped_any(dao, &jwt_data, &[SCOPE_LIVE_SCORING, SCOPE_MATCHES_API])
             .await?;
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
             Some(a) => a,
@@ -13765,9 +13782,14 @@ fn now_iso() -> String {
 /// by the couple of handlers — `get_match_score` among them — that don't
 /// otherwise need `require_uid`'s uid resolution at all.
 fn check_scope(jwt: &JwtClaims, allowed_scope: Option<&str>) -> Result<()> {
-    match &jwt.device_scope {
+    check_scope_any(jwt, allowed_scope.as_slice())
+}
+
+/// `check_scope` for an endpoint that accepts more than one scope.
+fn check_scope_any(jwt: &JwtClaims, allowed_scopes: &[&str]) -> Result<()> {
+    match jwt.scope() {
         None => Ok(()),
-        Some(s) if allowed_scope == Some(s.as_str()) => Ok(()),
+        Some(s) if allowed_scopes.contains(&s) => Ok(()),
         Some(s) => Err(Error::from_string(
             format!("this credential is scoped to `{s}` and cannot call this endpoint"),
             StatusCode::FORBIDDEN,
@@ -13850,6 +13872,7 @@ mod scope_tests {
             role: None,
             email: None,
             device_scope: device_scope.map(str::to_string),
+            client_id: None,
         }
     }
 
@@ -13871,6 +13894,16 @@ mod scope_tests {
     fn a_scoped_token_passes_a_matching_scoped_check() {
         let jwt = claims(Some(SCOPE_LIVE_SCORING));
         assert!(check_scope(&jwt, Some(SCOPE_LIVE_SCORING)).is_ok());
+    }
+
+    #[test]
+    fn an_oauth_client_token_only_passes_the_matches_api_scope() {
+        let mut jwt = claims(None);
+        jwt.client_id = Some("client".into());
+        assert!(check_scope(&jwt, None).is_err());
+        assert!(check_scope(&jwt, Some(SCOPE_LIVE_SCORING)).is_err());
+        assert!(check_scope(&jwt, Some(SCOPE_MATCHES_API)).is_ok());
+        assert!(check_scope_any(&jwt, &[SCOPE_LIVE_SCORING, SCOPE_MATCHES_API]).is_ok());
     }
 
     #[test]
@@ -14696,6 +14729,7 @@ async fn main() {
                 role: None,
                 email,
                 device_scope: None,
+                client_id: None,
             };
 
             let mut header = Header::new(Algorithm::ES256);

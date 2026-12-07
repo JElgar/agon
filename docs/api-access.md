@@ -1,0 +1,42 @@
+# Third-party API access (OAuth)
+
+Third-party apps and MCP clients call the Agon API with an OAuth 2.1 access
+token issued by Supabase Auth's OAuth server, on behalf of the user who
+approved the app. There is no separate Agon token format: the token is a
+normal Supabase JWT, so `JwtVerifier` verifies it against the same JWKS as a
+login, and `require_uid` maps its `sub` to the user's internal id.
+
+## Flow
+
+1. The client discovers the server at
+   `https://<project-ref>.supabase.co/.well-known/oauth-authorization-server/auth/v1`
+   and registers itself (dynamic client registration) or uses a client created
+   in the Supabase dashboard.
+2. It sends the user to the authorization endpoint with PKCE. Supabase
+   redirects to `<agon_ui>/oauth/consent?authorization_id=...`
+   (`OAuthConsentPage`), where the user approves or denies.
+3. The client exchanges the code for an access and refresh token and sends
+   `Authorization: Bearer <access token>` to the API.
+
+## What a client token can do
+
+Supabase stamps tokens issued to a client with a `client_id` claim. The API
+treats any such token as scoped to `SCOPE_MATCHES_API` (`JwtClaims::scope`),
+so it is accepted only by:
+
+- `POST /matches`: the approving user is the creator.
+- `GET /matches/{match_id}`: visibility rules are the same as for the user.
+
+Every other endpoint rejects it with 403, the same default-closed rule as a
+paired device's token. Supabase's OAuth server only offers the OIDC scopes
+(`openid`, `email`, `profile`, `phone`), so this restriction is fixed by the
+API and not negotiated per client.
+
+## Supabase setup (once per environment)
+
+In the Supabase dashboard, under Authentication, OAuth Server:
+
+- Enable the OAuth server.
+- Set the authorization path to `/oauth/consent` on the Agon UI origin.
+- Enable dynamic client registration if MCP clients should register
+  themselves. The consent screen is what gates each registered client.

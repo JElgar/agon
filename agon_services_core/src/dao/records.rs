@@ -773,6 +773,11 @@ pub enum TournamentEntryAudienceRecord {
 pub enum TournamentFormatRecord {
     Knockout,
     League,
+    /// A run of rounds between the same players with the sides reshuffled
+    /// each round — no fixed squads and no fixture list. Created by
+    /// splitting a live match when players change sides
+    /// (`POST /matches/{id}/split`); standings count wins per player.
+    Rotating,
 }
 
 /// How entrants are ordered into the bracket/fixture list at `start`

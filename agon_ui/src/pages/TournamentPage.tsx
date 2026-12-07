@@ -78,7 +78,7 @@ export function TournamentPage() {
 
   const standingsQuery = useQuery({
     queryKey: ['tournament', tournamentId, 'standings'],
-    enabled: !!tournamentId && started && tournament?.format === 'league',
+    enabled: !!tournamentId && started && tournament?.format !== 'knockout',
     queryFn: async (): Promise<TournamentStandingsRow[]> => {
       const { data, error } = await fetchClient.GET('/tournaments/{tournament_id}/standings', {
         params: { path: { tournament_id: tournamentId! } },
@@ -124,6 +124,7 @@ export function TournamentPage() {
 
   const entries = entriesQuery.data ?? []
   const matches = matchesQuery.data ?? []
+  const isRotating = tournament.format === 'rotating'
   const entryCount = started ? tournament.entry_count : entries.length
   const canStart = !started && entryCount >= tournament.min_teams
 
@@ -182,13 +183,23 @@ export function TournamentPage() {
         </FormSection>
       )}
 
+      {started && isRotating && (
+        <FormSection title="Wins by player">
+          <PlayerStandings rows={standingsQuery.data ?? []} />
+        </FormSection>
+      )}
+
       {started && (
-        <FormSection title={tournament.format === 'knockout' ? 'Bracket' : 'Fixtures'}>
+        <FormSection title={tournament.format === 'knockout' ? 'Bracket' : isRotating ? 'Rounds' : 'Fixtures'}>
           <div className="flex flex-col gap-4">
             {groupMatchesByRound(matches).map(([round, roundMatches]) => (
               <div key={round} className="flex flex-col gap-2">
                 <h3 className="px-1 text-xs font-bold uppercase text-muted-foreground">
-                  {tournament.format === 'knockout' ? roundLabel(round, matches.length) : `Matchday ${round + 1}`}
+                  {tournament.format === 'knockout'
+                    ? roundLabel(round, matches.length)
+                    : isRotating
+                      ? `Round ${round + 1}`
+                      : `Matchday ${round + 1}`}
                 </h3>
                 <div className={CARD}>
                   {roundMatches.map((match) => (
@@ -416,7 +427,32 @@ function entrantNames(matches: TournamentMatchSummary[]): Map<string, string> {
   return names
 }
 
-function StandingsTable({ rows, names }: { rows: TournamentStandingsRow[]; names: Map<string, string> }) {
+/** A rotating tournament's table: one row per player, since the sides
+ *  change every round. Ranked by wins. */
+function PlayerStandings({ rows }: { rows: TournamentStandingsRow[] }) {
+  const names = useEntrantDisplays(
+    rows.map((r) => r.entrant_id),
+    'players',
+  )
+  const ranked = rows.map((r) => ({ ...r, name: names.get(r.entrant_id)?.name ?? r.entrant_id }))
+  return (
+    <StandingsTable
+      rows={ranked}
+      names={new Map(ranked.map((r) => [r.entrant_id, r.name]))}
+      entrantHeading="Player"
+    />
+  )
+}
+
+function StandingsTable({
+  rows,
+  names,
+  entrantHeading = 'Entrant',
+}: {
+  rows: TournamentStandingsRow[]
+  names: Map<string, string>
+  entrantHeading?: string
+}) {
   if (rows.length === 0) {
     return (
       <div className={CARD}>
@@ -429,7 +465,7 @@ function StandingsTable({ rows, names }: { rows: TournamentStandingsRow[]; names
       <table className="w-full text-sm">
         <thead>
           <tr className="text-left text-xs text-muted-foreground">
-            <th className="pb-1.5">Entrant</th>
+            <th className="pb-1.5">{entrantHeading}</th>
             <th className="pb-1.5 text-center">P</th>
             <th className="pb-1.5 text-center">W</th>
             <th className="pb-1.5 text-center">D</th>

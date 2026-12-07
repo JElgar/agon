@@ -1358,6 +1358,11 @@ struct MatchSeriesOccurrence {
     /// The occurrence's own, independently-fetchable match (`GET
     /// /matches/:id`).
     match_id: String,
+    /// Set when the occurrence was split into a tournament (players changed
+    /// teams mid-match): the tournament is shown in the series in place of
+    /// the match, since its later rounds aren't occurrences of the series.
+    tournament_id: Option<String>,
+    tournament_name: Option<String>,
 }
 
 /// One page of a series' occurrences (`GET /match-series/{series_id}/occurrences`).
@@ -1374,6 +1379,9 @@ struct MatchSeriesOccurrencePage {
 enum TournamentFormat {
     Knockout,
     League,
+    /// Rounds between the same players with the sides reshuffled each round.
+    /// Only ever created by `POST /matches/{id}/split`, never directly.
+    Rotating,
 }
 
 /// Who enters a tournament.
@@ -2166,6 +2174,43 @@ enum CreateMatchResponse {
 
     #[oai(status = 400)]
     ValidationError(PlainText<String>),
+}
+
+/// Starts (or extends) a rotating tournament by ending the current match
+/// as one round and opening the next with different sides.
+#[derive(Object)]
+struct SplitMatchInput {
+    /// Who plays on which side in the next round. Players not listed keep
+    /// the side they have now, so only the players who change teams need to
+    /// be sent. Side ids are this match's own; the next round's sides are
+    /// copies of them.
+    side_assignments: Vec<SetPlayerSideInput>,
+    /// The final score of the round being ended. Leave out for a live-scored
+    /// match: the server uses the score its live events add up to.
+    score: Option<Score>,
+    /// The winning side of the round being ended, if `score` doesn't say.
+    winner_side_id: Option<String>,
+}
+
+#[derive(ApiResponse)]
+enum SplitMatchResponse {
+    /// The next round's match.
+    #[oai(status = 200)]
+    Match(Json<Match>),
+
+    #[oai(status = 400)]
+    ValidationError(PlainText<String>),
+
+    /// Only a match's owner or an admin can split it.
+    #[oai(status = 403)]
+    Forbidden(PlainText<String>),
+
+    #[oai(status = 404)]
+    NotFound(PlainText<String>),
+
+    /// The match stopped being in progress before the split went through.
+    #[oai(status = 409)]
+    Conflict(PlainText<String>),
 }
 
 #[derive(ApiResponse)]
@@ -5056,6 +5101,305 @@ impl Api {
         Ok(CreateMatchResponse::Match(Json(m)))
     }
 
+    /// Ends a match that's in progress as one round of a rotating
+    /// tournament and opens the next round with the new sides. The first
+    /// split creates the tournament (named after the match, with the match's
+    /// owner and admins as its organisers) and makes this match its first
+    /// round; splitting a match that's already a round of a rotating
+    /// tournament adds another round to it. The new round copies this
+    /// match's details, sides and joined players, and starts out in
+    /// progress. Players who are still only invited stay on this match.
+    ///
+    /// Owner or admin only. Rejects a match that isn't in progress, or one
+    /// that belongs to a league or knockout tournament.
+    #[oai(path = "/matches/:match_id/split", method = "post")]
+    async fn split_match(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        Data(assets): Data<&Assets>,
+        AuthSchema(jwt_data): AuthSchema,
+        Path(match_id): Path<String>,
+        input: Json<SplitMatchInput>,
+    ) -> Result<SplitMatchResponse> {
+        info!("Splitting match {match_id} into a new round");
+        let input = input.0;
+        let uid = self.require_uid(dao, &jwt_data).await?;
+
+        let Some(agg) = dao.get_match(&match_id).await.map_err(dao_internal)? else {
+            return Ok(SplitMatchResponse::NotFound(PlainText(
+                "match not found".into(),
+            )));
+        };
+        if !matches!(
+            caller_match_authority_role(&agg.match_, &uid),
+            Some(dao::records::MatchPlayerRole::Owner | dao::records::MatchPlayerRole::Admin)
+        ) {
+            return Ok(SplitMatchResponse::Forbidden(PlainText(
+                "only a match owner or admin can split it into a new round".into(),
+            )));
+        }
+        if agg.match_.status != "in_progress" {
+            return Ok(SplitMatchResponse::ValidationError(PlainText(
+                "only a match that's in progress can be split into a new round".into(),
+            )));
+        }
+
+        // A match already in a tournament can only continue a rotating one.
+        let existing_tournament = match &agg.match_.tournament_id {
+            Some(tournament_id) => {
+                let tournament = dao
+                    .get_tournament(tournament_id)
+                    .await
+                    .map_err(dao_internal)?;
+                match tournament {
+                    Some(t)
+                        if t.format == dao::records::TournamentFormatRecord::Rotating
+                            && t.status == "in_progress" =>
+                    {
+                        Some(t)
+                    }
+                    _ => {
+                        return Ok(SplitMatchResponse::ValidationError(PlainText(
+                            "this match is part of a tournament that can't take another round"
+                                .into(),
+                        )));
+                    }
+                }
+            }
+            None => None,
+        };
+
+        let side_ids: std::collections::HashSet<&str> =
+            agg.sides.iter().map(|s| s.side_id.as_str()).collect();
+        for a in &input.side_assignments {
+            if !agg.players.iter().any(|p| p.player_id == a.player_id) {
+                return Ok(SplitMatchResponse::ValidationError(PlainText(format!(
+                    "player `{}` is not on this match",
+                    a.player_id
+                ))));
+            }
+            if let Some(side_id) = &a.side_id
+                && !side_ids.contains(side_id.as_str())
+            {
+                return Ok(SplitMatchResponse::ValidationError(PlainText(format!(
+                    "side `{side_id}` is not part of this match"
+                ))));
+            }
+        }
+
+        // The round's result: the caller's, or what live scoring adds up to.
+        let (score_record, winner_side_id) = match &input.score {
+            Some(score) => {
+                if score_side_ids(score)
+                    .iter()
+                    .any(|sid| !side_ids.contains(sid))
+                {
+                    return Ok(SplitMatchResponse::ValidationError(PlainText(
+                        "score references a side that is not part of this match".into(),
+                    )));
+                }
+                (score_to_record(score), input.winner_side_id.clone())
+            }
+            None => {
+                let live = if is_live_scored_sport(&agg.match_.match_type) {
+                    dao.get_match_score(&match_id, &agg.match_.match_type)
+                        .await
+                        .map_err(dao_internal)?
+                } else {
+                    None
+                };
+                let Some(record) = live else {
+                    return Ok(SplitMatchResponse::ValidationError(PlainText(
+                        "this match has no score yet, so it can't be ended as a round".into(),
+                    )));
+                };
+                let derived = match_score_from_record(&record);
+                let ids: Vec<String> = agg.sides.iter().map(|s| s.side_id.clone()).collect();
+                let winner = input
+                    .winner_side_id
+                    .clone()
+                    .or_else(|| winner_from_score(&derived, &ids));
+                (score_to_record(&derived), winner)
+            }
+        };
+
+        let now = now_iso();
+
+        // The tournament this round belongs to, and the next round's number.
+        let (tournament_id, new_round, created_tournament) = match &existing_tournament {
+            Some(t) => {
+                let mut max_round = 0;
+                let mut cursor: Option<String> = None;
+                loop {
+                    let page = dao
+                        .list_tournament_matches(&t.id, cursor.as_deref(), 50)
+                        .await
+                        .map_err(dao_internal)?;
+                    for m in &page.items {
+                        if let Some(r) = m.tournament_round {
+                            max_round = max_round.max(r.round);
+                        }
+                    }
+                    match page.next_cursor {
+                        Some(c) => cursor = Some(c),
+                        None => break,
+                    }
+                }
+                (t.id.clone(), max_round + 1, None)
+            }
+            None => {
+                let mut authority = agg.match_.authority.clone();
+                authority
+                    .entry(agg.match_.created_by_user_id.clone())
+                    .or_insert(dao::records::MatchPlayerRole::Owner);
+                let starts_at = chrono::DateTime::parse_from_rfc3339(&agg.match_.starts_at)
+                    .map_err(|e| {
+                        Error::from_string(e.to_string(), StatusCode::INTERNAL_SERVER_ERROR)
+                    })?;
+                let tournament = dao::records::TournamentRecord {
+                    id: new_id(),
+                    created_by_user_id: uid.clone(),
+                    name: agg.match_.name.clone(),
+                    description: agg.match_.description.clone(),
+                    match_type: agg.match_.match_type.clone(),
+                    format: dao::records::TournamentFormatRecord::Rotating,
+                    match_format: agg.match_.format.clone(),
+                    status: "in_progress".to_string(),
+                    entry_audience: dao::records::TournamentEntryAudienceRecord::Players,
+                    team_formation: None,
+                    squad_size: None,
+                    min_teams: 2,
+                    max_teams: None,
+                    location: agg.match_.location.clone(),
+                    frequency: "weekly".to_string(),
+                    weekday: chrono::Datelike::weekday(&starts_at).num_days_from_sunday() as u8,
+                    first_round_starts_at: agg.match_.starts_at.clone(),
+                    timezone: "UTC".to_string(),
+                    points_win: 1,
+                    points_draw: 0,
+                    points_loss: 0,
+                    seeding: dao::records::TournamentSeedingRecord::Random,
+                    generation: dao::records::TournamentGenerationRecord::Manual,
+                    entry_count: 0,
+                    authority,
+                    squad_labels: std::collections::HashMap::new(),
+                    created_at: now.clone(),
+                };
+                match dao.create_tournament(&tournament).await {
+                    Ok(()) => {}
+                    Err(dao::DaoError::Conflict(msg)) => {
+                        return Ok(SplitMatchResponse::ValidationError(PlainText(msg)));
+                    }
+                    Err(e) => return Err(dao_internal(e)),
+                }
+                (tournament.id.clone(), 1, Some(tournament))
+            }
+        };
+
+        // The next round: same match, fresh result, sides re-minted so its
+        // scores and rosters never touch this round's.
+        let side_id_map: HashMap<String, String> = agg
+            .sides
+            .iter()
+            .map(|s| (s.side_id.clone(), new_id()))
+            .collect();
+        let new_match_id = new_id();
+        let mut next = agg.match_.clone();
+        next.id = new_match_id.clone();
+        next.status = "in_progress".to_string();
+        next.starts_at = now.clone();
+        next.created_at = now.clone();
+        next.series_id = None;
+        next.tournament_id = Some(tournament_id.clone());
+        next.tournament_round = Some(dao::records::TournamentRoundInfo {
+            round: new_round,
+            slot: 0,
+        });
+        next.confirmed_score = None;
+        next.pending_score = None;
+        next.like_count = 0;
+        next.comment_count = 0;
+        next.live_seq = 0;
+        next.live_tip_seq = None;
+        next.open_joined_count = 0;
+        next.sides = agg
+            .sides
+            .iter()
+            .map(|s| {
+                let mut side = s.clone();
+                side.side_id = side_id_map[&s.side_id].clone();
+                side.open_joined_count = 0;
+                (side.side_id.clone(), side)
+            })
+            .collect();
+        next.side_authority = agg
+            .match_
+            .side_authority
+            .iter()
+            .filter_map(|(side_id, admins)| {
+                Some((side_id_map.get(side_id)?.clone(), admins.clone()))
+            })
+            .collect();
+
+        let reassigned: HashMap<&str, &Option<String>> = input
+            .side_assignments
+            .iter()
+            .map(|a| (a.player_id.as_str(), &a.side_id))
+            .collect();
+        let next_players: Vec<dao::records::MatchPlayerRecord> = agg
+            .players
+            .iter()
+            .filter(|p| p.invitation.is_none())
+            .map(|p| {
+                let side_id = match reassigned.get(p.player_id.as_str()) {
+                    Some(side_id) => (*side_id).clone(),
+                    None => p.side_id.clone(),
+                };
+                let mut player = p.clone();
+                player.player_id = new_id();
+                player.side_id = side_id.and_then(|id| side_id_map.get(&id).cloned());
+                player
+            })
+            .collect();
+
+        match dao.create_match(&next, &next_players).await {
+            Ok(()) => {}
+            Err(dao::DaoError::Conflict(msg)) => {
+                return Ok(SplitMatchResponse::ValidationError(PlainText(msg)));
+            }
+            Err(e) => return Err(dao_internal(e)),
+        }
+
+        // Only now end this round: if anything above failed, the match is
+        // still running and the split can simply be tried again.
+        match dao
+            .end_match_as_tournament_round(
+                &match_id,
+                dao::records::ConfirmedScoreRecord {
+                    score: score_record,
+                    winner_side_id,
+                },
+                created_tournament.as_ref().map(|t| (t.id.as_str(), 0)),
+            )
+            .await
+        {
+            Ok(()) => {}
+            Err(dao::DaoError::Conflict(msg)) => {
+                return Ok(SplitMatchResponse::Conflict(PlainText(msg)));
+            }
+            Err(e) => return Err(dao_internal(e)),
+        }
+
+        let tournaments = tournaments_for_matches(dao, [&next]).await?;
+        let mut sides: Vec<dao::records::MatchSideRecord> = next.sides.values().cloned().collect();
+        sides.sort_by(|a, b| a.side_id.cmp(&b.side_id));
+        let mut m = match_from_records(&next, &sides, &next_players, false, &tournaments);
+        m.viewer_role = caller_match_authority_role(&next, &uid).map(match_player_role_from_record);
+        sign_match_headers(assets, &mut m);
+        let m = self.hydrate_match(dao, m).await?;
+        Ok(SplitMatchResponse::Match(Json(m)))
+    }
+
     #[oai(path = "/matches/:match_id", method = "get")]
     async fn get_match(
         &self,
@@ -6314,10 +6658,22 @@ impl Api {
             }
             Err(e) => return Err(dao_internal(e)),
         };
+        let match_ids: Vec<String> = page.items.iter().map(|o| o.match_id.clone()).collect();
+        let metas = dao
+            .batch_get_match_metas(&match_ids)
+            .await
+            .map_err(dao_internal)?;
+        let tournaments = tournaments_for_matches(dao, metas.values()).await?;
         let items = page
             .items
             .iter()
-            .map(match_series_occurrence_from_record)
+            .map(|o| {
+                let tournament = metas
+                    .get(&o.match_id)
+                    .and_then(|m| m.tournament_id.as_ref())
+                    .and_then(|id| tournaments.get(id));
+                match_series_occurrence_from_record(o, tournament)
+            })
             .collect();
         Ok(ListMatchSeriesOccurrencesResponse::Occurrences(Json(
             MatchSeriesOccurrencePage {
@@ -6516,6 +6872,12 @@ impl Api {
         let format = match input.format {
             TournamentFormat::Knockout => dao::records::TournamentFormatRecord::Knockout,
             TournamentFormat::League => dao::records::TournamentFormatRecord::League,
+            TournamentFormat::Rotating => {
+                return Ok(CreateTournamentResponse::ValidationError(PlainText(
+                    "a rotating tournament is created by splitting a live match, not directly"
+                        .into(),
+                )));
+            }
         };
         // A supplied match_format must be for this tournament's own sport —
         // same check as `CreateMatchInput.format`.
@@ -6647,6 +7009,9 @@ impl Api {
         // auto-generates its bracket, so there's nothing for it to choose
         // (James, 2026-11-09: "for knockout we can keep it as is").
         let generation = match (format, &input.generation) {
+            (dao::records::TournamentFormatRecord::Rotating, _) => unreachable!(
+                "a rotating tournament is rejected above, before generation is resolved"
+            ),
             (dao::records::TournamentFormatRecord::Knockout, None) => {
                 dao::records::TournamentGenerationRecord::RoundRobin { times: 1 }
             }
@@ -7452,6 +7817,9 @@ impl Api {
                     .map_err(dao_internal)?;
                 }
             }
+            // Created already `in_progress` by splitting a match, so the
+            // `open` check above has turned it away before it gets here.
+            dao::records::TournamentFormatRecord::Rotating => {}
             dao::records::TournamentFormatRecord::League => {
                 // `Manual` creates nothing here, or ever afterwards — every
                 // match is added by hand via `POST /matches` with
@@ -7532,11 +7900,12 @@ impl Api {
                 "tournament not found".into(),
             )));
         };
-        if tournament.format != dao::records::TournamentFormatRecord::League {
+        if tournament.format == dao::records::TournamentFormatRecord::Knockout {
             return Ok(GetTournamentStandingsResponse::ValidationError(PlainText(
-                "standings only apply to a league tournament".into(),
+                "standings only apply to a league or rotating tournament".into(),
             )));
         }
+        let rotating = tournament.format == dao::records::TournamentFormatRecord::Rotating;
 
         let mut rows: HashMap<String, TournamentStandingsRow> = HashMap::new();
         let mut cursor: Option<String> = None;
@@ -7549,11 +7918,28 @@ impl Api {
                 let Some(confirmed) = &m.confirmed_score else {
                     continue;
                 };
-                let team_ids: Vec<(String, String)> = m
-                    .sides
-                    .values()
-                    .filter_map(|s| s.team_id.as_ref().map(|t| (s.side_id.clone(), t.clone())))
-                    .collect();
+                // A league standing is per team. A rotating tournament has
+                // no teams, so each row is a player (`entrant_id` is their
+                // user id) credited with their side's result in every round
+                // they played.
+                let team_ids: Vec<(String, String)> = if rotating {
+                    dao.get_match(&m.id)
+                        .await
+                        .map_err(dao_internal)?
+                        .map(|agg| {
+                            agg.players
+                                .iter()
+                                .filter(|p| p.invitation.is_none())
+                                .filter_map(|p| Some((p.side_id.clone()?, p.user_id.clone()?)))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    m.sides
+                        .values()
+                        .filter_map(|s| s.team_id.as_ref().map(|t| (s.side_id.clone(), t.clone())))
+                        .collect()
+                };
                 for (_, team_id) in &team_ids {
                     rows.entry(team_id.clone())
                         .or_insert(TournamentStandingsRow {

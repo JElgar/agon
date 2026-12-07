@@ -846,11 +846,16 @@ pub fn match_series_from_record(rec: &SeriesRecord) -> MatchSeries {
     }
 }
 
-pub fn match_series_occurrence_from_record(rec: &SeriesOccurrenceRecord) -> MatchSeriesOccurrence {
+pub fn match_series_occurrence_from_record(
+    rec: &SeriesOccurrenceRecord,
+    tournament: Option<&TournamentRecord>,
+) -> MatchSeriesOccurrence {
     MatchSeriesOccurrence {
         index: rec.index,
         starts_at: parse_ts(&rec.starts_at),
         match_id: rec.match_id.clone(),
+        tournament_id: tournament.map(|t| t.id.clone()),
+        tournament_name: tournament.map(|t| t.name.clone()),
     }
 }
 
@@ -890,7 +895,7 @@ pub fn tournament_from_record(rec: &TournamentRecord) -> Tournament {
         points_loss: rec.points_loss,
         seeding: tournament_seeding_from_record(rec.seeding),
         generation: match rec.format {
-            TournamentFormatRecord::Knockout => None,
+            TournamentFormatRecord::Knockout | TournamentFormatRecord::Rotating => None,
             TournamentFormatRecord::League => {
                 Some(tournament_generation_from_record(rec.generation))
             }
@@ -930,6 +935,7 @@ pub fn tournament_format_from_record(rec: TournamentFormatRecord) -> TournamentF
     match rec {
         TournamentFormatRecord::Knockout => TournamentFormat::Knockout,
         TournamentFormatRecord::League => TournamentFormat::League,
+        TournamentFormatRecord::Rotating => TournamentFormat::Rotating,
     }
 }
 

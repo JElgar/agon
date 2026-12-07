@@ -20,9 +20,7 @@ use serde_json::{Value, json};
 
 use crate::assets::Assets;
 use crate::auth::JwtVerifier;
-use crate::{
-    Api, AuthSchema, CreateMatchInput, CreateMatchResponse, GetMatchResponse, dao,
-};
+use crate::{Api, AuthSchema, CreateMatchInput, CreateMatchResponse, GetMatchResponse, dao};
 
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
 
@@ -34,7 +32,8 @@ pub fn oauth_issuer() -> Option<String> {
         return Some(v.trim_end_matches('/').to_string());
     }
     let jwks = std::env::var("SUPABASE_JWKS_URL").ok()?;
-    jwks.strip_suffix("/.well-known/jwks.json").map(str::to_string)
+    jwks.strip_suffix("/.well-known/jwks.json")
+        .map(str::to_string)
 }
 
 /// Tool definitions, built once from the generated OpenAPI document so the
@@ -99,7 +98,10 @@ pub fn well_known(req: &Request) -> Response {
 }
 
 fn unauthorized(req: &Request) -> Response {
-    let metadata = format!("{}/.well-known/oauth-protected-resource", origin(req.headers()));
+    let metadata = format!(
+        "{}/.well-known/oauth-protected-resource",
+        origin(req.headers())
+    );
     Response::builder()
         .status(StatusCode::UNAUTHORIZED)
         .header(
@@ -142,7 +144,9 @@ pub async fn post(
 
     let result = match msg["method"].as_str().unwrap_or_default() {
         "initialize" => {
-            let requested = msg["params"]["protocolVersion"].as_str().unwrap_or_default();
+            let requested = msg["params"]["protocolVersion"]
+                .as_str()
+                .unwrap_or_default();
             let version = SUPPORTED_PROTOCOL_VERSIONS
                 .iter()
                 .find(|v| **v == requested)
@@ -181,7 +185,9 @@ async fn call_tool(
         "create_match" => {
             let input = match CreateMatchInput::parse_from_json(Some(args)) {
                 Ok(i) => i,
-                Err(e) => return tool_result(format!("invalid arguments: {}", e.into_message()), true),
+                Err(e) => {
+                    return tool_result(format!("invalid arguments: {}", e.into_message()), true);
+                }
             };
             match Api
                 .create_match(Data(dao), Data(assets), AuthSchema(claims), Json(input))

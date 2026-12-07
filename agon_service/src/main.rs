@@ -14,10 +14,11 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use poem::http::Uri;
 use poem::{Endpoint, IntoResponse, Response};
 use poem::{
-    EndpointExt, Error, Request, Result, Route, Server, get, post,
+    EndpointExt, Error, Request, Result, Route, Server, get,
     http::StatusCode,
     listener::TcpListener,
     middleware::{Cors, Tracing},
+    post,
     web::Data,
 };
 use poem_openapi::auth::Bearer;
@@ -14677,8 +14678,14 @@ async fn main() {
                     get(qr::render_pairing_qr),
                 )
                 .at("/mcp", post(mcp::post).get(mcp::get_not_allowed))
-                .at("/.well-known/oauth-protected-resource", get(mcp::well_known))
-                .at("/.well-known/oauth-protected-resource/mcp", get(mcp::well_known))
+                .at(
+                    "/.well-known/oauth-protected-resource",
+                    get(mcp::well_known),
+                )
+                .at(
+                    "/.well-known/oauth-protected-resource/mcp",
+                    get(mcp::well_known),
+                )
                 .nest("/", api_service)
                 .nest("/docs", ui)
                 .nest("/share", share::routes())

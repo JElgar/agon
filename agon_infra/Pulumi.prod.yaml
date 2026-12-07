@@ -12,7 +12,7 @@ config:
     secure: AAABALJJY3bQkdCPyFlkWE7TS+bBn76rzJYYK/aK/BrIumgsSmffPgtFhaN9pjZ0XboSMfoni2mlty2XJresjQ==
   agon_infra:agonDeviceJwtPrivateKey:
     secure: AAABAOBnK7EiwTYTP9nY+HdI2xTmH/5UXdYnfY7eedz84frMOmnsKp64xV+dqYAie2/SETQ2YSPZ+heQv68fNen7//OBAiB0TmXDJOd8YgCL0KXwv630MGRoQNNSJoJvRHQp6NqEStRihDUNEGkkZkmM+MoZxkEIbghKJOotKdRQJtyYaRCWR6N9No6/gDmVBQoWZyP+b8T+D1GI55TJKNHy5XApLGa09NTSHQFEp6bA5PpuBHNF7GGh5p+2+/oPZJdmxEhFe8N7PHSwzFTLVhiQQBDQQ8mOffxWCeWBjdCPVmnXKszEo6kVm63Fm1x2aq2vbW9yw6yS5ttEMNDPLelameBTkaMjNREiLs6p0Rs=
-  agon_infra:agonDeviceJwks: '{"keys": [{"kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": "agon-device-prod", "x": "I95VTzmS52Gj1xrWxdXaqRZO145jl1J8AUgdvG_agII", "y": "nUo-BaDqQSFENX7vGRUBDXLo_eBby-rpjmmbZsA4uQg"}]}'
+  agon_infra:agonDeviceJwks: '{"keys": [{"kty": "EC", "crv": "P-256", "alg": "ES256", "use": "sig", "kid": "agon-device", "x": "I95VTzmS52Gj1xrWxdXaqRZO145jl1J8AUgdvG_agII", "y": "nUo-BaDqQSFENX7vGRUBDXLo_eBby-rpjmmbZsA4uQg"}]}'
   agon_infra:googleOauthClientId: 169505942692-0m0vfg0ukb4mmcd4k3c51mk6ulsgbmiv.apps.googleusercontent.com
   agon_infra:googleOauthClientSecret:
     secure: AAABADrBOBxZhJhQjqFwGiqFOwKwJ2q7AHeIrG/n9S9be9zuEbwJdDDVDpFHANTFdTOlPA3PrOAkg6XFO4ZDYQepIg==

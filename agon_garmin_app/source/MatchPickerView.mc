@@ -268,6 +268,14 @@ class MatchPickerView extends WatchUi.View {
                 }
             }
         }
+        // `/users/me` is the first authenticated call, so a token the
+        // server rejects shows up here: 401 (unknown signing key), 404
+        // (its pairing was revoked) or -400, which is how the device
+        // reports a non-JSON error body such as the 401's.
+        if (responseCode == 401 || responseCode == 404 || responseCode == -400) {
+            getApp().onUnpaired();
+            return;
+        }
         setStatus("Couldn't load matches.", "Select to retry.");
     }
 

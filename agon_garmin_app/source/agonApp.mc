@@ -74,6 +74,14 @@ class agonApp extends Application.AppBase {
         WatchUi.switchToView(sportMenu, new SportMenuDelegate(), WatchUi.SLIDE_LEFT);
     }
 
+    //! Called when the server no longer accepts the stored token: forgets
+    //! it and shows PairingView so the watch can be paired again.
+    function onUnpaired() as Void {
+        DeviceAuth.clearAccessToken();
+        var pairingView = new PairingView();
+        WatchUi.switchToView(pairingView, new PairingDelegate(pairingView), WatchUi.SLIDE_RIGHT);
+    }
+
 }
 
 function getApp() as agonApp {

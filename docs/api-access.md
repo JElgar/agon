@@ -40,3 +40,16 @@ In the Supabase dashboard, under Authentication, OAuth Server:
 - Set the authorization path to `/oauth/consent` on the Agon UI origin.
 - Enable dynamic client registration if MCP clients should register
   themselves. The consent screen is what gates each registered client.
+
+## Remote MCP server
+
+`agon_service` also serves an MCP server (streamable HTTP, stateless) at
+`POST /mcp`, with tools `create_match` and `get_match`. It is an OAuth
+resource server: an unauthenticated request gets a 401 whose
+`WWW-Authenticate` header points at
+`/.well-known/oauth-protected-resource`, which names the Supabase
+authorization server (`AGON_OAUTH_ISSUER`, or derived from
+`SUPABASE_JWKS_URL`). Each tool runs the REST handler with the caller's own
+token, so scope and visibility rules are the same as calling the API.
+
+The `create_match` input schema is generated from the OpenAPI document.

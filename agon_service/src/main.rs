@@ -14,7 +14,7 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use poem::http::Uri;
 use poem::{Endpoint, IntoResponse, Response};
 use poem::{
-    EndpointExt, Error, Request, Result, Route, Server, get,
+    EndpointExt, Error, Request, Result, Route, Server, get, post,
     http::StatusCode,
     listener::TcpListener,
     middleware::{Cors, Tracing},
@@ -115,6 +115,7 @@ mod user_stats;
 
 // Plain (non-OpenAPI) device-pairing QR code image — see its own doc
 // comment for why this can't be a typed `#[oai(...)]` endpoint.
+mod mcp;
 mod qr;
 mod youtube;
 
@@ -14582,6 +14583,7 @@ async fn main() {
             info!("Starting up server");
 
             let ui = api_service.scalar();
+            let mcp_tools = mcp::McpTools::new(&api_service.spec());
 
             let table = std::env::var("AGON_TABLE_NAME").unwrap_or_else(|_| "agon".to_string());
             let dao = dao::Dao::from_env(table).await;
@@ -14674,6 +14676,9 @@ async fn main() {
                     "/devices/pairing-codes/:code/qr.png",
                     get(qr::render_pairing_qr),
                 )
+                .at("/mcp", post(mcp::post).get(mcp::get_not_allowed))
+                .at("/.well-known/oauth-protected-resource", get(mcp::well_known))
+                .at("/.well-known/oauth-protected-resource/mcp", get(mcp::well_known))
                 .nest("/", api_service)
                 .nest("/docs", ui)
                 .nest("/share", share::routes())
@@ -14683,6 +14688,7 @@ async fn main() {
                 .data(stats_store)
                 .data(backfill_temporal)
                 .data(verifier)
+                .data(mcp_tools)
                 .data(device_signer)
                 .data(youtube_oauth)
                 .data(youtube_token_cipher)

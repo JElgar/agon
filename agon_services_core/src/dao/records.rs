@@ -1831,6 +1831,14 @@ pub struct PairedDeviceRecord {
     pub last_used_at: Option<String>,
 }
 
+/// `USER#<uid>` / `PAIREDHW#<hardware_id>` — points at the `device_sub` that
+/// currently holds a hardware id, so re-pairing the same device can find and
+/// replace its old pairing with one read. See `dao::device_pairing`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PairedDeviceHwRecord {
+    pub device_sub: String,
+}
+
 /// `USER#<uid>` / `#YOUTUBE` — a user's connected YouTube channel (see
 /// `dao::youtube`), for live-streaming/video-upload matches to it. One per
 /// user; reconnecting overwrites in place. `encrypted_refresh_token` is

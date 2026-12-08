@@ -14,11 +14,12 @@ use aws_sdk_dynamodb::types::{Delete, TransactWriteItem};
 
 use super::client::Dao;
 use super::error::{DaoError, DaoResult};
-use super::item::{ATTR_PK, s};
+use super::item::{ATTR_PK, from_item, s};
 use super::keys::{Pk, Sk};
 use super::records::PairedDeviceRecord;
 
 pub const TYPE_PAIRED_DEVICE: &str = "paired_device";
+pub const TYPE_PAIRED_DEVICE_HW: &str = "paired_device_hw";
 
 /// Generous cap on a single `list_paired_devices` page — unlike push-token
 /// registration (`MAX_DEVICES_PER_USER`), nothing enforces this at write
@@ -101,6 +102,20 @@ impl Dao {
     /// revoke that silently no-ops on the wrong id is worth surfacing, not
     /// swallowing.
     pub async fn revoke_paired_device(&self, user_id: &str, device_sub: &str) -> DaoResult<()> {
+        let hardware_id = self
+            .client
+            .get_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::User(user_id.into()).to_string()))
+            .key("SK", s(Sk::PairedDevice(device_sub.into()).to_string()))
+            .send()
+            .await
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?
+            .item
+            .map(from_item::<PairedDeviceRecord>)
+            .transpose()?
+            .and_then(|r| r.hardware_id);
+
         let delete_record = Delete::builder()
             .table_name(self.table())
             .key(ATTR_PK, s(Pk::User(user_id.into()).to_string()))
@@ -131,6 +146,22 @@ impl Dao {
             .transact_items(TransactWriteItem::builder().delete(delete_guard).build())
             .send()
             .await;
+
+        if let (true, Some(hw)) = (result.is_ok(), hardware_id) {
+            // Tidy up the hardware-id lookup, but only if it still points at
+            // this device (a re-pairing may already have moved it). Best
+            // effort: a leftover lookup is harmless.
+            let _ = self
+                .client
+                .delete_item()
+                .table_name(self.table())
+                .key(ATTR_PK, s(Pk::User(user_id.into()).to_string()))
+                .key("SK", s(Sk::PairedDeviceHw(hw).to_string()))
+                .condition_expression("device_sub = :sub")
+                .expression_attribute_values(":sub", s(device_sub))
+                .send()
+                .await;
+        }
 
         match result {
             Ok(_) => Ok(()),

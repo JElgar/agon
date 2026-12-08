@@ -304,6 +304,11 @@ pub enum Sk {
     /// revoke). The actual credential is `AUTH#<device_sub>`
     /// (`Pk::AuthGuard`) — revoking deletes both together.
     PairedDevice(String),
+    /// Lookup from a paired device's hardware id to its current
+    /// `device_sub`, in the user partition: `PAIREDHW#<hardware_id>`. Lets a
+    /// re-pairing find the pairing it replaces with one `GetItem` instead of
+    /// listing every paired device.
+    PairedDeviceHw(String),
     /// A user's connected YouTube channel (see `dao::youtube`), in the user
     /// partition. `#YOUTUBE` — a singleton marker, not a value key: a user
     /// has at most one connection, reconnecting replaces it in place rather
@@ -428,6 +433,7 @@ impl Sk {
             Sk::Notification(_) => "NOTIF",
             Sk::Device(_) => "DEVICE",
             Sk::PairedDevice(_) => "PAIREDDEV",
+            Sk::PairedDeviceHw(_) => "PAIREDHW",
             Sk::StatContribution(_) => "STATCONTRIB",
             Sk::Feed { .. } => "FEED",
             Sk::MetricBatch { .. } => "METRIC",
@@ -669,6 +675,7 @@ impl fmt::Display for Sk {
             | Sk::Notification(v)
             | Sk::Device(v)
             | Sk::PairedDevice(v)
+            | Sk::PairedDeviceHw(v)
             | Sk::StatContribution(v)
             | Sk::RatingContribution(v)
             | Sk::Entry(v)
@@ -775,6 +782,7 @@ impl FromStr for Sk {
             "NOTIF" => Ok(Sk::Notification(rest.into())),
             "DEVICE" => Ok(Sk::Device(rest.into())),
             "PAIREDDEV" => Ok(Sk::PairedDevice(rest.into())),
+            "PAIREDHW" => Ok(Sk::PairedDeviceHw(rest.into())),
             "STATCONTRIB" => Ok(Sk::StatContribution(rest.into())),
             "FEED" => {
                 let (starts_at, match_id) = two(rest)?;
@@ -895,6 +903,7 @@ mod tests {
             Sk::PairedDevice("device:abc123".into()),
             "PAIREDDEV#device:abc123",
         );
+        sk_roundtrip(Sk::PairedDeviceHw("hw1".into()), "PAIREDHW#hw1");
         sk_roundtrip(Sk::StatContribution("u4".into()), "STATCONTRIB#u4");
         sk_roundtrip(Sk::Entry("t1".into()), "ENTRY#t1");
         sk_roundtrip(Sk::BracketEdge("m1".into()), "BRACKET#m1");

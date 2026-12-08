@@ -1,5 +1,6 @@
 //! Team settings against DynamoDB Local: a team's `sports` and
-//! `members_join_default` round-trip through create and update.
+//! `members_join_default` round-trip through create and update, and a sport
+//! the team plays is appended to its list once (`Dao::add_team_sport`).
 //!
 //! Skipped unless `AWS_ENDPOINT_URL` is set (see `common::local_env`), so it
 //! never touches a real table:
@@ -105,4 +106,51 @@ async fn team_settings_round_trip() {
             .await,
         Err(DaoError::NotFound(_))
     ));
+}
+
+#[tokio::test]
+async fn a_played_sport_is_added_once() {
+    let Some(TestEnv { dao, .. }) = local_env().await else {
+        eprintln!("AWS_ENDPOINT_URL unset; skipping");
+        return;
+    };
+    let run = rand::random::<u32>();
+
+    // A team with sports already set: a new one goes on the end.
+    let set = format!("tsport_set_{run}");
+    dao.create_team(&team(&set), &owner(&set, &format!("u1_{run}")))
+        .await
+        .unwrap();
+    assert!(dao.add_team_sport(&set, "netball").await.unwrap());
+    assert!(
+        !dao.add_team_sport(&set, "netball").await.unwrap(),
+        "a sport already on the list isn't added again"
+    );
+    assert!(!dao.add_team_sport(&set, "cricket").await.unwrap());
+    let meta = dao.get_team_meta(&set).await.unwrap().unwrap();
+    assert_eq!(meta.sports, vec!["cricket", "football", "netball"]);
+
+    // A team with no sports attribute at all (from before this existed).
+    let bare = format!("tsport_bare_{run}");
+    let mut t = team(&bare);
+    t.sports = Vec::new();
+    dao.create_team(&t, &owner(&bare, &format!("u2_{run}")))
+        .await
+        .unwrap();
+    assert!(dao.add_team_sport(&bare, "football").await.unwrap());
+    let meta = dao.get_team_meta(&bare).await.unwrap().unwrap();
+    assert_eq!(meta.sports, vec!["football"]);
+
+    // A team that doesn't exist (a deleted team still on an old match side).
+    assert!(
+        !dao.add_team_sport(&format!("tsport_gone_{run}"), "football")
+            .await
+            .unwrap()
+    );
+    assert!(
+        dao.get_team_meta(&format!("tsport_gone_{run}"))
+            .await
+            .unwrap()
+            .is_none()
+    );
 }

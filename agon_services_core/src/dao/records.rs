@@ -347,9 +347,12 @@ pub struct TeamRecord {
     pub tournament_id: Option<String>,
     /// The sports this team plays, as stored sport tags (the same tags as
     /// `MatchRecord::match_type`), in the team's own order: the first is its
-    /// default sport. Set by the team's managers on create/edit. Not
-    /// backfilled, so a team made before this existed has an empty list —
-    /// which means "not set", not "plays nothing".
+    /// default sport. Every sport the team plays is on it: the worker
+    /// appends a match's sport to each of its teams when the match is
+    /// written (`Dao::add_team_sport`), and managers can only reorder the
+    /// list (and add sports before playing them), never drop one. Teams from
+    /// before this existed get theirs from a one-off migration
+    /// (`claude/team-sports-migration`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sports: Vec<String>,
     /// The default for `MatchSideRecord::team_join_enabled` when a match side

@@ -9499,8 +9499,10 @@ impl Api {
             None => None,
         };
 
+        // The given order first, then any sport the team already has that
+        // wasn't listed: a team's sports can be reordered, never dropped.
         let sports = match input.sports.as_deref().map(team_sport_tags).transpose() {
-            Ok(tags) => tags,
+            Ok(tags) => tags.map(|given| keep_team_sports(given, &agg.team.sports)),
             Err(msg) => return Ok(UpdateTeamResponse::ValidationError(PlainText(msg))),
         };
 
@@ -13889,6 +13891,20 @@ fn team_sport_tags(sports: &[MatchType]) -> std::result::Result<Vec<String>, Str
     Ok(tags)
 }
 
+/// A team's sport list after an edit: `given` in its order (its first is
+/// the new default), then every sport in `existing` that `given` left out,
+/// in their old order. Sports are added automatically as a team plays them,
+/// so an edit can reorder or add, never drop.
+fn keep_team_sports(given: Vec<String>, existing: &[String]) -> Vec<String> {
+    let mut out = given;
+    for tag in existing {
+        if !out.contains(tag) {
+            out.push(tag.clone());
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod team_settings_tests {
     use super::*;
@@ -13901,6 +13917,26 @@ mod team_settings_tests {
         );
         assert!(team_sport_tags(&[]).unwrap().is_empty());
         assert!(team_sport_tags(&[MatchType::Football, MatchType::Football]).is_err());
+    }
+
+    #[test]
+    fn team_sport_edits_reorder_but_never_drop() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // New default first, the rest kept in their old order.
+        assert_eq!(
+            keep_team_sports(s(&["netball"]), &s(&["football", "netball", "cricket"])),
+            s(&["netball", "football", "cricket"])
+        );
+        // An empty edit changes nothing.
+        assert_eq!(
+            keep_team_sports(Vec::new(), &s(&["football", "cricket"])),
+            s(&["football", "cricket"])
+        );
+        // Adding a sport the team hasn't played yet.
+        assert_eq!(
+            keep_team_sports(s(&["football", "tennis"]), &s(&["football"])),
+            s(&["football", "tennis"])
+        );
     }
 }
 

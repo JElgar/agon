@@ -36,6 +36,10 @@ class agonDelegate extends WatchUi.BehaviorDelegate {
     }
 
     function onPreviousPage() as Boolean {
+        if (!ScreenInsets.hasHeartRatePage()) {
+            WatchUi.switchToView(new ActivityStatsView(), new ActivityStatsDelegate(), WatchUi.SLIDE_DOWN);
+            return true;
+        }
         WatchUi.switchToView(new HeartRateStatsView(), new HeartRateStatsDelegate(), WatchUi.SLIDE_DOWN);
         return true;
     }

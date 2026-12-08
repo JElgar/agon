@@ -33,4 +33,24 @@ module ScreenInsets {
         }
         return (subscreen.x / 2).toNumber();
     }
+
+    //! The sub-window's bounds ([x, y, width, height]), or null on a watch
+    //! without one.
+    function subscreenBounds() as Array<Number>? {
+        if (!(WatchUi has :getSubscreen)) {
+            return null;
+        }
+        var subscreen = WatchUi.getSubscreen();
+        if (subscreen == null) {
+            return null;
+        }
+        return [subscreen.x.toNumber(), subscreen.y.toNumber(), subscreen.width.toNumber(), subscreen.height.toNumber()];
+    }
+
+    //! Whether the heart-rate page is shown. Not on a watch with a
+    //! sub-window: there heart rate goes in the sub-window on the stats
+    //! page instead.
+    function hasHeartRatePage() as Boolean {
+        return subscreenBounds() == null;
+    }
 }

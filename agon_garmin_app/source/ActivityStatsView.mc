@@ -185,6 +185,11 @@ class ActivityStatsView extends WatchUi.View {
     //! data screen's own fields are. Order is reading order: time (this
     //! screen's original primary stat) top, effort/distance bottom.
     function drawStatGrid(dc as Dc, x as Number, y as Number, w as Number, h as Number, info as Activity.Info) as Void {
+        var sub = ScreenInsets.subscreenBounds();
+        if (sub != null) {
+            drawSubscreenGrid(dc, sub, info);
+            return;
+        }
         var halfW = w / 2;
         var halfH = h / 2;
         var rightW = w - halfW;
@@ -198,6 +203,42 @@ class ActivityStatsView extends WatchUi.View {
         drawTimeBox(dc, x + halfW, y, rightW, halfH, "TOTAL", durationLabel(info.timerTime));
         drawTimeBox(dc, x, y + halfH, halfW, bottomH, "DIST " + distanceUnit(), distanceLabel(info.elapsedDistance));
         drawTimeBox(dc, x + halfW, y + halfH, rightW, bottomH, "HR bpm", heartRateLabel(info.currentHeartRate));
+    }
+
+    //! Layout for watches with a sub-window in the top-right corner: heart
+    //! rate inside it, half time beside it, and total time and distance
+    //! side by side underneath.
+    function drawSubscreenGrid(dc as Dc, sub as Array<Number>, info as Activity.Info) as Void {
+        var width = dc.getWidth();
+        var height = dc.getHeight();
+        var subX = sub[0];
+        var subY = sub[1];
+        var subW = sub[2];
+        var subH = sub[3];
+
+        var hrText = heartRateLabel(info.currentHeartRate);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(
+            subX + subW / 2, subY + subH / 2 - dc.getFontHeight(Graphics.FONT_XTINY) / 2,
+            fitFont(dc, hrText, subW - 12, [Graphics.FONT_SMALL, Graphics.FONT_XTINY]), hrText,
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+        );
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(
+            subX + subW / 2, subY + subH / 2 + dc.getFontHeight(Graphics.FONT_SMALL) / 2,
+            Graphics.FONT_XTINY, "bpm",
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+        );
+
+        var margin = width / 12;
+        var topH = subY + subH;
+        drawTimeBox(dc, margin, 0, subX - margin, topH, "HALF", durationLabel(getApp().activityRecorder.currentHalfTimerTimeMs()));
+
+        var bottomY = topH + 2;
+        var bottomH = height - bottomY - margin;
+        var colW = (width - 2 * margin) / 2;
+        drawTimeBox(dc, margin, bottomY, colW, bottomH, "TOTAL", durationLabel(info.timerTime));
+        drawTimeBox(dc, margin + colW, bottomY, colW, bottomH, "DIST " + distanceUnit(), distanceLabel(info.elapsedDistance));
     }
 
     //! A boxed field whose value is pure digits/colon (mm:ss) — safe to
@@ -318,6 +359,10 @@ class ActivityStatsDelegate extends WatchUi.BehaviorDelegate {
     }
 
     function onNextPage() as Boolean {
+        if (!ScreenInsets.hasHeartRatePage()) {
+            WatchUi.switchToView(new agonView(), new agonDelegate(), WatchUi.SLIDE_UP);
+            return true;
+        }
         WatchUi.switchToView(new HeartRateStatsView(), new HeartRateStatsDelegate(), WatchUi.SLIDE_UP);
         return true;
     }

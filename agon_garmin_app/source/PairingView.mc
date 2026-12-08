@@ -75,9 +75,10 @@ class PairingView extends WatchUi.View {
         var centerX = dc.getWidth() / 2;
 
         if (_qrImage != null && !_showHelp) {
-            dc.drawBitmap(centerX - _qrWidth / 2, 8, _qrImage);
+            var qrTop = 8 + ScreenInsets.topInset();
+            dc.drawBitmap(centerX - _qrWidth / 2, qrTop, _qrImage);
             dc.drawText(
-                centerX, 8 + _qrHeight + 6, Graphics.FONT_SMALL,
+                centerX, qrTop + _qrHeight + 6, Graphics.FONT_SMALL,
                 _code,
                 Graphics.TEXT_JUSTIFY_CENTER
             );
@@ -99,10 +100,11 @@ class PairingView extends WatchUi.View {
             var numberH = dc.getFontHeight(Graphics.FONT_LARGE);
             var gap = dc.getHeight() / 40;
             var blockH = smallH * 2 + numberH + gap * 2;
+            var top = ScreenInsets.topInset();
             var availableH = dc.getHeight() - dc.getFontHeight(Graphics.FONT_XTINY) - dc.getHeight() / 12;
-            var y = (availableH - blockH) / 2;
-            if (y < 0) {
-                y = 0;
+            var y = top + (availableH - top - blockH) / 2;
+            if (y < top) {
+                y = top;
             }
             dc.drawText(
                 centerX, y, Graphics.FONT_SMALL,

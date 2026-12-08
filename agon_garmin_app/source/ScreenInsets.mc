@@ -19,4 +19,18 @@ module ScreenInsets {
         }
         return (subscreen.y + subscreen.height).toNumber();
     }
+
+    //! Horizontal centre of the strip to the left of the sub-window, for
+    //! something small that should stay at the very top of the screen (the
+    //! clock); `fallback` on a watch without a sub-window.
+    function leftOfSubscreenCentreX(fallback as Number) as Number {
+        if (!(WatchUi has :getSubscreen)) {
+            return fallback;
+        }
+        var subscreen = WatchUi.getSubscreen();
+        if (subscreen == null) {
+            return fallback;
+        }
+        return (subscreen.x / 2).toNumber();
+    }
 }

@@ -114,15 +114,19 @@ class ActivityStatsView extends WatchUi.View {
         var y = bounds[1];
         var w = bounds[2];
         var h = bounds[3];
-        var headerHeight = (h * HEADER_FRACTION).toNumber();
+        // With a sub-window taking the top of the screen there's no room
+        // left for the score header; the score page already shows it.
+        var headerHeight = ScreenInsets.topInset() > 0 ? 0 : (h * HEADER_FRACTION).toNumber();
         var gridY = y + headerHeight;
         var gridHeight = h - headerHeight;
 
-        drawHeader(dc, x, y, w, headerHeight);
+        if (headerHeight > 0) {
+            drawHeader(dc, x, y, w, headerHeight);
 
-        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawLine(x, gridY, x + w, gridY);
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawLine(x, gridY, x + w, gridY);
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        }
 
         drawStatGrid(dc, x, gridY, w, gridHeight, info);
     }
@@ -137,14 +141,24 @@ class ActivityStatsView extends WatchUi.View {
         var height = dc.getHeight();
         if (System.getDeviceSettings().screenShape == System.SCREEN_SHAPE_RECTANGLE) {
             var m = RECT_CONTENT_MARGIN;
-            return [m, m, width - 2 * m, height - 2 * m];
+            return belowSubscreen([m, m, width - 2 * m, height - 2 * m]);
         }
         var shorterSide = width;
         if (height < shorterSide) {
             shorterSide = height;
         }
         var side = (shorterSide * ROUND_CONTENT_FRACTION).toNumber();
-        return [(width - side) / 2, (height - side) / 2, side, side];
+        return belowSubscreen([(width - side) / 2, (height - side) / 2, side, side]);
+    }
+
+    //! `bounds` moved down so it starts below the sub-window some watches
+    //! have in the top corner (see ScreenInsets), keeping its bottom edge.
+    function belowSubscreen(bounds as Array<Number>) as Array<Number> {
+        var top = ScreenInsets.topInset();
+        if (top <= bounds[1]) {
+            return bounds;
+        }
+        return [bounds[0], top, bounds[2], bounds[1] + bounds[3] - top];
     }
 
     //! Score first, then period, both small — `agonView` is the primary

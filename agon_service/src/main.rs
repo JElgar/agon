@@ -13799,16 +13799,34 @@ fn check_scope(jwt: &JwtClaims, allowed_scope: Option<&str>) -> Result<()> {
     }
 }
 
+/// How often a paired device's `last_used_at` is refreshed.
+const DEVICE_TOUCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// Devices this node has stamped within `DEVICE_TOUCH_INTERVAL`. Entries
+/// expire on their own and the size is capped (least-recently-used go
+/// first), so it can't grow without bound. A hit means "don't even try to
+/// write"; the conditional update in the DAO still guards against several
+/// nodes stamping the same device.
+static RECENTLY_TOUCHED_DEVICES: std::sync::LazyLock<moka::sync::Cache<String, ()>> =
+    std::sync::LazyLock::new(|| {
+        moka::sync::Cache::builder()
+            .max_capacity(10_000)
+            .time_to_live(DEVICE_TOUCH_INTERVAL)
+            .build()
+    });
+
 /// Best-effort: stamps a paired device's `last_used_at` (at most every few
 /// minutes). Never fails the request.
 async fn touch_device_last_used(dao: &dao::Dao, jwt: &JwtClaims, uid: &str) {
-    if jwt.device_scope.is_none() {
+    if jwt.device_scope.is_none() || RECENTLY_TOUCHED_DEVICES.contains_key(&jwt.sub) {
         return;
     }
-    let cutoff = (chrono::Utc::now() - chrono::Duration::minutes(5))
+    RECENTLY_TOUCHED_DEVICES.insert(jwt.sub.clone(), ());
+    let cutoff = (chrono::Utc::now() - chrono::Duration::from_std(DEVICE_TOUCH_INTERVAL).unwrap())
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let now = now_iso();
     if let Err(e) = dao.touch_paired_device(uid, &jwt.sub, &now, &cutoff).await {
+        RECENTLY_TOUCHED_DEVICES.invalidate(&jwt.sub);
         warn!("failed to record device last-used: {e}");
     }
 }

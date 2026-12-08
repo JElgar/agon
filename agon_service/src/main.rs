@@ -5661,16 +5661,16 @@ impl Api {
                     })
                     .or_else(|| {
                         // Only a `SideAdmin`'s own side stands in for a
-                        // player row here — a full match `Owner`/`Admin`
-                        // with no side of their own falls through to `None`
-                        // below so their score lands confirmed outright,
-                        // never waiting on a side they don't hold.
+                        // player row here.
                         (!caller_is_admin)
                             .then(|| caller_side_admin_side.clone())
                             .flatten()
                             .map(|side_id| (uid.clone(), side_id))
                     });
 
+                // A full match `Owner`/`Admin` settles the result outright,
+                // even when they are on a side themselves.
+                let caller_side = if caller_is_admin { None } else { caller_side };
                 match caller_side {
                     Some((caller_player_id, caller_side_id)) => {
                         let submission_id = new_id();

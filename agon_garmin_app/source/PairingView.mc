@@ -3,6 +3,7 @@ import Toybox.WatchUi;
 import Toybox.Graphics;
 import Toybox.Timer;
 import Toybox.System;
+import Toybox.Math;
 
 //! Shown instead of the sport picker whenever the watch has no stored
 //! device access token yet (see `agonApp.getInitialView`/`onPaired`) —
@@ -68,6 +69,62 @@ class PairingView extends WatchUi.View {
         }
     }
 
+    //! Pixels per QR module in the PNG the server renders (`qr::render_qr_png`).
+    const SOURCE_MODULE_PX = 4;
+
+    //! Draw the QR scaled to the largest whole-pixel-per-module size that
+    //! still sits inside the screen, with the code text below it. On round
+    //! screens the square's top corners are what clip first, so the QR is
+    //! pushed down until its module area (the white quiet zone may be
+    //! clipped harmlessly) is inside the circle, then shrunk if the code
+    //! and status text would no longer fit beneath it.
+    function drawQr(dc as Dc, centerX as Number) as Void {
+        var w = dc.getWidth();
+        var h = dc.getHeight();
+        var round = System.getDeviceSettings().screenShape == System.SCREEN_SHAPE_ROUND;
+        var codeH = dc.getFontHeight(Graphics.FONT_SMALL);
+        var statusH = dc.getFontHeight(Graphics.FONT_XTINY);
+        var statusTop = h - h / 12 - statusH;
+        var modules = _qrWidth / SOURCE_MODULE_PX;
+        var quiet = 4;
+        var radius = (w < h ? w : h) / 2.0;
+        // Keep the module area a few pixels inside the bezel.
+        var safeR = radius - 4;
+
+        var px = SOURCE_MODULE_PX;
+        var y0 = 4;
+        while (px >= 1) {
+            var size = modules * px;
+            var inset = quiet * px;
+            var half = size / 2.0 - inset;
+            var top = 4;
+            if (round) {
+                var drop = safeR - Math.sqrt(safeR * safeR - half * half);
+                top = (h / 2.0 - radius + drop - inset).toNumber();
+                if (top < 0) {
+                    top = 0;
+                }
+            }
+            if (top + size + codeH <= statusTop || px == 1) {
+                y0 = top;
+                break;
+            }
+            px -= 1;
+        }
+
+        var drawn = modules * px;
+        if (px == SOURCE_MODULE_PX) {
+            dc.drawBitmap(centerX - drawn / 2, y0, _qrImage);
+        } else {
+            dc.drawScaledBitmap(centerX - drawn / 2, y0, drawn, drawn, _qrImage);
+        }
+        dc.drawText(
+            centerX, y0 + drawn, Graphics.FONT_SMALL,
+            _code,
+            Graphics.TEXT_JUSTIFY_CENTER
+        );
+    }
+
     function onUpdate(dc as Dc) as Void {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
@@ -75,12 +132,7 @@ class PairingView extends WatchUi.View {
         var centerX = dc.getWidth() / 2;
 
         if (_qrImage != null && !_showHelp) {
-            dc.drawBitmap(centerX - _qrWidth / 2, 8, _qrImage);
-            dc.drawText(
-                centerX, 8 + _qrHeight + 6, Graphics.FONT_SMALL,
-                _code,
-                Graphics.TEXT_JUSTIFY_CENTER
-            );
+            drawQr(dc, centerX);
         } else {
             // Either the QR is still loading/failed, or `_showHelp` forced
             // this screen deliberately (select — see PairingDelegate) — the

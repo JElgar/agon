@@ -3584,6 +3584,7 @@ impl Api {
     async fn require_uid_scoped(
         &self,
         dao: &dao::Dao,
+        device_touch: &DeviceTouchCache,
         jwt: &JwtClaims,
         allowed_scope: &str,
     ) -> Result<String> {
@@ -3593,7 +3594,7 @@ impl Api {
             .await
             .map_err(dao_internal)?
             .ok_or_else(|| Error::from_string("user not found", StatusCode::UNAUTHORIZED))?;
-        touch_device_last_used(dao, jwt, &uid).await;
+        touch_device_last_used(dao, device_touch, jwt, &uid).await;
         Ok(uid)
     }
 
@@ -3601,6 +3602,7 @@ impl Api {
     async fn get_current_user(
         &self,
         Data(dao): Data<&dao::Dao>,
+        Data(device_touch): Data<&DeviceTouchCache>,
         AuthSchema(jwt_data): AuthSchema,
     ) -> Result<GetUserResponse> {
         // Scoped (not just an unchecked AuthSchema, which is what this
@@ -3625,7 +3627,7 @@ impl Api {
                 })));
             }
         };
-        touch_device_last_used(dao, &jwt_data, &uid).await;
+        touch_device_last_used(dao, device_touch, &jwt_data, &uid).await;
         let record = match dao.get_user(&uid).await.map_err(dao_internal)? {
             Some(r) => r,
             None => {
@@ -4189,6 +4191,7 @@ impl Api {
     async fn list_matches(
         &self,
         Data(dao): Data<&dao::Dao>,
+        Data(device_touch): Data<&DeviceTouchCache>,
         Data(stats): Data<&crate::team_stats::StatsStore>,
         Data(assets): Data<&Assets>,
         AuthSchema(jwt_data): AuthSchema,
@@ -4252,7 +4255,7 @@ impl Api {
         // Scoped (not just require_uid) so a paired device can list matches
         // to pick which one to score — see docs/garmin-live-scoring.md.
         let caller_uid = self
-            .require_uid_scoped(dao, &jwt_data, SCOPE_LIVE_SCORING)
+            .require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING)
             .await?;
 
         // Match discovery is served by the OpenSearch `matches` index, NOT
@@ -5074,6 +5077,7 @@ impl Api {
     async fn get_match(
         &self,
         Data(dao): Data<&dao::Dao>,
+        Data(device_touch): Data<&DeviceTouchCache>,
         Data(assets): Data<&Assets>,
         AuthSchema(jwt_data): AuthSchema,
         Path(match_id): Path<String>,
@@ -5082,7 +5086,7 @@ impl Api {
         // Scoped (not just require_uid) so a paired device can look up
         // match details for its picker — see docs/garmin-live-scoring.md.
         let uid = self
-            .require_uid_scoped(dao, &jwt_data, SCOPE_LIVE_SCORING)
+            .require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING)
             .await?;
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
             Some(a) => a,
@@ -7910,6 +7914,7 @@ impl Api {
     async fn append_live_events(
         &self,
         Data(dao): Data<&dao::Dao>,
+        Data(device_touch): Data<&DeviceTouchCache>,
         AuthSchema(jwt_data): AuthSchema,
         Path(match_id): Path<String>,
         input: Json<AppendLiveEventsInput>,
@@ -7917,7 +7922,7 @@ impl Api {
         // The one endpoint device pairing exists for — scoped so a paired
         // watch can actually call it (see docs/garmin-live-scoring.md).
         let uid = self
-            .require_uid_scoped(dao, &jwt_data, SCOPE_LIVE_SCORING)
+            .require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING)
             .await?;
         let input = input.0;
         info!(
@@ -8079,12 +8084,13 @@ impl Api {
     async fn append_metric_batch(
         &self,
         Data(dao): Data<&dao::Dao>,
+        Data(device_touch): Data<&DeviceTouchCache>,
         AuthSchema(jwt_data): AuthSchema,
         Path(match_id): Path<String>,
         input: Json<AppendMetricBatchInput>,
     ) -> Result<AppendMetricBatchResponse> {
         let caller_uid = self
-            .require_uid_scoped(dao, &jwt_data, SCOPE_LIVE_SCORING)
+            .require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING)
             .await?;
 
         let (started_at, samples) = match input.0 {
@@ -8475,13 +8481,14 @@ impl Api {
     async fn delete_live_event(
         &self,
         Data(dao): Data<&dao::Dao>,
+        Data(device_touch): Data<&DeviceTouchCache>,
         AuthSchema(jwt_data): AuthSchema,
         Path(match_id): Path<String>,
         Path(seq): Path<u32>,
     ) -> Result<DeleteLiveEventResponse> {
         // Scoped, same as append_live_events — undo is still live scoring.
         let uid = self
-            .require_uid_scoped(dao, &jwt_data, SCOPE_LIVE_SCORING)
+            .require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING)
             .await?;
         info!("Deleting live event {seq} on match {match_id}");
 
@@ -13802,31 +13809,42 @@ fn check_scope(jwt: &JwtClaims, allowed_scope: Option<&str>) -> Result<()> {
 /// How often a paired device's `last_used_at` is refreshed.
 const DEVICE_TOUCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
-/// Devices this node has stamped within `DEVICE_TOUCH_INTERVAL`. Entries
-/// expire on their own and the size is capped (least-recently-used go
-/// first), so it can't grow without bound. A hit means "don't even try to
-/// write"; the conditional update in the DAO still guards against several
-/// nodes stamping the same device.
-static RECENTLY_TOUCHED_DEVICES: std::sync::LazyLock<moka::sync::Cache<String, ()>> =
-    std::sync::LazyLock::new(|| {
-        moka::sync::Cache::builder()
-            .max_capacity(10_000)
-            .time_to_live(DEVICE_TOUCH_INTERVAL)
-            .build()
-    });
+/// Devices this node has stamped within `DEVICE_TOUCH_INTERVAL`, injected
+/// via `.data(..)`. Entries expire on their own and the size is capped
+/// (least-recently-used go first), so it can't grow without bound. A hit
+/// means "don't even try to write"; the conditional update in the DAO still
+/// guards against several nodes stamping the same device.
+#[derive(Clone)]
+struct DeviceTouchCache(moka::sync::Cache<String, ()>);
+
+impl DeviceTouchCache {
+    fn new() -> Self {
+        Self(
+            moka::sync::Cache::builder()
+                .max_capacity(10_000)
+                .time_to_live(DEVICE_TOUCH_INTERVAL)
+                .build(),
+        )
+    }
+}
 
 /// Best-effort: stamps a paired device's `last_used_at` (at most every few
 /// minutes). Never fails the request.
-async fn touch_device_last_used(dao: &dao::Dao, jwt: &JwtClaims, uid: &str) {
-    if jwt.device_scope.is_none() || RECENTLY_TOUCHED_DEVICES.contains_key(&jwt.sub) {
+async fn touch_device_last_used(
+    dao: &dao::Dao,
+    cache: &DeviceTouchCache,
+    jwt: &JwtClaims,
+    uid: &str,
+) {
+    if jwt.device_scope.is_none() || cache.0.contains_key(&jwt.sub) {
         return;
     }
-    RECENTLY_TOUCHED_DEVICES.insert(jwt.sub.clone(), ());
+    cache.0.insert(jwt.sub.clone(), ());
     let cutoff = (chrono::Utc::now() - chrono::Duration::from_std(DEVICE_TOUCH_INTERVAL).unwrap())
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     let now = now_iso();
     if let Err(e) = dao.touch_paired_device(uid, &jwt.sub, &now, &cutoff).await {
-        RECENTLY_TOUCHED_DEVICES.invalidate(&jwt.sub);
+        cache.0.invalidate(&jwt.sub);
         warn!("failed to record device last-used: {e}");
     }
 }
@@ -14703,6 +14721,7 @@ async fn main() {
                 .with(cors)
                 .around(admin_auth_middleware)
                 .data(dao)
+                .data(DeviceTouchCache::new())
                 .data(stats_store)
                 .data(backfill_temporal)
                 .data(verifier)

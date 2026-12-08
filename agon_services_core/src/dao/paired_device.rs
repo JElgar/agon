@@ -49,6 +49,49 @@ impl Dao {
         Ok(page.items)
     }
 
+    /// Best-effort "last used" stamp for a paired device, written at most
+    /// once per `min_interval_secs`-ish window (callers pass the cutoff
+    /// timestamp) so a chatty watch doesn't write on every request. Silent
+    /// no-op when the record is missing or was touched after `cutoff`.
+    pub async fn touch_paired_device(
+        &self,
+        user_id: &str,
+        device_sub: &str,
+        now: &str,
+        cutoff: &str,
+    ) -> DaoResult<()> {
+        let r = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::User(user_id.into()).to_string()))
+            .key("SK", s(Sk::PairedDevice(device_sub.into()).to_string()))
+            .update_expression("SET last_used_at = :now")
+            .condition_expression(
+                "attribute_exists(#pk) AND (attribute_not_exists(last_used_at) OR last_used_at < :cutoff)",
+            )
+            .expression_attribute_names("#pk", ATTR_PK)
+            .expression_attribute_values(":now", s(now))
+            .expression_attribute_values(":cutoff", s(cutoff))
+            .send()
+            .await;
+        match r {
+            Ok(_) => Ok(()),
+            Err(e) => {
+                let is_cond = matches!(
+                    &e,
+                    aws_sdk_dynamodb::error::SdkError::ServiceError(se)
+                        if se.err().is_conditional_check_failed_exception()
+                );
+                if is_cond {
+                    Ok(())
+                } else {
+                    Err(DaoError::Dynamo(e.to_string()))
+                }
+            }
+        }
+    }
+
     /// Revoke a paired device: deletes its `PairedDeviceRecord` and its
     /// `AUTH#<device_sub>` guard atomically, so an already-minted device
     /// token stops resolving to a user the instant this returns. `NotFound`

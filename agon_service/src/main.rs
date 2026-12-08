@@ -27,7 +27,7 @@ use poem_openapi::{
     param::Path,
     payload::{Json, PlainText},
 };
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 // Data access layer for DynamoDB — now the shared `agon_services_core` crate. Aliased as
 // `dao` so existing `dao::…` paths in handlers keep working.
@@ -2635,6 +2635,12 @@ struct PairDeviceInput {
     /// `POST /devices/pairing-codes/:code/confirm`, which is what actually
     /// attaches a user to it.
     code: String,
+    /// The device's stable hardware identifier (Garmin
+    /// `DeviceSettings.uniqueIdentifier`). Pairing again with the same one
+    /// replaces the existing pairing instead of adding a new device.
+    device_id: Option<String>,
+    /// The device's model / part number, shown in the paired devices list.
+    device_model: Option<String>,
 }
 
 #[derive(Object)]
@@ -2682,6 +2688,10 @@ struct PairedDeviceInfo {
     /// the browser (see `dao::device_pairing`'s doc comment on that
     /// distinction).
     paired_at: String,
+    /// Device model / part number as the device reported it, if it did.
+    model: Option<String>,
+    /// Best-effort time this device last used its credential.
+    last_used_at: Option<String>,
 }
 
 #[derive(ApiResponse)]
@@ -3578,10 +3588,13 @@ impl Api {
         allowed_scope: &str,
     ) -> Result<String> {
         check_scope(jwt, Some(allowed_scope))?;
-        dao.get_user_id_by_sub(&jwt.sub)
+        let uid = dao
+            .get_user_id_by_sub(&jwt.sub)
             .await
             .map_err(dao_internal)?
-            .ok_or_else(|| Error::from_string("user not found", StatusCode::UNAUTHORIZED))
+            .ok_or_else(|| Error::from_string("user not found", StatusCode::UNAUTHORIZED))?;
+        touch_device_last_used(dao, jwt, &uid).await;
+        Ok(uid)
     }
 
     #[oai(path = "/users/me", method = "get")]
@@ -3612,6 +3625,7 @@ impl Api {
                 })));
             }
         };
+        touch_device_last_used(dao, &jwt_data, &uid).await;
         let record = match dao.get_user(&uid).await.map_err(dao_internal)? {
             Some(r) => r,
             None => {
@@ -11649,7 +11663,15 @@ impl Api {
         let code = input.code.trim().to_uppercase();
         let now = now_iso();
 
-        match dao.claim_device_pairing_code(&code, &now).await {
+        match dao
+            .claim_device_pairing_code(
+                &code,
+                &now,
+                input.device_id.as_deref().filter(|v| !v.is_empty()),
+                input.device_model.as_deref().filter(|v| !v.is_empty()),
+            )
+            .await
+        {
             Ok(pairing) => {
                 let access_token = signer.mint(&pairing.device_sub).map_err(|e| {
                     error!("failed to mint device token: {}", e.0);
@@ -11694,6 +11716,8 @@ impl Api {
             .map(|r| PairedDeviceInfo {
                 device_sub: r.device_sub,
                 paired_at: r.paired_at,
+                model: r.model,
+                last_used_at: r.last_used_at,
             })
             .collect();
         Ok(ListPairedDevicesResponse::Devices(Json(devices)))
@@ -13772,6 +13796,20 @@ fn check_scope(jwt: &JwtClaims, allowed_scope: Option<&str>) -> Result<()> {
             format!("this credential is scoped to `{s}` and cannot call this endpoint"),
             StatusCode::FORBIDDEN,
         )),
+    }
+}
+
+/// Best-effort: stamps a paired device's `last_used_at` (at most every few
+/// minutes). Never fails the request.
+async fn touch_device_last_used(dao: &dao::Dao, jwt: &JwtClaims, uid: &str) {
+    if jwt.device_scope.is_none() {
+        return;
+    }
+    let cutoff = (chrono::Utc::now() - chrono::Duration::minutes(5))
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let now = now_iso();
+    if let Err(e) = dao.touch_paired_device(uid, &jwt.sub, &now, &cutoff).await {
+        warn!("failed to record device last-used: {e}");
     }
 }
 

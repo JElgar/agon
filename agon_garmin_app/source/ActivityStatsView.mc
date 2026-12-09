@@ -232,13 +232,13 @@ class ActivityStatsView extends WatchUi.View {
 
         var margin = width / 12;
         var topH = subY + subH;
-        drawTimeBox(dc, margin, 0, subX - margin, topH, "HALF", durationLabel(getApp().activityRecorder.currentHalfTimerTimeMs()));
+        drawTimeBox(dc, margin, 0, subX - margin, topH, "DIST " + distanceUnit(), distanceLabel(info.elapsedDistance));
 
         var bottomY = topH + 2;
         var bottomH = height - bottomY - margin;
         var colW = (width - 2 * margin) / 2;
-        drawTimeBox(dc, margin, bottomY, colW, bottomH, "TOTAL", durationLabel(info.timerTime));
-        drawTimeBox(dc, margin + colW, bottomY, colW, bottomH, "DIST " + distanceUnit(), distanceLabel(info.elapsedDistance));
+        drawTimeBox(dc, margin, bottomY, colW, bottomH, "HALF", durationLabel(getApp().activityRecorder.currentHalfTimerTimeMs()));
+        drawTimeBox(dc, margin + colW, bottomY, colW, bottomH, "TOTAL", durationLabel(info.timerTime));
     }
 
     //! A boxed field whose value is pure digits/colon (mm:ss) — safe to

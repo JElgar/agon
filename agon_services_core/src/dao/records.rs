@@ -1817,6 +1817,26 @@ pub struct PairedDeviceRecord {
     /// browser — see `dao::device_pairing`'s doc comment on that
     /// distinction).
     pub paired_at: String,
+    /// The device's own stable hardware identifier (Connect IQ
+    /// `DeviceSettings.uniqueIdentifier` for a Garmin). Pairing the same
+    /// identifier again replaces this record rather than adding another.
+    /// `None` when the device didn't report one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware_id: Option<String>,
+    /// Device model/part number as reported by the device, for display.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Best-effort time the device's token was last used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<String>,
+}
+
+/// `USER#<uid>` / `PAIREDHW#<hardware_id>` — points at the `device_sub` that
+/// currently holds a hardware id, so re-pairing the same device can find and
+/// replace its old pairing with one read. See `dao::device_pairing`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PairedDeviceHwRecord {
+    pub device_sub: String,
 }
 
 /// `USER#<uid>` / `#YOUTUBE` — a user's connected YouTube channel (see

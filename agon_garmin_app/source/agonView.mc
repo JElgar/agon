@@ -72,25 +72,36 @@ class agonView extends WatchUi.View {
         var score = getApp().score;
         var centerX = dc.getWidth() / 2;
         var centerY = dc.getHeight() / 2;
+        // On watches with a sub-window in the top corner the clock moves
+        // beside it and the score block sits below it.
+        var top = ScreenInsets.topInset();
+        var scoreY = centerY - 30;
+        var labelY = centerY + 25;
+        var halfClockY = centerY + 55;
+        if (top > 0) {
+            scoreY = top + 20;
+            labelY = scoreY + 38;
+            halfClockY = labelY + 22;
+        }
 
         // Small and out of the way at the top — this screen's primary
         // job is still the score, not telling the time.
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.drawText(
-            centerX, 20, Graphics.FONT_XTINY,
+            ScreenInsets.leftOfSubscreenCentreX(centerX), 20, Graphics.FONT_XTINY,
             formatTimeOfDay(),
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
         );
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
 
         dc.drawText(
-            centerX, centerY - 30, Graphics.FONT_NUMBER_MEDIUM,
+            centerX, scoreY, Graphics.FONT_NUMBER_MEDIUM,
             score.homeGoals.toString() + " - " + score.awayGoals.toString(),
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
         );
 
         dc.drawText(
-            centerX, centerY + 25, Graphics.FONT_SMALL,
+            centerX, labelY, Graphics.FONT_SMALL,
             score.periodLabel(),
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
         );
@@ -104,7 +115,7 @@ class agonView extends WatchUi.View {
         var halfSeconds = score.currentHalfElapsedSeconds();
         if (halfSeconds != null) {
             dc.drawText(
-                centerX, centerY + 55, Graphics.FONT_XTINY,
+                centerX, halfClockY, Graphics.FONT_XTINY,
                 formatDuration(halfSeconds),
                 Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
             );

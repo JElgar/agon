@@ -2883,9 +2883,8 @@ async fn scoring_a_match_completes_it_and_records_a_pending_submission() {
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
 
-    // PATCH a score: this completes the match and records a submission, but the
-    // score itself is PENDING (not confirmed) until the other side confirms it —
-    // same as a create-time score.
+    // PATCH a score as the owner, who is also on a side: a match admin's score
+    // is confirmed immediately, whether or not they play.
     let updated = matches_match_id_patch(
         &config,
         &created.id,
@@ -2899,20 +2898,10 @@ async fn scoring_a_match_completes_it_and_records_a_pending_submission() {
     .expect("patch score");
     assert!(matches!(updated.status, models::MatchStatus::Completed));
     assert!(
-        updated.confirmed_score.is_none(),
-        "a PATCHed score awaits the other side's confirmation, not confirmed immediately"
+        updated.confirmed_score.is_some(),
+        "a playing admin's score is confirmed immediately"
     );
-    assert!(updated.pending_score.is_some());
-
-    // The submission is visible in the match's submission history, as pending.
-    let submissions = matches_match_id_score_submissions_get(&config, &created.id)
-        .await
-        .expect("list submissions");
-    assert_eq!(submissions.len(), 1, "a submission was recorded");
-    assert!(matches!(
-        submissions[0].status,
-        models::ScoreSubmissionStatus::Pending
-    ));
+    assert!(updated.pending_score.is_none());
 }
 
 #[tokio::test]

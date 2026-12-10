@@ -66,12 +66,22 @@ class agonApp extends Application.AppBase {
 
     //! Called by PairingView once `POST /devices/pair` returns a token —
     //! persists it and moves on to today's sport picker, the same place a
-    //! fresh launch goes once a token is already stored.
+    //! fresh launch goes once a token is already stored. The code that was
+    //! just used is forgotten, so a later re-pair shows a new one.
     function onPaired(accessToken as String) as Void {
         DeviceAuth.setAccessToken(accessToken);
+        PairingCode.clear();
         var sportMenu = new Rez.Menus.SportMenu();
         sportMenu.setTitle("Select sport");
         WatchUi.switchToView(sportMenu, new SportMenuDelegate(), WatchUi.SLIDE_LEFT);
+    }
+
+    //! Called when the server no longer accepts the stored token: forgets
+    //! it and shows PairingView so the watch can be paired again.
+    function onUnpaired() as Void {
+        DeviceAuth.clearAccessToken();
+        var pairingView = new PairingView();
+        WatchUi.switchToView(pairingView, new PairingDelegate(pairingView), WatchUi.SLIDE_RIGHT);
     }
 
 }

@@ -20,7 +20,9 @@ use serde_json::{Value, json};
 
 use crate::assets::Assets;
 use crate::auth::JwtVerifier;
-use crate::{Api, AuthSchema, CreateMatchInput, CreateMatchResponse, GetMatchResponse, dao};
+use crate::{
+    Api, AuthSchema, CreateMatchInput, CreateMatchResponse, DeviceTouchCache, GetMatchResponse, dao,
+};
 
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
 
@@ -120,6 +122,7 @@ pub fn get_not_allowed() -> StatusCode {
 pub async fn post(
     req: &Request,
     Data(dao): Data<&dao::Dao>,
+    Data(device_touch): Data<&DeviceTouchCache>,
     Data(assets): Data<&Assets>,
     Data(verifier): Data<&JwtVerifier>,
     Data(tools): Data<&McpTools>,
@@ -159,7 +162,7 @@ pub async fn post(
         }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools.0 })),
-        "tools/call" => Ok(call_tool(dao, assets, claims, &msg["params"]).await),
+        "tools/call" => Ok(call_tool(dao, device_touch, assets, claims, &msg["params"]).await),
         other => Err(json!({ "code": -32601, "message": format!("method not found: {other}") })),
     };
 
@@ -176,6 +179,7 @@ fn tool_result(text: String, is_error: bool) -> Value {
 
 async fn call_tool(
     dao: &dao::Dao,
+    device_touch: &DeviceTouchCache,
     assets: &Assets,
     claims: crate::auth::JwtClaims,
     params: &Value,
@@ -190,7 +194,13 @@ async fn call_tool(
                 }
             };
             match Api
-                .create_match(Data(dao), Data(assets), AuthSchema(claims), Json(input))
+                .create_match(
+                    Data(dao),
+                    Data(device_touch),
+                    Data(assets),
+                    AuthSchema(claims),
+                    Json(input),
+                )
                 .await
             {
                 Ok(CreateMatchResponse::Match(Json(m))) => {
@@ -207,6 +217,7 @@ async fn call_tool(
             match Api
                 .get_match(
                     Data(dao),
+                    Data(device_touch),
                     Data(assets),
                     AuthSchema(claims),
                     poem_openapi::param::Path(match_id.to_string()),

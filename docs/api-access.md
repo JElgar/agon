@@ -53,3 +53,11 @@ authorization server (`AGON_OAUTH_ISSUER`, or derived from
 token, so scope and visibility rules are the same as calling the API.
 
 The `create_match` input schema is generated from the OpenAPI document.
+## Verifier settings
+
+- `AGON_JWT_AUDIENCE`: accepted `aud` values, comma-separated (default
+  `authenticated`). Add the MCP resource URL if the authorization server sets
+  `aud` to the requested resource.
+- `AGON_FIRST_PARTY_CLIENT_IDS`: comma-separated `client_id` values of Agon's
+  own apps, for an authorization server that stamps `client_id` on every token.
+  A token with any other `client_id` is treated as a third-party client's.

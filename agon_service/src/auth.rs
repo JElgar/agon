@@ -118,9 +118,12 @@ struct Inner {
     static_keys: Vec<Jwk>,
     /// Cache of the last-fetched remote JWKS. Refetched on an unknown `kid`.
     remote_cache: RwLock<Vec<Jwk>>,
-    /// Expected `aud` claim. Tokens must carry this audience. Supabase issues
+    /// Accepted `aud` claims; a token must carry one of them. Supabase issues
     /// `authenticated` for logged-in users.
-    expected_audience: String,
+    expected_audiences: Vec<String>,
+    /// `client_id` values of Agon's own apps. A token issued to one of these
+    /// is a normal login, not a third-party client's.
+    first_party_client_ids: Vec<String>,
     /// Clock-skew tolerance (seconds) applied to `exp` validation.
     leeway_secs: u64,
 }
@@ -139,7 +142,11 @@ impl JwtVerifier {
     ///   meant to be set in every real deployment that wants device pairing
     ///   (Garmin, ...) to work — merged into the same always-trusted set, so
     ///   verification itself needs no special-casing.
-    /// - `AGON_JWT_AUDIENCE` — expected `aud` claim (default `authenticated`).
+    /// - `AGON_JWT_AUDIENCE` — accepted `aud` claims, comma-separated
+    ///   (default `authenticated`).
+    /// - `AGON_FIRST_PARTY_CLIENT_IDS` — comma-separated `client_id` values of
+    ///   Agon's own apps. Tokens carrying any other `client_id` are treated as
+    ///   issued to a third-party client (see `JwtClaims::scope`).
     ///
     /// Every key source is optional so a deployment can run with only Supabase
     /// (no test/device key), but at least one must be present or every token
@@ -149,8 +156,10 @@ impl JwtVerifier {
             .ok()
             .filter(|s| !s.is_empty());
 
-        let expected_audience =
-            std::env::var("AGON_JWT_AUDIENCE").unwrap_or_else(|_| "authenticated".to_string());
+        let expected_audiences = csv_env("AGON_JWT_AUDIENCE")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| vec!["authenticated".to_string()]);
+        let first_party_client_ids = csv_env("AGON_FIRST_PARTY_CLIENT_IDS").unwrap_or_default();
 
         let mut static_keys = load_jwk_set_env("AGON_STATIC_JWKS");
         static_keys.extend(load_jwk_set_env("AGON_DEVICE_JWKS"));
@@ -168,7 +177,8 @@ impl JwtVerifier {
                 jwks_url,
                 static_keys,
                 remote_cache: RwLock::new(Vec::new()),
-                expected_audience,
+                expected_audiences,
+                first_party_client_ids,
                 leeway_secs: 60,
             }),
         }
@@ -219,12 +229,16 @@ impl JwtVerifier {
         validation.validate_exp = true;
         validation.validate_nbf = true;
         validation.validate_aud = true;
-        validation.set_audience(&[&self.inner.expected_audience]);
+        validation.set_audience(&self.inner.expected_audiences);
         validation.set_required_spec_claims(&["exp", "aud", "sub"]);
 
-        decode::<JwtClaims>(token, &key, &validation)
+        let mut claims = decode::<JwtClaims>(token, &key, &validation)
             .map(|data| data.claims)
-            .map_err(|e| AuthError(format!("invalid token: {e}")))
+            .map_err(|e| AuthError(format!("invalid token: {e}")))?;
+        claims.client_id = claims
+            .client_id
+            .filter(|id| !self.inner.first_party_client_ids.contains(id));
+        Ok(claims)
     }
 
     fn find_static(&self, kid: &str) -> Option<Jwk> {
@@ -271,6 +285,17 @@ fn find_by_kid(keys: &[Jwk], kid: &str) -> Option<Jwk> {
 /// Load a JSON JWK Set from an env var, tolerating it being unset/empty (an
 /// empty `Vec`) and logging (not failing) a malformed value — same "opt-in,
 /// never fatal" treatment `AGON_STATIC_JWKS` has always had.
+/// A comma-separated env var as trimmed, non-empty items; `None` if unset.
+fn csv_env(var: &str) -> Option<Vec<String>> {
+    std::env::var(var).ok().map(|raw| {
+        raw.split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+}
+
 fn load_jwk_set_env(var: &str) -> Vec<Jwk> {
     match std::env::var(var) {
         Ok(raw) if !raw.is_empty() => match serde_json::from_str::<JwkSet>(&raw) {
@@ -385,7 +410,8 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
                 jwks_url: None,
                 static_keys: keys,
                 remote_cache: RwLock::new(Vec::new()),
-                expected_audience: "authenticated".into(),
+                expected_audiences: vec!["authenticated".into()],
+                first_party_client_ids: vec!["agon-web".into()],
                 leeway_secs: 60,
             }),
         }
@@ -436,6 +462,58 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
             .expect("should verify");
         assert_eq!(out.sub, "user-1");
         assert_eq!(out.email.as_deref(), Some("user-1@example.com"));
+    }
+
+    fn verifier_accepting(audiences: &[&str]) -> JwtVerifier {
+        let keys = serde_json::from_str::<JwkSet>(TEST_JWKS).unwrap().keys;
+        JwtVerifier {
+            inner: Arc::new(Inner {
+                http: reqwest::Client::new(),
+                jwks_url: None,
+                static_keys: keys,
+                remote_cache: RwLock::new(Vec::new()),
+                expected_audiences: audiences.iter().map(|a| a.to_string()).collect(),
+                first_party_client_ids: vec!["agon-web".into()],
+                leeway_secs: 60,
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn accepts_any_listed_audience() {
+        let v = verifier_accepting(&["authenticated", "https://api.example.com/mcp"]);
+        for aud in ["authenticated", "https://api.example.com/mcp"] {
+            let token = sign_with(
+                &claims(FUTURE, Some(aud)),
+                Some("agon-test"),
+                Algorithm::ES256,
+            );
+            assert!(v.verify(&token).await.is_ok(), "{aud}");
+        }
+        let other = sign_with(
+            &claims(FUTURE, Some("other")),
+            Some("agon-test"),
+            Algorithm::ES256,
+        );
+        assert!(v.verify(&other).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn first_party_client_id_is_not_a_third_party_client() {
+        let sign = |client: &str| {
+            let mut c = claims(FUTURE, Some("authenticated"));
+            c.client_id = Some(client.into());
+            sign_with(&c, Some("agon-test"), Algorithm::ES256)
+        };
+        let v = static_verifier();
+        assert!(v.verify(&sign("agon-web")).await.unwrap().scope().is_none());
+        assert!(
+            v.verify(&sign("some-mcp-client"))
+                .await
+                .unwrap()
+                .scope()
+                .is_some()
+        );
     }
 
     #[tokio::test]
@@ -532,7 +610,8 @@ rdMKmVzU3xhtCEnDnDWxqRISC9Ylad533olIZCkeALgwXkkDIW+V1ePB\n\
                 jwks_url: None,
                 static_keys: keys,
                 remote_cache: RwLock::new(Vec::new()),
-                expected_audience: "authenticated".into(),
+                expected_audiences: vec!["authenticated".into()],
+                first_party_client_ids: vec!["agon-web".into()],
                 leeway_secs: 60,
             }),
         }

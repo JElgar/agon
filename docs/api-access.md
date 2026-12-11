@@ -40,3 +40,12 @@ In the Supabase dashboard, under Authentication, OAuth Server:
 - Set the authorization path to `/oauth/consent` on the Agon UI origin.
 - Enable dynamic client registration if MCP clients should register
   themselves. The consent screen is what gates each registered client.
+
+## Verifier settings
+
+- `AGON_JWT_AUDIENCE`: accepted `aud` values, comma-separated (default
+  `authenticated`). Add the MCP resource URL if the authorization server sets
+  `aud` to the requested resource.
+- `AGON_FIRST_PARTY_CLIENT_IDS`: comma-separated `client_id` values of Agon's
+  own apps, for an authorization server that stamps `client_id` on every token.
+  A token with any other `client_id` is treated as a third-party client's.

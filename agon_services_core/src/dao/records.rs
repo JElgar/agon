@@ -345,6 +345,21 @@ pub struct TeamRecord {
     /// tournament. See [`squad_team_id`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tournament_id: Option<String>,
+    /// The sports this team plays, as stored sport tags (the same tags as
+    /// `MatchRecord::match_type`), in the team's own order: the first is its
+    /// default sport. Every sport the team plays is on it: the worker
+    /// appends a match's sport to each of its teams when the match is
+    /// written (`Dao::add_team_sport`), and managers can only reorder the
+    /// list (and add sports before playing them), never drop one. Teams from
+    /// before this existed get theirs from a one-off migration
+    /// (`claude/team-sports-migration`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sports: Vec<String>,
+    /// The default for `MatchSideRecord::team_join_enabled` when a match side
+    /// is created from this team without an explicit choice: whether the
+    /// team's accepted members may join that side directly.
+    #[serde(default)]
+    pub members_join_default: bool,
 }
 
 impl TeamRecord {

@@ -217,6 +217,39 @@ impl Dao {
         }
     }
 
+    /// Add `sport` (a sport tag, as `MatchRecord::match_type`) to the end of
+    /// a team's `sports` if it isn't there yet. Called by the worker whenever
+    /// one of the team's matches is written, so every sport a team plays is
+    /// on its list without anyone setting it. Returns whether it was added:
+    /// `false` when the team already had it or doesn't exist (a deleted team
+    /// still named on an old match side). One conditional `UpdateItem`, so
+    /// it's safe to repeat.
+    #[tracing::instrument(skip(self))]
+    pub async fn add_team_sport(&self, team_id: &str, sport: &str) -> DaoResult<bool> {
+        let result = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Team(team_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .update_expression("SET #sports = list_append(if_not_exists(#sports, :empty), :one)")
+            .condition_expression(
+                "attribute_exists(#pk) AND (attribute_not_exists(#sports) OR NOT contains(#sports, :sport))",
+            )
+            .expression_attribute_names("#pk", ATTR_PK)
+            .expression_attribute_names("#sports", "sports")
+            .expression_attribute_values(":empty", AttributeValue::L(Vec::new()))
+            .expression_attribute_values(":one", AttributeValue::L(vec![s(sport)]))
+            .expression_attribute_values(":sport", s(sport))
+            .send()
+            .await;
+        match result {
+            Ok(_) => Ok(true),
+            Err(e) if is_update_conditional_failure(&e) => Ok(false),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
+    }
+
     /// Fetch a team's meta only (no members).
     #[tracing::instrument(skip(self))]
     pub async fn get_team_meta(&self, team_id: &str) -> DaoResult<Option<TeamRecord>> {
@@ -298,11 +331,13 @@ impl Dao {
         Ok(team.map(|team| TeamAggregate { team, members }))
     }
 
-    /// Update a team's mutable fields — `name` and/or `logo_url`.
-    /// Both optional and independent, like `Dao::update_user_profile`:
-    /// `logo_url` is a double `Option` — outer `None` leaves the logo
-    /// untouched, `Some(None)` clears it, `Some(Some(url))` sets it.
-    /// A no-op call (both `None`) skips the write entirely. `NotFound` if the
+    /// Update a team's mutable fields — `name`, `logo_url`, `sports` and/or
+    /// `members_join_default`. All optional and independent, like
+    /// `Dao::update_user_profile`: `None` leaves a field untouched.
+    /// `logo_url` is a double `Option` — `Some(None)` clears it,
+    /// `Some(Some(url))` sets it. `Some(&[])` for `sports` clears the list
+    /// (the attribute is removed, matching how an empty list is stored).
+    /// A no-op call (all `None`) skips the write entirely. `NotFound` if the
     /// team doesn't exist.
     #[tracing::instrument(skip(self))]
     pub async fn update_team(
@@ -310,6 +345,8 @@ impl Dao {
         team_id: &str,
         name: Option<&str>,
         logo_url: Option<Option<&str>>,
+        sports: Option<&[String]>,
+        members_join_default: Option<bool>,
     ) -> DaoResult<()> {
         let mut set_parts: Vec<String> = Vec::new();
         let mut remove_parts: Vec<String> = Vec::new();
@@ -320,6 +357,23 @@ impl Dao {
             set_parts.push("#name = :name".into());
             names.insert("#name".into(), "name".into());
             values.insert(":name".into(), s(name));
+        }
+        if let Some(sports) = sports {
+            names.insert("#sports".into(), "sports".into());
+            if sports.is_empty() {
+                remove_parts.push("#sports".into());
+            } else {
+                set_parts.push("#sports = :sports".into());
+                values.insert(
+                    ":sports".into(),
+                    AttributeValue::L(sports.iter().map(|t| s(t.as_str())).collect()),
+                );
+            }
+        }
+        if let Some(join) = members_join_default {
+            set_parts.push("#mjd = :mjd".into());
+            names.insert("#mjd".into(), "members_join_default".into());
+            values.insert(":mjd".into(), AttributeValue::Bool(join));
         }
         if let Some(logo) = logo_url {
             match logo {

@@ -86,13 +86,28 @@ const k3sInstallEnv = k3sVersion
 	? `INSTALL_K3S_VERSION=${k3sVersion}`
 	: 'INSTALL_K3S_CHANNEL=stable';
 
+// Newer Ubuntu kernels restrict unprivileged processes from running
+// unconfined, which makes AppArmor deny signals between processes inside
+// containers under containerd's default profile (nginx reloads, Postgres'
+// end-of-recovery checkpoint). Turn that restriction off and persist it across
+// reboots. Skipped on kernels that don't have the knob. Idempotent.
+const apparmorSysctl = new command.remote.Command('apparmor-unconfined-sysctl', {
+	connection,
+	create: [
+		'if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined ]; then',
+		'sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0',
+		"&& echo 'kernel.apparmor_restrict_unprivileged_unconfined=0' > /etc/sysctl.d/99-apparmor-containers.conf;",
+		'fi',
+	].join(' '),
+})
+
 const installK3s = new command.remote.Command('install-k3s', {
 	connection,
 	create: [
 		`curl -sfL https://get.k3s.io | ${k3sInstallEnv} sh -s - --disable=traefik`,
 		'for i in $(seq 1 60); do k3s kubectl wait --for=condition=Ready node --all --timeout=5s && exit 0; sleep 5; done; exit 1',
 	].join(' && '),
-})
+}, { dependsOn: [apparmorSysctl] })
 
 // OpenSearch refuses to start unless the host allows enough memory-mapped
 // areas. Set it now and persist it across reboots. Idempotent.

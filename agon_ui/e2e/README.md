@@ -5,7 +5,7 @@ against a real running Agon environment — real Supabase login, real API
 calls, real DynamoDB/OpenSearch on the far end. This is deliberately
 different from `agon_tests`, which talks to the API directly via the
 generated OpenAPI client and never touches a browser or Supabase at all (see
-`agon_tests/tests/api.rs`'s doc comment) — that suite is faster and covers
+`agon_tests/tests/api/main.rs`'s doc comment) — that suite is faster and covers
 far more of the API surface, but can't catch a UI bug (wrong endpoint called,
 a broken form, a gate that doesn't unlock). This suite exists for the things
 only a real browser session can catch: login → profile gate → the actual

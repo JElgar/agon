@@ -11,4 +11,4 @@ jobs:
       - uses: actions/checkout@v4
       # Regenerates schema.json and openapi_client from the current service.
       - uses: ./.github/actions/setup
-      - run: cargo test -p agon_tests --no-run
+      - run: cargo test --manifest-path agon_tests/Cargo.toml --no-run

@@ -2950,6 +2950,35 @@ async fn non_playing_owner_can_finish_a_match_without_waiting_on_confirmation() 
 }
 
 #[tokio::test]
+async fn an_old_confirmation_cannot_restore_the_score_an_admin_corrected() {
+    let (owner, _) = new_user().await;
+    let (opponent, player) = new_user().await;
+    let input = completed_match(vec![models::CreateMatchInviteInput {
+        side_client_id: Some("b".into()),
+        invited_user_ids: vec![player.profile.id],
+        ..Default::default()
+    }]);
+    let m = matches_post(&owner, input).await.unwrap();
+    let stale = m.pending_score.unwrap().submission_id;
+    let a = &m.sides[0].id;
+    let b = &m.sides[1].id;
+    let corrected = matches_match_id_patch(&owner, &m.id, models::UpdateMatchInput {
+        score: Some(Box::new(simple_score(a,b,6,4))),
+        winner_side_id: Some(a.clone()),
+        ..Default::default()
+    }).await.unwrap();
+    assert!(corrected.confirmed_score.is_some());
+    for response in [models::ScoreResponseKind::Confirm, models::ScoreResponseKind::Dispute] {
+        let result = matches_match_id_score_submissions_submission_id_respond_post(
+            &opponent, &m.id, &stale, models::RespondToScoreInput { response },
+        ).await;
+        assert_status(result, reqwest::StatusCode::FORBIDDEN);
+    }
+    let latest = matches_match_id_get(&owner, &m.id).await.unwrap();
+    assert_eq!(latest.confirmed_score, corrected.confirmed_score);
+}
+
+#[tokio::test]
 async fn rejecting_a_score_and_resubmitting_requires_approval_again() {
     let (owner_config, owner) = new_user().await;
     let (opponent_config, opponent) = new_user().await;

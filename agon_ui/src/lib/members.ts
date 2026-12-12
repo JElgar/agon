@@ -72,6 +72,18 @@ export function joinLink(token: string): string {
   return `${window.location.origin}/join/${encodeURIComponent(token)}`
 }
 
+/** Brief on-screen confirmation that a link was copied, for share actions
+ *  that have no button of their own to show "Copied!" on. */
+export function showCopiedNotice(message = 'Link copied') {
+  const el = document.createElement('div')
+  el.setAttribute('role', 'status')
+  el.textContent = message
+  el.className =
+    'fixed bottom-24 left-1/2 z-[100] -translate-x-1/2 rounded-full bg-foreground px-4 py-2 text-sm font-semibold text-background shadow-lg'
+  document.body.appendChild(el)
+  setTimeout(() => el.remove(), 2000)
+}
+
 /**
  * Share `url` via the native share sheet where available, else copy it to
  * the clipboard, else fall back to a `prompt` so the user can copy it by

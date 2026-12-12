@@ -58,6 +58,7 @@ import {
   orderSidesForViewer,
   sideDisplayName,
   withInvitationStatus,
+  showCopiedNotice,
 } from '@/lib/members'
 import { respondToInvitation } from '@/lib/invitations'
 import { useMatchQuery } from '@/hooks/useMatch'
@@ -170,6 +171,7 @@ async function shareMatch(match: Match) {
   }
   try {
     await navigator.clipboard.writeText(url)
+    showCopiedNotice()
   } catch {
     window.prompt('Copy this match link:', url)
   }

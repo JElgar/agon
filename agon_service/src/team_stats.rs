@@ -29,13 +29,12 @@ use poem_openapi::payload::{Json, PlainText};
 use poem_openapi::{ApiResponse, Enum, Object, OpenApi};
 use tracing::error;
 
+use crate::access::{AuthSchema, require_uid};
 use crate::mapping::{
     confirmed_score_from_record, dao_internal, match_stats_from_record, match_type_tag, parse_ts,
     side_result_from_record,
 };
-use crate::{
-    AuthSchema, ConfirmedScore, MatchType, Photo, SportMatchStats, SportSideResult, require_uid,
-};
+use crate::models::{ConfirmedScore, MatchType, Photo, SportMatchStats, SportSideResult};
 
 /// The OpenSearch client the search, stats and admin endpoints read. The
 /// service refuses to start without `OPENSEARCH_URL`.

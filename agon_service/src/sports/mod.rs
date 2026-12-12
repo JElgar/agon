@@ -13,7 +13,7 @@ use agon_services_core::sports::SportRecord;
 use chrono::{DateTime, Utc};
 use poem_openapi::types::{ParseFromJSON, ToJSON, Type};
 
-use crate::RosterPreviewPlayer;
+use crate::models::RosterPreviewPlayer;
 
 pub mod cricket;
 pub mod football;

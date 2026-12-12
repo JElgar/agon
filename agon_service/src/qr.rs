@@ -4,7 +4,7 @@
 //! know or care whether `code` is a real pairing code, only that the caller
 //! wants a QR of some URL built from it. The pairing record only ever gets
 //! created once someone actually visits that URL and confirms (see
-//! `Api::confirm_device_pairing` in `main.rs`) — this endpoint runs before
+//! `confirm_device_pairing` in `api/devices.rs`) — this endpoint runs before
 //! any of that exists.
 //!
 //! A plain (non-OpenAPI) poem route, not a typed `#[oai(...)]` endpoint —

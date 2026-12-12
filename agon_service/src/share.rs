@@ -38,7 +38,11 @@ use poem::{
     web::{Data, Html, Path},
 };
 
-use crate::{Api, Match, MatchSide, Member, assets::Assets, mapping, sign_match_headers};
+use crate::hydrate::hydrate_match;
+use crate::media::sign_match_headers;
+use crate::membership::Member;
+use crate::models::{Match, MatchSide};
+use crate::{assets::Assets, mapping};
 
 /// The web app's public base URL (`AGON_UI_URL`, trimmed of a trailing
 /// slash), used to build the SPA URL a preview page bounces a real visitor
@@ -166,7 +170,7 @@ async fn match_card(
         false,
         &std::collections::HashMap::new(),
     );
-    let mut m = Api.hydrate_match(dao, raw).await.ok()?;
+    let mut m = hydrate_match(dao, raw).await.ok()?;
     sign_match_headers(assets, &mut m);
     Some(PreviewCard {
         target_url: target_url.to_string(),
@@ -195,7 +199,7 @@ async fn invite_card(
                 false,
                 &std::collections::HashMap::new(),
             );
-            let mut m = Api.hydrate_match(dao, raw).await.ok()?;
+            let mut m = hydrate_match(dao, raw).await.ok()?;
             sign_match_headers(assets, &mut m);
 
             let side_name = player_for_invitation(&m, &rec.id).and_then(|p| {
@@ -291,7 +295,7 @@ async fn join_card(
         false,
         &std::collections::HashMap::new(),
     );
-    let mut m = Api.hydrate_match(dao, raw).await.ok()?;
+    let mut m = hydrate_match(dao, raw).await.ok()?;
     sign_match_headers(assets, &mut m);
 
     // A scope naming exactly one side auto-assigns it (mirroring
@@ -330,7 +334,10 @@ async fn join_card(
 /// `MatchPlayer` — the two share an id (see `EmbeddedInvitationRecord`'s doc
 /// comment), so this is how a match invite's target side is recovered:
 /// `InvitationContextRecord::Match` itself carries no `side_id`.
-fn player_for_invitation<'a>(m: &'a Match, invitation_id: &str) -> Option<&'a crate::MatchPlayer> {
+fn player_for_invitation<'a>(
+    m: &'a Match,
+    invitation_id: &str,
+) -> Option<&'a crate::models::MatchPlayer> {
     m.players.iter().find(|p| {
         let invitation = match &p.member {
             Member::User(u) => u.invitation.as_ref(),

@@ -18,11 +18,12 @@ use poem_openapi::payload::{Json, PlainText};
 use poem_openapi::types::{ParseFromJSON, ToJSON};
 use serde_json::{Value, json};
 
+use crate::access::DeviceTouchCache;
+use crate::api::matches::{CreateMatchResponse, GetMatchResponse, create_match, get_match};
 use crate::assets::Assets;
 use crate::auth::JwtVerifier;
-use crate::{
-    Api, AuthSchema, CreateMatchInput, CreateMatchResponse, DeviceTouchCache, GetMatchResponse, dao,
-};
+use crate::models::CreateMatchInput;
+use agon_services_core::dao;
 
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
 
@@ -193,16 +194,7 @@ async fn call_tool(
                     return tool_result(format!("invalid arguments: {}", e.into_message()), true);
                 }
             };
-            match Api
-                .create_match(
-                    Data(dao),
-                    Data(device_touch),
-                    Data(assets),
-                    AuthSchema(claims),
-                    Json(input),
-                )
-                .await
-            {
+            match create_match(dao, device_touch, assets, claims, input).await {
                 Ok(CreateMatchResponse::Match(Json(m))) => {
                     tool_result(m.to_json().unwrap_or(Value::Null).to_string(), false)
                 }
@@ -214,16 +206,7 @@ async fn call_tool(
             let Some(match_id) = args["match_id"].as_str() else {
                 return tool_result("match_id is required".into(), true);
             };
-            match Api
-                .get_match(
-                    Data(dao),
-                    Data(device_touch),
-                    Data(assets),
-                    AuthSchema(claims),
-                    poem_openapi::param::Path(match_id.to_string()),
-                )
-                .await
-            {
+            match get_match(dao, device_touch, assets, claims, match_id.to_string()).await {
                 Ok(GetMatchResponse::Match(Json(m))) => {
                     tool_result(m.to_json().unwrap_or(Value::Null).to_string(), false)
                 }

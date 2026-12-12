@@ -525,6 +525,81 @@ impl Dao {
         Ok(())
     }
 
+    /// Commit a response only if both the active submission and the
+    /// response list we read are still current. Updating just these fields
+    /// preserves the submission's GSI projection and other match edits.
+    pub async fn respond_to_score(
+        &self,
+        match_id: &str,
+        submission: &ScoreSubmissionRecord,
+        previous: &[super::records::ScoreResponseRecord],
+    ) -> DaoResult<()> {
+        let key = s(Pk::Match(match_id.into()).to_string());
+        let history = Update::builder()
+            .table_name(self.table())
+            .key(ATTR_PK, key.clone())
+            .key(
+                ATTR_SK,
+                s(Sk::ScoreSubmission(submission.submission_id.clone()).to_string()),
+            )
+            .condition_expression("#status = :pending AND #responses = :previous")
+            .update_expression("SET #status = :status, #responses = :responses")
+            .expression_attribute_names("#status", "status")
+            .expression_attribute_names("#responses", "responses")
+            .expression_attribute_values(":pending", s("pending"))
+            .expression_attribute_values(":previous", serde_dynamo::to_attribute_value(previous)?)
+            .expression_attribute_values(":status", s(submission.status.clone()))
+            .expression_attribute_values(
+                ":responses",
+                serde_dynamo::to_attribute_value(&submission.responses)?,
+            )
+            .build()
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+
+        let meta = Update::builder()
+            .table_name(self.table())
+            .key(ATTR_PK, key)
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .condition_expression("pending_score.submission_id = :id")
+            .expression_attribute_values(":id", s(submission.submission_id.clone()));
+        let meta = match submission.status.as_str() {
+            "disputed" => meta.update_expression("REMOVE pending_score"),
+            "confirmed" => {
+                let score = super::records::ConfirmedScoreRecord {
+                    score: submission.score.clone(),
+                    winner_side_id: submission.winner_side_id.clone(),
+                };
+                meta.update_expression("SET confirmed_score = :score REMOVE pending_score")
+                    .expression_attribute_values(":score", serde_dynamo::to_attribute_value(score)?)
+            }
+            "pending" => {
+                let confirmations: Vec<_> = submission
+                    .responses
+                    .iter()
+                    .map(|r| super::records::ScoreConfirmationRecord {
+                        side_id: r.side_id.clone(),
+                        confirmed_by_player_id: r.responded_by_player_id.clone(),
+                        confirmed_at: r.responded_at.clone(),
+                    })
+                    .collect();
+                meta.update_expression("SET pending_score.confirmations = :confirmed")
+                    .expression_attribute_values(
+                        ":confirmed",
+                        serde_dynamo::to_attribute_value(confirmations)?,
+                    )
+            }
+            _ => return Err(DaoError::Malformed("invalid response status".into())),
+        }
+        .build()
+        .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+
+        self.send_transact_items(vec![
+            TransactWriteItem::builder().update(history).build(),
+            TransactWriteItem::builder().update(meta).build(),
+        ])
+        .await
+    }
+
     /// List a match's score submissions (history), newest first, via GSI1.
     #[tracing::instrument(skip(self))]
     pub async fn list_score_submissions(

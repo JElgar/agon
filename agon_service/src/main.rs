@@ -8774,6 +8774,7 @@ impl Api {
             )));
         }
 
+        let previous = submission.responses.clone();
         let now = now_iso();
         match input.0.response {
             ScoreResponseKind::Dispute => {
@@ -8786,27 +8787,6 @@ impl Api {
                         responded_at: now.clone(),
                     });
                 submission.status = String::from("disputed");
-                dao.put_score_submission(&match_id, &submission)
-                    .await
-                    .map_err(dao_internal)?;
-                // A disputed submission clears the pending score on the match.
-                dao.update_match_meta(
-                    &match_id,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    Some(None),
-                    None,
-                    None,
-                    None,
-                    None,
-                    &[],
-                    &[],
-                )
-                .await
-                .map_err(dao_internal)?;
             }
             ScoreResponseKind::Confirm => {
                 // Record this side's confirmation (idempotent per side).
@@ -8840,35 +8820,20 @@ impl Api {
                 if all_confirmed {
                     submission.status = String::from("confirmed");
                 }
-                dao.put_score_submission(&match_id, &submission)
-                    .await
-                    .map_err(dao_internal)?;
-
-                if all_confirmed {
-                    // Promote to the match's confirmed score and clear pending.
-                    let confirmed = dao::records::ConfirmedScoreRecord {
-                        score: submission.score.clone(),
-                        winner_side_id: submission.winner_side_id.clone(),
-                    };
-                    dao.update_match_meta(
-                        &match_id,
-                        None,
-                        None,
-                        None,
-                        None,
-                        Some(confirmed),
-                        Some(None),
-                        None,
-                        None,
-                        None,
-                        None,
-                        &[],
-                        &[],
-                    )
-                    .await
-                    .map_err(dao_internal)?;
-                }
             }
+        }
+
+        match dao
+            .respond_to_score(&match_id, &submission, &previous)
+            .await
+        {
+            Ok(()) => {}
+            Err(dao::DaoError::Conflict(_)) => {
+                return Ok(RespondToScoreResponse::Forbidden(PlainText(
+                    "the active score or responses changed, refresh before responding".into(),
+                )));
+            }
+            Err(e) => return Err(dao_internal(e)),
         }
 
         Ok(RespondToScoreResponse::Submission(Json(

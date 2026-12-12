@@ -315,7 +315,7 @@ async fn ranked_stays_locked_after_a_submitted_score_is_disputed() {
     let side_a = scheduled.sides[0].id.clone();
     let side_b = scheduled.sides[1].id.clone();
     let scored = matches_match_id_patch(
-        &config,
+        &opponent_config,
         &scheduled.id,
         models::UpdateMatchInput {
             score: Some(Box::new(simple_score(&side_a, &side_b, 6, 3))),
@@ -333,7 +333,7 @@ async fn ranked_stays_locked_after_a_submitted_score_is_disputed() {
         .clone();
 
     matches_match_id_score_submissions_submission_id_respond_post(
-        &opponent_config,
+        &config,
         &scheduled.id,
         &submission_id,
         models::RespondToScoreInput {

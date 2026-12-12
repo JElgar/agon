@@ -1,0 +1,14 @@
+on:
+  workflow_call:
+
+jobs:
+  compile-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      # Regenerates schema.json and openapi_client from the current service.
+      - uses: ./.github/actions/setup
+      - run: cargo test -p agon_tests --no-run

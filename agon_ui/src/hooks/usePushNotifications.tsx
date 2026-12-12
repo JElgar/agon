@@ -2,16 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import { useQueryClient } from '@tanstack/react-query'
 import {
   deleteToken,
-  getMessaging,
   getToken,
   isSupported,
   onMessage,
   type Messaging,
 } from 'firebase/messaging'
+import { ENABLED_KEY, TOKEN_KEY, attachPush, generation } from '@/lib/pushRegistration'
 import { fetchClient } from '@/lib/api-client'
 import {
-  firebaseConfig,
-  getFirebaseApp,
   isFirebaseConfigured,
   vapidKey,
 } from '@/lib/firebase'
@@ -39,45 +37,6 @@ const PushNotificationsContext = createContext<PushNotificationsContextType | un
   undefined,
 )
 
-/** localStorage flag distinguishing "never enabled" from "explicitly turned
- *  off" — `Notification.permission` alone can't tell them apart (it can't be
- *  un-requested via JS, so it stays 'granted' either way), and we only want to
- *  silently re-register on app load in the former case. */
-const ENABLED_KEY = 'agon-push-enabled'
-
-/** Scopes the FCM service worker to its own path so it can coexist with the
- *  PWA's workbox-managed service worker at the root scope — Firebase's own
- *  documented approach for apps that already have another SW controlling '/'.
- *  See public/firebase-messaging-sw.js for the other half of this. */
-const SW_SCOPE = '/firebase-cloud-messaging-push-scope'
-
-function swUrl(): string {
-  // firebase-messaging-sw.js is a plain static asset, not bundled by Vite, so
-  // it can't import src/lib/firebase.ts — pass the (public, client-safe)
-  // config on the URL instead; it reads these back off its own registration.
-  const params = new URLSearchParams(firebaseConfig)
-  return `/firebase-messaging-sw.js?${params.toString()}`
-}
-
-async function registerAndGetToken(): Promise<{ messaging: Messaging; token: string }> {
-  const registration = await navigator.serviceWorker.register(swUrl(), { scope: SW_SCOPE })
-  const messaging = getMessaging(getFirebaseApp())
-  // getToken/deleteToken are marked deprecated in favor of the newer
-  // register()/onRegistered() FID-based API, but that's a different
-  // registration-token model — ours (and the backend's push_token column)
-  // is the plain FCM registration token these calls still fully support.
-  const token = await getToken(messaging, { vapidKey, serviceWorkerRegistration: registration })
-  if (!token) throw new Error('No registration token available')
-  return { messaging, token }
-}
-
-async function postDevice(token: string): Promise<void> {
-  const { error } = await fetchClient.POST('/devices', {
-    body: { push_token: token, platform: 'web' },
-  })
-  if (error) throw new Error('Failed to register this device for push notifications')
-}
-
 async function unregisterDevice(token: string): Promise<void> {
   const { error, response } = await fetchClient.POST('/devices/unregister', {
     body: { push_token: token },
@@ -99,7 +58,7 @@ async function unregisterDevice(token: string): Promise<void> {
  * Mount once (in AuthenticatedApp, alongside AuthProvider) — consumers read
  * state via `usePushNotifications()`.
  */
-export function PushNotificationsProvider({ children }: { children: React.ReactNode }) {
+export function PushNotificationsProvider({ children, account }: { children: React.ReactNode; account: string }) {
   const queryClient = useQueryClient()
   const [status, setStatus] = useState<PushStatus>('off')
   const [error, setError] = useState<string | null>(null)
@@ -107,6 +66,7 @@ export function PushNotificationsProvider({ children }: { children: React.ReactN
 
   useEffect(() => {
     let cancelled = false
+    const attempt = generation
 
     async function init() {
       if (!isFirebaseConfigured()) return setStatus('unsupported')
@@ -116,13 +76,13 @@ export function PushNotificationsProvider({ children }: { children: React.ReactN
       if (!(await isSupported())) return setStatus('unsupported')
       if (cancelled) return
 
-      if (localStorage.getItem(ENABLED_KEY) !== 'true' || Notification.permission !== 'granted') {
+      if (localStorage.getItem(ENABLED_KEY) !== account || Notification.permission !== 'granted') {
         return setStatus('off')
       }
 
       try {
-        const { messaging, token } = await registerAndGetToken()
-        await postDevice(token)
+        const messaging = await attachPush(account, attempt)
+        if (!messaging) return
         if (cancelled) return
         messagingRef.current = messaging
         setStatus('on')
@@ -139,7 +99,7 @@ export function PushNotificationsProvider({ children }: { children: React.ReactN
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [account])
 
   // Foreground messages: the backend already wrote the NotificationRecord the
   // push is about, so just refresh the same queries the in-app read paths
@@ -154,6 +114,7 @@ export function PushNotificationsProvider({ children }: { children: React.ReactN
   }, [status, queryClient])
 
   const enable = useCallback(() => {
+    const attempt = generation
     setStatus('enabling')
     setError(null)
     void (async () => {
@@ -163,17 +124,16 @@ export function PushNotificationsProvider({ children }: { children: React.ReactN
           setStatus('off')
           return
         }
-        const { messaging, token } = await registerAndGetToken()
-        await postDevice(token)
+        const messaging = await attachPush(account, attempt)
+        if (!messaging) return
         messagingRef.current = messaging
-        localStorage.setItem(ENABLED_KEY, 'true')
         setStatus('on')
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Failed to enable push notifications')
         setStatus('error')
       }
     })()
-  }, [])
+  }, [account])
 
   const disable = useCallback(() => {
     const messaging = messagingRef.current
@@ -182,10 +142,11 @@ export function PushNotificationsProvider({ children }: { children: React.ReactN
     setError(null)
     void (async () => {
       try {
-        const token = await getToken(messaging, { vapidKey })
+        const token = localStorage.getItem(TOKEN_KEY) ?? await getToken(messaging, { vapidKey })
         if (token) await unregisterDevice(token)
         await deleteToken(messaging)
-        localStorage.setItem(ENABLED_KEY, 'false')
+        localStorage.removeItem(ENABLED_KEY)
+        localStorage.removeItem(TOKEN_KEY)
         messagingRef.current = null
         setStatus('off')
       } catch (e) {

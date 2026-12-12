@@ -17,7 +17,6 @@ import { CreateProfileForm } from '@/components/auth/CreateProfileForm'
 import { InvitePreviewBanner } from '@/components/auth/InvitePreviewBanner'
 import { IosInstallBanner } from '@/components/IosInstallBanner'
 import { OfflineBanner } from '@/components/OfflineBanner'
-import { PullToRefresh } from '@/components/PullToRefresh'
 import { MobileBottomNav } from '@/components/MobileBottomNav'
 import { DesktopNav } from '@/components/DesktopNav'
 import { TabletHeader, TabletFloatingNav } from '@/components/TabletNav'
@@ -132,11 +131,9 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
   const isAdmin = useIsAdmin()
   const location = useLocation()
   const showMobileBottomNav = !hasPinnedActionBar(location.pathname)
-  const isLiveScoring = /\/live(\/|$)/.test(location.pathname)
 
   return (
     <div className="min-h-screen bg-background">
-      <PullToRefresh disabled={isLiveScoring} />
       <DesktopNav unread={unread} onSignOut={onSignOut} />
       <div className="min-h-screen xl:pl-[248px]">
         {/* Mobile top bar: brand + quick links to the two nav destinations

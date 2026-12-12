@@ -1,5 +1,6 @@
 import Toybox.Lang;
 import Toybox.Communications;
+import Toybox.System;
 
 //! Talks to the two device-pairing endpoints (see
 //! `agon_service`'s `render_pairing_qr`/`pair_device` handlers and
@@ -31,7 +32,17 @@ class PairingApiClient {
     //! code) is interpreted.
     function pair(code as String, callback as Method) as Void {
         var url = API_BASE_URL + "/devices/pair";
+        // The device's own stable id and part number, so re-pairing this
+        // same watch (e.g. after an uninstall) replaces its existing pairing
+        // server-side instead of adding a second device.
+        var settings = System.getDeviceSettings();
         var params = { "code" => code };
+        if (settings.uniqueIdentifier != null) {
+            params["device_id"] = settings.uniqueIdentifier;
+        }
+        if (settings.partNumber != null) {
+            params["device_model"] = settings.partNumber;
+        }
         var options = {
             :method => Communications.HTTP_REQUEST_METHOD_POST,
             :headers => { "Content-Type" => Communications.REQUEST_CONTENT_TYPE_JSON },

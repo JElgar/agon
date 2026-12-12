@@ -8,11 +8,11 @@
  */
 const KEY = 'agon-has-profile'
 
-export function setHasProfileCache(hasProfile: boolean): void {
+export function setHasProfileCache(account: string, hasProfile: boolean): void {
   try {
     if (hasProfile) {
-      localStorage.setItem(KEY, 'true')
-    } else {
+      localStorage.setItem(KEY, account)
+    } else if ([account, 'true'].includes(localStorage.getItem(KEY) ?? '')) {
       localStorage.removeItem(KEY)
     }
   } catch {
@@ -20,9 +20,9 @@ export function setHasProfileCache(hasProfile: boolean): void {
   }
 }
 
-export function getHasProfileCache(): boolean {
+export function getHasProfileCache(account: string): boolean {
   try {
-    return localStorage.getItem(KEY) === 'true'
+    return localStorage.getItem(KEY) === account
   } catch {
     return false
   }

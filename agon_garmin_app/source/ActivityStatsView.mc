@@ -114,15 +114,19 @@ class ActivityStatsView extends WatchUi.View {
         var y = bounds[1];
         var w = bounds[2];
         var h = bounds[3];
-        var headerHeight = (h * HEADER_FRACTION).toNumber();
+        // With a sub-window taking the top of the screen there's no room
+        // left for the score header; the score page already shows it.
+        var headerHeight = ScreenInsets.topInset() > 0 ? 0 : (h * HEADER_FRACTION).toNumber();
         var gridY = y + headerHeight;
         var gridHeight = h - headerHeight;
 
-        drawHeader(dc, x, y, w, headerHeight);
+        if (headerHeight > 0) {
+            drawHeader(dc, x, y, w, headerHeight);
 
-        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawLine(x, gridY, x + w, gridY);
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawLine(x, gridY, x + w, gridY);
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        }
 
         drawStatGrid(dc, x, gridY, w, gridHeight, info);
     }
@@ -137,14 +141,24 @@ class ActivityStatsView extends WatchUi.View {
         var height = dc.getHeight();
         if (System.getDeviceSettings().screenShape == System.SCREEN_SHAPE_RECTANGLE) {
             var m = RECT_CONTENT_MARGIN;
-            return [m, m, width - 2 * m, height - 2 * m];
+            return belowSubscreen([m, m, width - 2 * m, height - 2 * m]);
         }
         var shorterSide = width;
         if (height < shorterSide) {
             shorterSide = height;
         }
         var side = (shorterSide * ROUND_CONTENT_FRACTION).toNumber();
-        return [(width - side) / 2, (height - side) / 2, side, side];
+        return belowSubscreen([(width - side) / 2, (height - side) / 2, side, side]);
+    }
+
+    //! `bounds` moved down so it starts below the sub-window some watches
+    //! have in the top corner (see ScreenInsets), keeping its bottom edge.
+    function belowSubscreen(bounds as Array<Number>) as Array<Number> {
+        var top = ScreenInsets.topInset();
+        if (top <= bounds[1]) {
+            return bounds;
+        }
+        return [bounds[0], top, bounds[2], bounds[1] + bounds[3] - top];
     }
 
     //! Score first, then period, both small — `agonView` is the primary
@@ -171,6 +185,11 @@ class ActivityStatsView extends WatchUi.View {
     //! data screen's own fields are. Order is reading order: time (this
     //! screen's original primary stat) top, effort/distance bottom.
     function drawStatGrid(dc as Dc, x as Number, y as Number, w as Number, h as Number, info as Activity.Info) as Void {
+        var sub = ScreenInsets.subscreenBounds();
+        if (sub != null) {
+            drawSubscreenGrid(dc, sub, info);
+            return;
+        }
         var halfW = w / 2;
         var halfH = h / 2;
         var rightW = w - halfW;
@@ -184,6 +203,42 @@ class ActivityStatsView extends WatchUi.View {
         drawTimeBox(dc, x + halfW, y, rightW, halfH, "TOTAL", durationLabel(info.timerTime));
         drawTimeBox(dc, x, y + halfH, halfW, bottomH, "DIST " + distanceUnit(), distanceLabel(info.elapsedDistance));
         drawTimeBox(dc, x + halfW, y + halfH, rightW, bottomH, "HR bpm", heartRateLabel(info.currentHeartRate));
+    }
+
+    //! Layout for watches with a sub-window in the top-right corner: heart
+    //! rate inside it, half time beside it, and total time and distance
+    //! side by side underneath.
+    function drawSubscreenGrid(dc as Dc, sub as Array<Number>, info as Activity.Info) as Void {
+        var width = dc.getWidth();
+        var height = dc.getHeight();
+        var subX = sub[0];
+        var subY = sub[1];
+        var subW = sub[2];
+        var subH = sub[3];
+
+        var hrText = heartRateLabel(info.currentHeartRate);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(
+            subX + subW / 2, subY + subH / 2 - dc.getFontHeight(Graphics.FONT_XTINY) / 2,
+            fitFont(dc, hrText, subW - 12, [Graphics.FONT_SMALL, Graphics.FONT_XTINY]), hrText,
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+        );
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(
+            subX + subW / 2, subY + subH / 2 + dc.getFontHeight(Graphics.FONT_SMALL) / 2,
+            Graphics.FONT_XTINY, "bpm",
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+        );
+
+        var margin = width / 12;
+        var topH = subY + subH;
+        drawTimeBox(dc, margin, 0, subX - margin, topH, "DIST " + distanceUnit(), distanceLabel(info.elapsedDistance));
+
+        var bottomY = topH + 2;
+        var bottomH = height - bottomY - margin;
+        var colW = (width - 2 * margin) / 2;
+        drawTimeBox(dc, margin, bottomY, colW, bottomH, "HALF", durationLabel(getApp().activityRecorder.currentHalfTimerTimeMs()));
+        drawTimeBox(dc, margin + colW, bottomY, colW, bottomH, "TOTAL", durationLabel(info.timerTime));
     }
 
     //! A boxed field whose value is pure digits/colon (mm:ss) — safe to
@@ -304,6 +359,10 @@ class ActivityStatsDelegate extends WatchUi.BehaviorDelegate {
     }
 
     function onNextPage() as Boolean {
+        if (!ScreenInsets.hasHeartRatePage()) {
+            WatchUi.switchToView(new agonView(), new agonDelegate(), WatchUi.SLIDE_UP);
+            return true;
+        }
         WatchUi.switchToView(new HeartRateStatsView(), new HeartRateStatsDelegate(), WatchUi.SLIDE_UP);
         return true;
     }

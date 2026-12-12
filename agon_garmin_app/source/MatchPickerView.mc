@@ -66,6 +66,9 @@ function buildMatchList(items as Array) as Array {
 //! `Gregorian.Info.day_of_week - 1` (that field is 1 = Sunday).
 const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
+//! Month abbreviations for `matchSubLabel`, indexed by `Gregorian.Info.month - 1`.
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
 //! `starts_at` parsed into a `Time.Moment`, or `null` if it's missing or
 //! unparseable — see `parseIso` (`LiveApiClient.mc`), reused here rather
 //! than duplicated.
@@ -95,11 +98,23 @@ function matchIsToday(match as Dictionary) as Boolean {
     return info.year == nowInfo.year && info.month == nowInfo.month && info.day == nowInfo.day;
 }
 
+//! Whether `starts_at` falls on the watch's next local calendar day.
+function matchIsTomorrow(match as Dictionary) as Boolean {
+    var moment = matchStartsAtMoment(match);
+    if (moment == null) {
+        return false;
+    }
+    var info = Gregorian.info(moment as Time.Moment, Time.FORMAT_SHORT);
+    var tomorrow = Gregorian.info(Time.now().add(new Time.Duration(86400)), Time.FORMAT_SHORT);
+    return info.year == tomorrow.year && info.month == tomorrow.month && info.day == tomorrow.day;
+}
+
 //! The menu row's sub-label: "Live now" for an in-progress match
 //! (status, not time, is what the wearer needs to see — the kickoff time
 //! of a match already underway isn't useful), otherwise the local
-//! kickoff time, "Today HH:MM" for today's matches and "<weekday>
-//! HH:MM" otherwise. "" if `starts_at` is missing/unparseable.
+//! kickoff time: "Today HH:MM", "Tomorrow HH:MM", or
+//! "<weekday> <day> <month> HH:MM" (e.g. "Mon 14 Dec 19:00") otherwise, so
+//! weekly matches on the same weekday and time stay distinguishable. "" if `starts_at` is missing/unparseable.
 function matchSubLabel(match as Dictionary) as String {
     if (matchIsLive(match)) {
         return "Live now";
@@ -113,7 +128,10 @@ function matchSubLabel(match as Dictionary) as String {
     if (matchIsToday(match)) {
         return "Today " + timePart;
     }
-    return WEEKDAY_NAMES[info.day_of_week - 1] + " " + timePart;
+    if (matchIsTomorrow(match)) {
+        return "Tomorrow " + timePart;
+    }
+    return WEEKDAY_NAMES[info.day_of_week - 1] + " " + info.day + " " + MONTH_NAMES[info.month - 1] + " " + timePart;
 }
 
 //! Orders the picker list: today's matches first, then live matches,
@@ -267,6 +285,14 @@ class MatchPickerView extends WatchUi.View {
                     return;
                 }
             }
+        }
+        // `/users/me` is the first authenticated call, so a token the
+        // server rejects shows up here: 401 (unknown signing key), 404
+        // (its pairing was revoked) or -400, which is how the device
+        // reports a non-JSON error body such as the 401's.
+        if (responseCode == 401 || responseCode == 404 || responseCode == -400) {
+            getApp().onUnpaired();
+            return;
         }
         setStatus("Couldn't load matches.", "Select to retry.");
     }

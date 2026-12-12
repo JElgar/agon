@@ -1,10 +1,7 @@
 //! "Connect YouTube": a standalone Google OAuth2 flow granting YouTube
 //! access, independent of how someone logs into Agon (Supabase email/
 //! password today — see the design doc, "Google sign-in and the YouTube
-//! scope"). Its own `OpenApi`-bearing type (`YoutubeApi`), combined with
-//! the rest of the service's `Api` via `OpenApiService::new((Api,
-//! admin::AdminApi, YoutubeApi), ...)` in `main.rs`, the same way
-//! `admin::AdminApi` was pulled out.
+//! scope"). The routes are registered in `api::routes`.
 //!
 //! Flow: `agon_ui` opens `connect_url`'s URL in a popup/redirect; Google
 //! bounces the user back to a page in `agon_ui` with a `code` query param;
@@ -36,9 +33,9 @@ use agon_services_core::dao::records::{
     MatchVideoRecord, MatchVideoSource as RecordSource, MatchVideoStatus, YoutubeConnectionRecord,
 };
 
-use crate::AuthSchema;
+use crate::access::AuthSchema;
+use crate::access::require_uid;
 use crate::mapping::dao_internal;
-use crate::require_uid;
 
 pub struct YoutubeApi;
 
@@ -542,7 +539,7 @@ async fn require_match_admin(
         .get_match(match_id)
         .await?
         .ok_or_else(|| VideoApiError::NotFound(PlainText("match not found".into())))?;
-    if !crate::caller_is_match_admin(dao, &agg, uid).await? {
+    if !crate::permissions::caller_is_match_admin(dao, &agg, uid).await? {
         return Err(VideoApiError::Forbidden(PlainText(
             "only a match admin can manage this match's video".into(),
         )));

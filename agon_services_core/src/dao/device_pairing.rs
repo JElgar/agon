@@ -34,14 +34,16 @@
 
 use aws_sdk_dynamodb::error::SdkError;
 use aws_sdk_dynamodb::operation::put_item::PutItemError;
-use aws_sdk_dynamodb::types::{Put, TransactWriteItem, Update};
+use aws_sdk_dynamodb::types::{Delete, Put, TransactWriteItem, Update};
 
 use super::client::Dao;
 use super::error::{DaoError, DaoResult};
 use super::item::{ATTR_PK, from_item, s, to_item};
 use super::keys::{Pk, Sk};
-use super::paired_device::TYPE_PAIRED_DEVICE;
-use super::records::{AuthGuardRecord, DevicePairingRecord, PairedDeviceRecord};
+use super::paired_device::{TYPE_PAIRED_DEVICE, TYPE_PAIRED_DEVICE_HW};
+use super::records::{
+    AuthGuardRecord, DevicePairingRecord, PairedDeviceHwRecord, PairedDeviceRecord,
+};
 use super::user::TYPE_AUTH_GUARD;
 
 pub const TYPE_DEVICE_PAIRING: &str = "device_pairing";
@@ -123,6 +125,8 @@ impl Dao {
         &self,
         code: &str,
         now: &str,
+        hardware_id: Option<&str>,
+        model: Option<&str>,
     ) -> DaoResult<DevicePairingRecord> {
         let pairing = self
             .get_device_pairing_code(code)
@@ -173,6 +177,9 @@ impl Dao {
                 user_id: pairing.user_id.clone(),
                 device_sub: pairing.device_sub.clone(),
                 paired_at: now.to_string(),
+                hardware_id: hardware_id.map(str::to_string),
+                model: model.map(str::to_string),
+                last_used_at: None,
             },
         )?;
         let create_paired_device = Put::builder()
@@ -183,10 +190,67 @@ impl Dao {
             .build()
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
 
-        let result = self
+        // Re-pairing a device we already know (same hardware id, e.g. after
+        // an uninstall/reinstall) replaces its old pairing instead of
+        // leaving a stale duplicate behind. One `GetItem` on the hardware-id
+        // lookup finds it.
+        let mut replaced = Vec::new();
+        if let Some(hw) = hardware_id {
+            let out = self
+                .client
+                .get_item()
+                .table_name(self.table())
+                .key(ATTR_PK, s(Pk::User(pairing.user_id.clone()).to_string()))
+                .key("SK", s(Sk::PairedDeviceHw(hw.into()).to_string()))
+                .send()
+                .await
+                .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+            if let Some(item) = out.item {
+                let old: PairedDeviceHwRecord = from_item(item)?;
+                if old.device_sub != pairing.device_sub {
+                    replaced.push(old.device_sub);
+                }
+            }
+        }
+
+        let mut tx = self
             .client
             .transact_write_items()
-            .transact_items(TransactWriteItem::builder().update(claim_code).build())
+            .transact_items(TransactWriteItem::builder().update(claim_code).build());
+        for old_sub in &replaced {
+            let delete_record = Delete::builder()
+                .table_name(self.table())
+                .key(ATTR_PK, s(Pk::User(pairing.user_id.clone()).to_string()))
+                .key("SK", s(Sk::PairedDevice(old_sub.clone()).to_string()))
+                .build()
+                .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+            let delete_guard = Delete::builder()
+                .table_name(self.table())
+                .key(ATTR_PK, s(Pk::AuthGuard(old_sub.clone()).to_string()))
+                .key("SK", s(Sk::Guard.to_string()))
+                .build()
+                .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+            tx = tx
+                .transact_items(TransactWriteItem::builder().delete(delete_record).build())
+                .transact_items(TransactWriteItem::builder().delete(delete_guard).build());
+        }
+        if let Some(hw) = hardware_id {
+            let hw_item = to_item(
+                &Pk::User(pairing.user_id.clone()),
+                &Sk::PairedDeviceHw(hw.into()),
+                TYPE_PAIRED_DEVICE_HW,
+                &PairedDeviceHwRecord {
+                    device_sub: pairing.device_sub.clone(),
+                },
+            )?;
+            let put_hw = Put::builder()
+                .table_name(self.table())
+                .set_item(Some(hw_item))
+                .build()
+                .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+            tx = tx.transact_items(TransactWriteItem::builder().put(put_hw).build());
+        }
+        let result = tx
             .transact_items(TransactWriteItem::builder().put(create_auth_guard).build())
             .transact_items(
                 TransactWriteItem::builder()

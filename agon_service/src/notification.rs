@@ -1,7 +1,7 @@
 use poem_openapi::{Object, Union};
 
-use crate::UserProfile;
 use crate::membership::{InvitationContext, InvitationStatus};
+use crate::models::UserProfile;
 
 /// A notification feed entry. A thin, mostly read-only record of "something
 /// happened" that references the underlying entity rather than owning its

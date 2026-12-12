@@ -17,12 +17,13 @@ use poem_openapi::param::{Path, Query};
 use poem_openapi::payload::{Json, PlainText};
 use poem_openapi::{ApiResponse, Enum, Object, OpenApi};
 
+use crate::access::{AuthSchema, require_uid};
 use crate::mapping::{
     bests_from_record, dao_internal, match_stats_from_record, match_type_from_tag, match_type_tag,
     parse_ts,
 };
+use crate::models::{MatchType, SportBests, SportMatchStats};
 use crate::team_stats::{StatsStore, stats_internal, store};
-use crate::{AuthSchema, MatchType, SportBests, SportMatchStats, require_uid};
 
 pub struct UserStatsApi;
 

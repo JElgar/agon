@@ -24,6 +24,7 @@ tracing = "0.1.41"
 # Subscriber setup + OTLP export is centralised in agon_services_core::telemetry.
 # The request metrics middleware records instruments on the global meter.
 opentelemetry = "0.32"
+moka = { version = "0.12", features = ["sync"] }
 chrono = { version = "0.4.41", features = ["serde"] }
 chrono-tz = "0.10"
 jsonwebtoken = "9.3.1"

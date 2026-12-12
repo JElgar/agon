@@ -14,8 +14,8 @@ use agon_services_core::sports::netball::{
     NetballPositionRecord, NetballScoreRecord, NetballStatsRecord,
 };
 
-use crate::GenericPlayerStats;
 use crate::mapping::{generic_stats_from_record, parse_ts, parse_ts_opt};
+use crate::models::GenericPlayerStats;
 use crate::sports::Sport;
 
 impl Sport for Netball {
@@ -82,7 +82,9 @@ impl Sport for Netball {
     }
 
     fn winner(score: &NetballScore, side_ids: &[String]) -> Option<String> {
-        crate::two_side_winner(side_ids, |sid| *score.score.get(sid).unwrap_or(&0) as i64)
+        crate::match_rules::two_side_winner(side_ids, |sid| {
+            *score.score.get(sid).unwrap_or(&0) as i64
+        })
     }
 
     fn side_ids(score: &NetballScore) -> Vec<&str> {
@@ -178,7 +180,7 @@ impl Sport for Netball {
 
     fn set_players(
         score: &mut NetballScore,
-        resolved: HashMap<String, crate::RosterPreviewPlayer>,
+        resolved: HashMap<String, crate::models::RosterPreviewPlayer>,
     ) {
         score.players = resolved;
     }
@@ -235,7 +237,7 @@ impl Sport for Netball {
                     .map(|(p, entries)| (period_from_record(p), entries.clone()))
                     .collect()
             }),
-            // Not stored — `Api::hydrate_score_players` fills this afterward.
+            // Not stored — `crate::hydrate::hydrate_score_players` fills this afterward.
             players: HashMap::new(),
         }
     }
@@ -507,7 +509,7 @@ pub(crate) struct NetballScore {
     /// score — goals' scorer, fouls' player — keyed by that same
     /// (match-scoped) player id. Same mechanism and rationale as
     /// `FootballScore.players`.
-    players: HashMap<String, crate::RosterPreviewPlayer>,
+    players: HashMap<String, crate::models::RosterPreviewPlayer>,
 }
 
 /// Netball live-scoring events, nested under the outer sport union
@@ -983,7 +985,7 @@ mod tests {
 
     #[test]
     fn netball_score_round_trips_through_dao_mirror() {
-        use crate::Score;
+        use crate::models::Score;
 
         let scores = vec![
             // A manually-entered / quarter-only-scored netball result: goal

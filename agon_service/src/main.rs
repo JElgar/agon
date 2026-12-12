@@ -4888,10 +4888,14 @@ impl Api {
             Some(score) => match resolve_score_ids(score, &side_ids, &player_ids) {
                 Some(resolved) => (
                     Some(score_to_record(&resolved)),
-                    input
-                        .winner_side_id
-                        .as_ref()
-                        .and_then(|c| side_ids.get(c).cloned()),
+                    submitted_winner(
+                        &resolved,
+                        &side_ids.values().cloned().collect::<Vec<_>>(),
+                        input
+                            .winner_side_id
+                            .as_ref()
+                            .and_then(|c| side_ids.get(c).cloned()),
+                    ),
                 ),
                 None => {
                     return Ok(CreateMatchResponse::ValidationError(PlainText(
@@ -5580,7 +5584,6 @@ impl Api {
         // quietly displacing the live-scored one instead of finishing it),
         // so it gets the same guard rather than only catching it at
         // completion time.
-        let mut derived_winner_side_id: Option<String> = None;
         if input.score.is_some()
             && is_live_scored_sport(&agg.match_.match_type)
             && let Some(record) = dao
@@ -5589,8 +5592,6 @@ impl Api {
                 .map_err(dao_internal)?
         {
             let derived_score = match_score_from_record(&record);
-            let side_ids: Vec<String> = agg.sides.iter().map(|s| s.side_id.clone()).collect();
-            derived_winner_side_id = winner_from_score(&derived_score, &side_ids);
 
             if let Some(client_score) = &input.score
                 && score_to_record(client_score) != score_to_record(&derived_score)
@@ -5604,7 +5605,6 @@ impl Api {
             }
         }
         let effective_score = input.score.as_ref();
-        let effective_winner_side_id = input.winner_side_id.clone().or(derived_winner_side_id);
 
         // A match can't land on `completed` with no score at all — supplied,
         // or already recorded from an earlier submission (this PATCH might
@@ -5648,12 +5648,15 @@ impl Api {
                 )));
             }
 
+            let side_ids: Vec<_> = agg.sides.iter().map(|s| s.side_id.clone()).collect();
+            let effective_winner_side_id =
+                submitted_winner(score, &side_ids, input.winner_side_id.clone());
             let new_record = score_to_record(score);
             let differs = agg
                 .match_
                 .confirmed_score
                 .as_ref()
-                .map(|cs| cs.score != new_record)
+                .map(|cs| cs.score != new_record || cs.winner_side_id != effective_winner_side_id)
                 .unwrap_or(true);
 
             if differs {
@@ -12541,6 +12544,40 @@ fn resolve_score_players_for_match(
         })
         .collect();
     set_score_players(score, resolved);
+}
+
+/// For head-to-head matches a tie is a complete outcome. Never fall back
+/// to an earlier live result or a conflicting winner sent by the client.
+fn submitted_winner(score: &Score, ids: &[String], reported: Option<String>) -> Option<String> {
+    let [a, b] = ids else {
+        return reported.filter(|id| ids.contains(id));
+    };
+    match score {
+        Score::Simple(s) => two_side_winner(ids, |id| i64::from(*s.entries.get(id).unwrap_or(&0))),
+        Score::Sets(s) => {
+            let left = s.entries.get(a)?;
+            let right = s.entries.get(b)?;
+            let margin = left
+                .iter()
+                .zip(right)
+                .fold(0_i64, |sum, (x, y)| sum + x.cmp(y) as i64);
+            match margin.cmp(&0) {
+                std::cmp::Ordering::Greater => Some(a.clone()),
+                std::cmp::Ordering::Less => Some(b.clone()),
+                std::cmp::Ordering::Equal => None,
+            }
+        }
+        _ => winner_from_score(score, ids),
+    }
+}
+
+#[test]
+fn tied_sets_clear_an_explicit_winner() {
+    let sides = ["a".to_string(), "b".to_string()];
+    let score = Score::Sets(SetsScore {
+        entries: HashMap::from([("a".into(), vec![6, 4]), ("b".into(), vec![0, 6])]),
+    });
+    assert_eq!(submitted_winner(&score, &sides, Some("a".into())), None);
 }
 
 /// Compares two sides by a score function and returns the higher-scoring

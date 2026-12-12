@@ -6785,6 +6785,11 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
     )
     .await
     .expect("override the live score");
+    assert_eq!(
+        overridden.confirmed_score.as_ref().unwrap().winner_side_id,
+        None,
+        "overriding 1-0 with 4-4 must clear the live winner"
+    );
     assert!(matches!(overridden.status, models::MatchStatus::Completed));
 }
 

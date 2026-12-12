@@ -30,6 +30,7 @@ config:
   ovh:consumerKey:
     secure: AAABANAOlZN4I/ZaMhGF/kIg0w/S8cxq1jlx8xwHJUJZ7GoY/s+4PBPozsU42nP8CnaORv/kDYk7ujNHjXQTzw==
   agon_infra:nodeIp: 51.38.64.148
+  agon_infra:k3sVersion: v1.37.3+k3s1
   agon_infra:nodeServiceName: vps-0a0d860d.vps.ovh.net
   agon_infra:supabaseJwksUrl: https://gkebmzhvdbsktamfdsil.supabase.co/auth/v1/.well-known/jwks.json
   agon_infra:agonStaticJwks: '{"keys":[{"kty":"EC","crv":"P-256","alg":"ES256","use":"sig","kid":"agon-test","x":"BfABiGvViutZXbhJ94phPDxQiSsx8srjwuS_GXDa_8I","y":"w9keuf1Io98x-EiIT0DLSeP7ttIUvPdBp9kOTq3p9tE"}]}'

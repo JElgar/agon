@@ -7,10 +7,8 @@
 //! | history | `USER#<uid>` / `RATING#<ladder>#<played_at>#<mid>` | replay source *and* the rating-over-time chart, from one write |
 //! | contribution | `MATCH#<mid>` / `RATINGCONTRIB#<userId>` | makes re-rating idempotent, and is what the UI reads to show "+18" |
 //!
-//! The last three are written together, in one transaction per player per
-//! match, and read apart. Nothing calls any of this yet: the callers are the
-//! planned follow-ups — rating a confirmed match in the worker, publishing a
-//! placed rating at the API, and the `RepairRatings` replay.
+//! The worker writes these together in one transaction per player per match.
+//! History changes trigger recalculation of subsequent matches on that ladder.
 //!
 //! Note what is *not* in that list. Nothing here records a consent, and
 //! nothing records whether a rating may be shown. A ranked match rates
@@ -146,7 +144,7 @@ impl Dao {
     ///
     /// A user that does not exist and one that exists but has never been
     /// rated both come back as an empty map. That conflation is deliberate:
-    /// the planned caller, the rating pipeline, reads this only to write
+    /// the rating pipeline reads this only to write
     /// next, and every write below first runs a step guarded on
     /// `attribute_exists(PK)`. A missing user is caught there — with a
     /// `NotFound` naming them — rather than here, where distinguishing the two
@@ -156,6 +154,7 @@ impl Dao {
         let out = self
             .client
             .get_item()
+            .consistent_read(true)
             .table_name(self.table())
             .key(ATTR_PK, s(Pk::User(user_id.into()).to_string()))
             .key(ATTR_SK, s(Sk::Profile.to_string()))
@@ -183,6 +182,36 @@ impl Dao {
     #[tracing::instrument(skip(self))]
     pub async fn get_rating(&self, user_id: &str, ladder: &str) -> DaoResult<Option<RatingRecord>> {
         Ok(self.get_ratings(user_id).await?.remove(ladder))
+    }
+
+    /// Remove a ladder after its last match was withdrawn. Preserve other
+    /// ladders and reject a concurrent rating, exactly like put_rating.
+    pub async fn clear_rating(
+        &self,
+        user_id: &str,
+        ladder: &str,
+        previous: &RatingRecord,
+    ) -> DaoResult<()> {
+        let result = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::User(user_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Profile.to_string()))
+            .condition_expression("#ratings.#ladder = :old")
+            .update_expression("REMOVE #ratings.#ladder")
+            .expression_attribute_names("#ratings", ATTR_RATINGS)
+            .expression_attribute_names("#ladder", ladder)
+            .expression_attribute_values(":old", serde_dynamo::to_attribute_value(previous)?)
+            .send()
+            .await;
+        match result {
+            Ok(_) => Ok(()),
+            Err(e) if is_update_conditional_failure(&e) => Err(DaoError::Conflict(
+                "rating changed during withdrawal".into(),
+            )),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
     }
 
     /// Set one ladder's rating, guarded on the value the caller read.
@@ -273,15 +302,8 @@ impl Dao {
     /// For a match that stopped being rateable — cancelled, or the player
     /// dropped from the roster.
     ///
-    /// It deliberately does **not** touch the stored rating, which is the
-    /// obvious thing to expect it to do and is not possible: a Weng-Lin
-    /// update is not invertible, so "subtract this match" has no closed form
-    /// — the only way back is to replay the ladder's history without it,
-    /// which is `RepairRatings`' job. Removing the two items first is what
-    /// makes that replay produce the right answer, so this is the step before
-    /// the repair, not a substitute for it. Until the repair runs, the
-    /// player's `ratings.<ladder>` still includes this match's effect; the
-    /// history no longer explains it.
+    /// Weng-Lin updates cannot be subtracted. The history deletion
+    /// triggers replay in the worker, which updates the profile.
     #[tracing::instrument(skip(self, stored))]
     pub async fn withdraw_rating_contribution(
         &self,
@@ -339,6 +361,7 @@ impl Dao {
         let out = self
             .client
             .query()
+            .consistent_read(true)
             .table_name(self.table())
             .key_condition_expression("#pk = :pk AND begins_with(SK, :sk)")
             .expression_attribute_names("#pk", ATTR_PK)
@@ -355,6 +378,31 @@ impl Dao {
             .collect()
     }
 
+    /// Check a normal append without loading the player's entire history.
+    /// Newest first, including the predecessor when one exists.
+    pub async fn latest_rating_pair(
+        &self,
+        user_id: &str,
+        ladder: &str,
+    ) -> DaoResult<Vec<RatingHistoryRecord>> {
+        let page: Page<RatingHistoryRecord> = self
+            .query_page(
+                self.client
+                    .query()
+                    .consistent_read(true)
+                    .table_name(self.table())
+                    .key_condition_expression("#pk = :pk AND begins_with(SK, :prefix)")
+                    .expression_attribute_names("#pk", ATTR_PK)
+                    .expression_attribute_values(":pk", s(Pk::User(user_id.into()).to_string()))
+                    .expression_attribute_values(":prefix", s(Sk::rating_prefix(ladder)))
+                    .scan_index_forward(false),
+                None,
+                2,
+            )
+            .await?;
+        Ok(page.items)
+    }
+
     /// One ladder's rating history for a player, **oldest first**, from
     /// `from` (a `played_at`, inclusive) onwards if given.
     ///
@@ -365,9 +413,7 @@ impl Dao {
     /// direction to keep correct for the sake of a reversal the caller can do
     /// on a page it already holds.
     ///
-    /// Paginated because it is the replay source. A three-year-old account's
-    /// squash history is thousands of items, and the planned `RepairRatings`
-    /// is a chunked workflow precisely so it never has to hold all of them.
+    /// The worker follows every page when repairing a ladder.
     #[tracing::instrument(skip(self))]
     pub async fn list_rating_history(
         &self,
@@ -388,6 +434,7 @@ impl Dao {
         self.query_page(
             self.client
                 .query()
+                .consistent_read(true)
                 .table_name(self.table())
                 .key_condition_expression("#pk = :pk AND SK BETWEEN :lo AND :hi")
                 .expression_attribute_names("#pk", ATTR_PK)

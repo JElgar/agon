@@ -265,12 +265,26 @@ impl Dao {
     /// option there — player ids aren't known ahead of the read.
     #[tracing::instrument(skip(self))]
     pub async fn get_match(&self, match_id: &str) -> DaoResult<Option<MatchAggregate>> {
+        self.read_match(match_id, false).await
+    }
+
+    /// The worker may be responding to a just-committed correction.
+    pub async fn get_match_consistent(&self, match_id: &str) -> DaoResult<Option<MatchAggregate>> {
+        self.read_match(match_id, true).await
+    }
+
+    async fn read_match(
+        &self,
+        match_id: &str,
+        consistent: bool,
+    ) -> DaoResult<Option<MatchAggregate>> {
         let pk = Pk::Match(match_id.into());
 
         // Meta first: if the match doesn't exist, skip the players read.
         let meta_out = self
             .client
             .get_item()
+            .consistent_read(consistent)
             .table_name(self.table())
             .key(ATTR_PK, s(pk.to_string()))
             .key(ATTR_SK, s(Sk::Meta.to_string()))
@@ -283,7 +297,7 @@ impl Dao {
         let match_: MatchRecord = from_item(meta_item)?;
 
         let players: Vec<MatchPlayerRecord> = self
-            .query_match_collection(match_id, &Sk::player_prefix())
+            .read_match_collection(match_id, &Sk::player_prefix(), consistent)
             .await?;
         let sides = sorted_sides(&match_.sides);
 
@@ -454,6 +468,15 @@ impl Dao {
         match_id: &str,
         sk_prefix: &str,
     ) -> DaoResult<Vec<T>> {
+        self.read_match_collection(match_id, sk_prefix, false).await
+    }
+
+    async fn read_match_collection<T: serde::de::DeserializeOwned>(
+        &self,
+        match_id: &str,
+        sk_prefix: &str,
+        consistent: bool,
+    ) -> DaoResult<Vec<T>> {
         let pk = Pk::Match(match_id.into()).to_string();
         let mut items = Vec::new();
         let mut start_key = None;
@@ -461,6 +484,7 @@ impl Dao {
             let out = self
                 .client
                 .query()
+                .consistent_read(consistent)
                 .table_name(self.table())
                 .key_condition_expression("#pk = :pk AND begins_with(SK, :sk)")
                 .expression_attribute_names("#pk", ATTR_PK)

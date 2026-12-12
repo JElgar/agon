@@ -1,7 +1,8 @@
 use crate::support::assertions::{assert_status, eventually};
 use crate::support::auth::new_user;
 use crate::support::matches::{
-    completed_match, create_match_input, iso_offset_hours, side_id_for_user, simple_score,
+    completed_match, create_match_input, grant_side_admin, iso_offset_hours, side_id_for_user,
+    simple_score,
 };
 use openapi::apis::configuration::Configuration;
 use openapi::apis::default_api::*;
@@ -211,6 +212,7 @@ async fn rejecting_a_score_and_resubmitting_requires_approval_again() {
     // The opponent submits a new score via PATCH. It must NOT show up as confirmed
     // immediately — the owner still has to approve/reject it, just like the
     // first submission.
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let resubmitted = matches_match_id_patch(
         &opponent_config,
         &created.id,
@@ -345,10 +347,11 @@ async fn match_with_a_confirmed_score() -> (
 
 #[tokio::test]
 async fn editing_a_confirmed_score_stays_pending_until_the_other_side_confirms() {
-    let (owner_config, _owner, opponent_config, _opponent, created, side_a, side_b) =
+    let (owner_config, _owner, opponent_config, opponent, created, side_a, side_b) =
         match_with_a_confirmed_score().await;
 
-    // The opponent (not a match admin) edits the match with a new, different score.
+    // The opponent (a side admin, not a match admin) edits the match with a new, different score.
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let edited = matches_match_id_patch(
         &opponent_config,
         &created.id,
@@ -411,9 +414,10 @@ async fn editing_a_confirmed_score_stays_pending_until_the_other_side_confirms()
 
 #[tokio::test]
 async fn disputing_an_edit_to_a_confirmed_score_leaves_the_original_confirmed_score_intact() {
-    let (owner_config, _owner, opponent_config, _opponent, created, side_a, side_b) =
+    let (owner_config, _owner, opponent_config, opponent, created, side_a, side_b) =
         match_with_a_confirmed_score().await;
 
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let edited = matches_match_id_patch(
         &opponent_config,
         &created.id,
@@ -523,6 +527,7 @@ async fn submitting_a_score_notifies_the_other_side_to_confirm() {
     // non-admin player is the one whose score needs confirming.)
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     matches_match_id_patch(
         &opponent_config,
         &created.id,

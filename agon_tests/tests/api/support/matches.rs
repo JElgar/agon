@@ -279,3 +279,22 @@ pub(crate) async fn accept_match_invitation(config: &Configuration, match_id: &s
     .await
     .expect("accept invitation");
 }
+
+/// Makes `user_id` a `SideAdmin` of `side_id`. A plain player can't submit a
+/// score, and a match admin's own score confirms immediately, so a score that
+/// waits on the other side comes from a side admin.
+pub(crate) async fn grant_side_admin(
+    admin_config: &Configuration,
+    match_id: &str,
+    side_id: &str,
+    user_id: &str,
+) {
+    matches_match_id_sides_side_id_admins_put(
+        admin_config,
+        match_id,
+        side_id,
+        models::SetSideAdminsInput::new(vec![user_id.to_string()]),
+    )
+    .await
+    .expect("grant side admin");
+}

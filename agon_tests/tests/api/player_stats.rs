@@ -1,6 +1,7 @@
 use crate::support::auth::new_user;
 use crate::support::matches::{
-    accept_match_invitation, match_between, player_id_for_user, side_id_for_user, simple_score,
+    accept_match_invitation, grant_side_admin, match_between, player_id_for_user, side_id_for_user,
+    simple_score,
 };
 use crate::support::stats::assert_matches_played_reaches;
 use openapi::apis::configuration::Configuration;
@@ -92,6 +93,7 @@ async fn cricket_stats_track_batting_bowling_fielding_and_derived_rates() {
         Default::default(),
     )));
 
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let updated = matches_match_id_patch(
         &opponent_config,
         &created.id,
@@ -311,6 +313,7 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
     );
     football_score.goals = Some(vec![goal1, goal2, goal3, own_goal]);
 
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let updated = matches_match_id_patch(
         &opponent_config,
         &created.id,
@@ -410,6 +413,7 @@ async fn netball_stats_track_goals_scored() {
         goal(&side_b, &opponent_pid, false),
     ]);
 
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let updated = matches_match_id_patch(
         &opponent_config,
         &created.id,
@@ -481,6 +485,7 @@ async fn a_drawn_match_credits_draws_not_wins_or_losses() {
     let side_a = side_id_for_user(&created, &owner.profile.id);
     let side_b = side_id_for_user(&created, &opponent.profile.id);
 
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let updated = matches_match_id_patch(
         &opponent_config,
         &created.id,
@@ -567,6 +572,7 @@ async fn play_cricket_bowling_match(
         Default::default(),
     )));
 
+    grant_side_admin(bowler_config, &created.id, &side_b, &batter.profile.id).await;
     let updated = matches_match_id_patch(
         &batter_config,
         &created.id,

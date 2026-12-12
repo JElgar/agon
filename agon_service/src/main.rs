@@ -9131,19 +9131,9 @@ impl Api {
             .await
             .map_err(dao_internal)?;
 
-        // Each membership row carries its team_id; hydrate the team meta for the
-        // display name + follower count. TODO: BatchGet these (N+1 for now).
-        let is_following = false; // being a member doesn't imply following
-        let mut items = Vec::with_capacity(page.items.len());
-        for membership in page.items {
-            if let Some(team) = dao
-                .get_team_meta(&membership.team_id)
-                .await
-                .map_err(dao_internal)?
-            {
-                items.push(team_list_item_from_record(&team, is_following));
-            }
-        }
+        let ids: Vec<_> = page.items.into_iter().map(|m| m.team_id).collect();
+        let teams = self.batch_team_metas(dao, &ids).await?;
+        let items = ordered_team_items(&ids, &teams);
         Ok(ListTeamsResponse::Teams(Json(TeamPage {
             items,
             next_cursor: page.next_cursor,
@@ -9182,15 +9172,8 @@ impl Api {
         let consumed = offset.saturating_add(ids.len() as u32);
         let next_offset = (u64::from(consumed) < total && !ids.is_empty()).then_some(consumed);
 
-        // Hydrate team meta (name + follower count) for each hit. Being able to
-        // find a team via search doesn't imply the caller follows it.
-        // TODO: BatchGet these (N+1 for now).
-        let mut items = Vec::with_capacity(ids.len());
-        for id in &ids {
-            if let Some(team) = dao.get_team_meta(id).await.map_err(dao_internal)? {
-                items.push(team_list_item_from_record(&team, false));
-            }
-        }
+        let teams = self.batch_team_metas(dao, &ids).await?;
+        let items = ordered_team_items(&ids, &teams);
         Ok(ListTeamsResponse::Teams(Json(TeamPage {
             items,
             next_cursor: search_cursor(next_offset),
@@ -14812,4 +14795,40 @@ mod team_builder_scale_tests {
             assert_eq!(tb::display_rating(mu), engine::display_rating(mu));
         }
     }
+}
+
+/// BatchGetItem returns unordered results. Preserve the source page's order
+/// and skip missing records without changing how far its cursor advanced.
+fn ordered_team_items(
+    ids: &[String],
+    teams: &HashMap<String, dao::records::TeamRecord>,
+) -> Vec<team::TeamListItem> {
+    ids.iter()
+        .filter_map(|id| teams.get(id))
+        .filter(|team| !team.is_tournament_team())
+        .map(|team| team_list_item_from_record(team, false))
+        .collect()
+}
+
+#[test]
+fn team_page_preserves_search_order_and_skips_missing_and_squad_teams() {
+    let teams = ["a", "b", "squad"].map(|id| {
+        let team = dao::records::TeamRecord {
+            id: id.into(),
+            name: id.into(),
+            created_at: String::new(),
+            logo_url: None,
+            invite_token: None,
+            follower_count: 0,
+            colour: None,
+            tournament_id: (id == "squad").then(|| "t".into()),
+        };
+        (id.to_owned(), team)
+    });
+    let ids = ["b", "missing", "squad", "a"].map(String::from);
+    let items = ordered_team_items(&ids, &HashMap::from(teams));
+    assert_eq!(
+        items.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+        ["b", "a"]
+    );
 }

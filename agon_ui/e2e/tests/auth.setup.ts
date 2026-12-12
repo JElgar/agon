@@ -20,7 +20,7 @@ const authFile = path.join(__dirname, '../.auth/user.json')
  * continue with email" section), not just a test-only backdoor. This is also
  * why these tests need a *real* Supabase test user rather than a locally
  * minted JWT: `agon_tests` mints its own tokens against a static JWKS the
- * service trusts (see `agon_tests/tests/api.rs`), which is a fast way to test
+ * service trusts (see `agon_tests/tests/api/support/auth.rs`), which is a fast way to test
  * the API, but never touches the browser's Supabase session or the
  * login/profile-gate UI this suite exists to cover.
  */

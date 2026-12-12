@@ -323,22 +323,23 @@ function AuthenticatedApp() {
     queryKey: ['profile-gate'],
     enabled: !!session,
     retry: false,
-    queryFn: async (): Promise<ProfileGate> => {
+    queryFn: async ({ signal }): Promise<ProfileGate> => {
       try {
-        const { data, response } = await fetchClient.GET('/users/me')
+        const { data, response } = await fetchClient.GET('/users/me', { signal })
+        signal.throwIfAborted()
         if (data) {
           queryClient.setQueryData(currentUserQuery.queryKey, data)
-          setHasProfileCache(true)
+          setHasProfileCache(user.id, true)
           identifyPosthogUser(data.profile.id)
           return 'has-profile'
         }
         if (response.status === 404) {
-          setHasProfileCache(false)
+          setHasProfileCache(user.id, false)
           return 'needs-profile'
         }
         throw new Error(`Failed to load profile (${response.status})`)
       } catch (err) {
-        if (!isOnline && getHasProfileCache()) return 'has-profile'
+        if (!isOnline && getHasProfileCache(user.id)) return 'has-profile'
         throw err
       }
     },
@@ -436,7 +437,7 @@ function AuthenticatedApp() {
   }
 
   return (
-    <PushNotificationsProvider>
+    <PushNotificationsProvider account={user.id}>
       <AppShell onSignOut={signOut} />
     </PushNotificationsProvider>
   )

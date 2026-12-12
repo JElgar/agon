@@ -26,7 +26,7 @@ use openssl::hash::MessageDigest;
 use openssl::pkey::{PKey, Private};
 use openssl::sign::Signer;
 
-use crate::{UploadHeader, UploadTarget};
+use crate::models::{UploadHeader, UploadTarget};
 
 /// How long a presigned upload URL is valid. Short — the client uploads
 /// immediately after creating the asset, and re-reading the asset regenerates a

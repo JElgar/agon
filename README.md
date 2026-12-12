@@ -1,5 +1,24 @@
 # Agon
 
+## Working on the Rust API
+
+Start in [the route registry](agon_service/src/api/mod.rs) to find the
+module for a feature. [main.rs](agon_service/src/main.rs) handles the CLI,
+service configuration and server startup.
+
+| Task | Where to look |
+| --- | --- |
+| Change an endpoint or its status codes | [Feature handlers](agon_service/src/api/) |
+| Change how a match is created or updated | [Match routes and write handlers](agon_service/src/api/matches/) |
+| Change a shared request or response type | [Models](agon_service/src/models/) and [record mapping](agon_service/src/mapping.rs) |
+| Check who can call an endpoint | [Token scopes](agon_service/src/access.rs) and [permissions](agon_service/src/permissions.rs) |
+| Resolve profiles, sides or score details | [Hydration helpers](agon_service/src/hydrate.rs) |
+
+Keep all HTTP methods for a path in one `#[OpenApi]` implementation.
+Poem can serve routes across separate implementations while omitting methods
+from the generated client schema. Run `cargo test -p agon_service` to check
+the generated spec against every registered operation.
+
 ## Run
 
 ```

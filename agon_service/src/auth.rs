@@ -33,7 +33,7 @@ use tracing::{info, warn};
 /// `device_scope` is `None` for every real login (Supabase or the static test
 /// key) — it only exists on a token `DeviceTokenSigner` mints for a paired
 /// device, restricting what that credential can do (see
-/// `main.rs::check_scope`, `require_uid`/`require_uid_scoped`). Deliberately
+/// `access::check_scope`, `require_uid`/`require_uid_scoped`). Deliberately
 /// not the generic OAuth `scope` claim name/shape (a space-separated list) —
 /// this is a single, Agon-specific restriction, not a set of grants, and a
 /// distinct name sidesteps any chance of colliding with a real IdP token
@@ -54,7 +54,7 @@ pub struct JwtClaims {
 
 /// The one scope a paired device's token ever carries today — narrows it to
 /// exactly the live-scoring endpoints a watch needs (see
-/// `main.rs::check_scope` and its call sites). Not an extensible set of
+/// `access::check_scope` and its call sites). Not an extensible set of
 /// grants (yet): a single restriction, matching the one thing device
 /// pairing exists for so far.
 pub const SCOPE_LIVE_SCORING: &str = "live_scoring";

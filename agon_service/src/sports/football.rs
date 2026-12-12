@@ -21,8 +21,8 @@ use agon_services_core::sports::football::{
 };
 
 use crate::mapping::{best_figure_from_record, generic_stats_from_record, parse_ts, parse_ts_opt};
+use crate::models::{BestFigure, GenericPlayerStats};
 use crate::sports::Sport;
-use crate::{BestFigure, GenericPlayerStats};
 
 impl Sport for Football {
     type Score = FootballScore;
@@ -184,7 +184,7 @@ impl Sport for Football {
 
     fn set_players(
         score: &mut FootballScore,
-        resolved: HashMap<String, crate::RosterPreviewPlayer>,
+        resolved: HashMap<String, crate::models::RosterPreviewPlayer>,
     ) {
         score.players = resolved;
     }
@@ -260,7 +260,7 @@ impl Sport for Football {
                 }),
                 penalty_shootout_score: rec.penalty_shootout_score.clone(),
             },
-            // Not stored — `Api::hydrate_score_players` fills this afterward.
+            // Not stored — `crate::hydrate::hydrate_score_players` fills this afterward.
             players: HashMap::new(),
         }
     }
@@ -380,7 +380,7 @@ pub(crate) struct FootballScore {
     /// — `goals`' scorer/assist, `cards`' player, `substitutions`' in/out —
     /// keyed by that same (match-scoped) player id. Same mechanism and
     /// rationale as `CricketScore.players`.
-    players: HashMap<String, crate::RosterPreviewPlayer>,
+    players: HashMap<String, crate::models::RosterPreviewPlayer>,
 }
 
 /// A player's single-match football bests.
@@ -632,7 +632,7 @@ mod tests {
 
     #[test]
     fn football_score_round_trips_through_dao_mirror() {
-        use crate::Score;
+        use crate::models::Score;
 
         let scores = vec![
             // A manually-entered football result: totals only, no detail.

@@ -133,7 +133,7 @@ full, undifferentiated account credential — `JwtClaims` carried no
 scope/device marker, so a paired watch could call *any* endpoint the
 account owner could. `JwtClaims` now carries `device_scope` (`None` for
 every real login; `"live_scoring"` for a device token —
-`DeviceTokenSigner::mint`), and `main.rs::check_scope` enforces it:
+`DeviceTokenSigner::mint`), and `access::check_scope` enforces it:
 `require_uid` (the default nearly every handler already calls) rejects any
 scoped token outright, and only the handful of endpoints a paired watch
 actually needs (`GET /users/me`, `GET /matches`, `GET /matches/:id`,

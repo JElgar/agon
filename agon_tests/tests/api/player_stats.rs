@@ -549,7 +549,7 @@ async fn play_cricket_bowling_match(
     let bowler_pid = player_id_for_user(&created, bowler_id);
 
     let mut innings = models::CricketScoreInnings::new(
-        side_b,
+        side_b.clone(),
         side_a.clone(),
         runs_conceded + 20,
         wickets,

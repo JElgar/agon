@@ -2,7 +2,8 @@ use crate::support::assertions::assert_status_with_content;
 use crate::support::auth::new_user;
 use crate::support::joining::{accept_invitation, any_side_scope};
 use crate::support::matches::{
-    create_match_input, external_invite_token, invite_users, iso_offset_hours, simple_score,
+    create_match_input, external_invite_token, grant_side_admin, invite_users, iso_offset_hours,
+    simple_score,
 };
 use openapi::apis::configuration::Configuration;
 use openapi::apis::default_api::*;
@@ -314,6 +315,7 @@ async fn ranked_stays_locked_after_a_submitted_score_is_disputed() {
         .expect("the opponent accepts");
     let side_a = scheduled.sides[0].id.clone();
     let side_b = scheduled.sides[1].id.clone();
+    grant_side_admin(&config, &scheduled.id, &side_b, &opponent.profile.id).await;
     let scored = matches_match_id_patch(
         &opponent_config,
         &scheduled.id,

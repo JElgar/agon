@@ -18,8 +18,8 @@ use super::item::{ATTR_GSI1PK, ATTR_PK, ATTR_SK, ItemBuilder, from_item, s, to_i
 use super::keys::{Pk, Sk};
 use super::page::Page;
 use super::records::{
-    MatchRecord, SquadLabelRecord, TournamentBracketEdgeRecord, TournamentEntryRecord,
-    TournamentRecord,
+    ConfirmedScoreRecord, MatchRecord, SquadLabelRecord, TournamentBracketEdgeRecord,
+    TournamentEntryRecord, TournamentRecord,
 };
 
 pub const TYPE_TOURNAMENT: &str = "tournament";
@@ -142,6 +142,59 @@ impl Dao {
         match result {
             Ok(_) => Ok(()),
             Err(e) if is_update_conditional_failure(&e) => Ok(()),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
+    }
+
+    /// Ends an in-progress match as one round of a tournament: marks it
+    /// `completed` with `score` confirmed outright, drops any open pending
+    /// submission, and — when `attach` is `Some((tournament_id, round))` —
+    /// links it to that tournament (including the `TMATCHES#` GSI1
+    /// projection `Dao::create_match` writes for tournament matches).
+    /// Guarded on the match still being `in_progress`, so two concurrent
+    /// splits can't both end it; `Conflict` if it no longer is.
+    #[tracing::instrument(skip(self, score))]
+    pub async fn end_match_as_tournament_round(
+        &self,
+        match_id: &str,
+        score: ConfirmedScoreRecord,
+        attach: Option<(&str, u32)>,
+    ) -> DaoResult<()> {
+        let mut expr = String::from("SET #status = :done, #cs = :cs REMOVE #ps");
+        let mut req = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Match(match_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .condition_expression("attribute_exists(#pk) AND #status = :from")
+            .expression_attribute_names("#pk", ATTR_PK)
+            .expression_attribute_names("#status", "status")
+            .expression_attribute_names("#cs", "confirmed_score")
+            .expression_attribute_names("#ps", "pending_score")
+            .expression_attribute_values(":done", s("completed"))
+            .expression_attribute_values(":from", s("in_progress"))
+            .expression_attribute_values(":cs", to_attr(&score)?);
+        if let Some((tournament_id, round)) = attach {
+            expr = format!(
+                "SET #status = :done, #cs = :cs, #tid = :tid, #tr = :tr, {ATTR_GSI1PK} = :g1pk, GSI1SK = :g1sk REMOVE #ps"
+            );
+            req = req
+                .expression_attribute_names("#tid", "tournament_id")
+                .expression_attribute_names("#tr", "tournament_round")
+                .expression_attribute_values(":tid", s(tournament_id))
+                .expression_attribute_values(
+                    ":tr",
+                    to_attr(&super::records::TournamentRoundInfo { round, slot: 0 })?,
+                )
+                .expression_attribute_values(":g1pk", s(format!("TMATCHES#{tournament_id}")))
+                .expression_attribute_values(":g1sk", s(format!("{round:010}#{match_id}")));
+        }
+        match req.update_expression(expr).send().await {
+            Ok(_) => Ok(()),
+            Err(e) if is_update_conditional_failure(&e) => Err(DaoError::Conflict(format!(
+                "match {match_id} is no longer in progress"
+            ))),
             Err(e) => Err(DaoError::Dynamo(e.to_string())),
         }
     }
@@ -568,4 +621,8 @@ fn is_put_conditional_failure(err: &SdkError<PutItemError>) -> bool {
                 PutItemError::ConditionalCheckFailedException(_)
             )
     )
+}
+
+fn to_attr<T: serde::Serialize>(value: &T) -> DaoResult<AttributeValue> {
+    Ok(serde_dynamo::to_attribute_value(value)?)
 }

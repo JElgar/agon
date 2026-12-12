@@ -25,6 +25,12 @@ use agon_services_core::push::{PushClient, PushOutcome};
 use crate::error::WorkerResult;
 use crate::event::{ChangeEvent, ChangeKind};
 
+/// Whether `ev` could concern this handler: a newly inserted user notification.
+/// Checked before fanning out so other events never enqueue a message for it.
+pub fn applies(ev: &ChangeEvent) -> bool {
+    ev.kind == ChangeKind::Insert && matches!((&ev.pk, &ev.sk), (Pk::User(_), Sk::Notification(_)))
+}
+
 pub async fn handle(
     dao: &Dao,
     push: Option<&PushClient>,

@@ -24,6 +24,22 @@ use agon_services_core::dao::records::{
 use crate::error::{WorkerError, WorkerResult};
 use crate::event::{ChangeEvent, ChangeKind};
 
+/// Whether `ev` could produce a notification. Mirrors the dispatch in
+/// [`handle`], and is checked before fanning out so other events never enqueue
+/// a message for it.
+pub fn applies(ev: &ChangeEvent) -> bool {
+    match (&ev.pk, &ev.sk) {
+        (Pk::Match(_), Sk::ScoreSubmission(_))
+        | (Pk::Invitation(_), Sk::Meta)
+        | (Pk::Match(_), Sk::Meta) => true,
+        (Pk::User(_), Sk::Follower(_))
+        | (Pk::Match(_), Sk::Like(_))
+        | (Pk::Match(_), Sk::Comment(_))
+        | (Pk::Match(_), Sk::Reply(_)) => ev.kind == ChangeKind::Insert,
+        _ => false,
+    }
+}
+
 /// Handle a notification-relevant change event. `now` is an RFC3339 timestamp
 /// stamped by the worker when it processes the message: the thin envelope
 /// carries no timestamp and follow/like edges don't expose a getter, so the

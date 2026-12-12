@@ -1,16 +1,23 @@
 //! agon_worker — the async processing worker.
 //!
 //! Long-polls the SQS events queue (fed by DynamoDB Streams via an EventBridge
-//! Pipe) and runs inline handlers: OpenSearch indexing and
-//! notification generation. See docs/async-design.md.
+//! Pipe). The main consumer (`consumer.rs`) doesn't run any handler itself: for
+//! each event it fans out onto the shared `agon-actions` queue, one message
+//! per `action::Action` — notifications, push, stats, tournament, rating,
+//! and OpenSearch syncing. `action_consumer::ActionConsumer` is the
+//! independent poll loop that actually runs those handlers, with its own
+//! retry/DLQ, so a failure in one can never hold up or replay another. See
+//! docs/opensearch.md.
 //!
-//! The inline slice always runs. Multi-step orchestration (feed fan-out, the
-//! accept-invitation saga) lives in the `temporal` module and runs a Temporal
-//! worker alongside the consumer loop in this same binary.
+//! Multi-step orchestration (feed fan-out, the accept-invitation saga) lives
+//! in the `temporal` module and runs a Temporal worker alongside the consumer
+//! loops in this same binary.
 //!
 //! `agon_worker backfill-opensearch [...]` runs the OpenSearch backfill instead
 //! of the worker and exits (see `backfill`).
 
+mod action;
+mod action_consumer;
 mod asset_consumer;
 mod backfill;
 mod config;
@@ -19,11 +26,13 @@ mod error;
 mod event;
 mod handlers;
 mod image_variants;
+mod opensearch_sync;
 mod temporal;
 
 use agon_services_core::dao::Dao;
 use aws_sdk_sqs::Client as SqsClient;
 
+use crate::action_consumer::{ActionConsumer, ActionProducer};
 use crate::config::Config;
 use crate::consumer::Consumer;
 use agon_services_core::push::PushClient;
@@ -108,7 +117,18 @@ async fn main() {
         }
     }
 
-    let consumer = Consumer::new(sqs, dao.clone(), push, opensearch.clone(), config);
+    let config_arc = std::sync::Arc::new(config.clone());
+    let action_consumer = ActionConsumer::new(
+        sqs.clone(),
+        dao.clone(),
+        push,
+        opensearch.clone(),
+        config.actions_queue_url.clone(),
+        config_arc.clone(),
+    );
+    let actions = ActionProducer::new(sqs.clone(), config.actions_queue_url.clone());
+
+    let consumer = Consumer::new(sqs, actions, config);
 
     // Attach a client so multi-step stream events start workflows. A connection
     // failure here is fatal — Temporal is a required dependency of the worker.
@@ -148,6 +168,7 @@ async fn main() {
         .map(|_| subscribe_shutdown(&shutdown_tx))
         .collect();
     let asset_shutdown = subscribe_shutdown(&shutdown_tx);
+    let action_shutdown = subscribe_shutdown(&shutdown_tx);
     let signal_fut = async move {
         shutdown_signal().await;
         // Best-effort broadcast; receivers stop on the first (or a lagged) recv.
@@ -160,12 +181,19 @@ async fn main() {
             .map(|sd| consumer.run(Box::pin(sd))),
     );
     let asset_fut = asset_consumer.run(Box::pin(asset_shutdown));
+    let action_fut = action_consumer.run(Box::pin(action_shutdown));
     let temporal_fut = async {
         if let Err(e) = temporal::worker::run(dao, opensearch).await {
             tracing::error!(error = %e, "temporal worker exited with error");
         }
     };
-    tokio::join!(signal_fut, consumer_fut, asset_fut, temporal_fut);
+    tokio::join!(
+        signal_fut,
+        consumer_fut,
+        asset_fut,
+        action_fut,
+        temporal_fut
+    );
 
     tracing::info!("worker stopped");
 }

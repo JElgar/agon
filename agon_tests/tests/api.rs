@@ -10081,3 +10081,30 @@ async fn a_player_with_no_metrics_has_an_empty_summary() {
     assert!(summary["distance_m"].is_null());
     assert_eq!(summary["gps_heat_map_available"], false);
 }
+
+#[tokio::test]
+async fn leaving_releases_both_public_caps_for_a_replacement() {
+    let (owner, _) = new_user().await;
+    let (_, invitee) = new_user().await;
+    let m = matches_post(&owner, create_match_input(&invitee.profile.id)).await.unwrap();
+    let side = &m.sides[1].id;
+    matches_match_id_open_join_put(&owner, &m.id, models::OpenJoinScopeInput {
+        mode: models::OpenJoinScopeKind::MatchWide,
+        policy: Some(Box::new(models::OpenJoinPolicyInput {
+            audience: models::OpenJoinAudience::Individuals,
+            max_open_spots: Some(1),
+            ..Default::default()
+        })),
+    }).await.unwrap();
+    matches_match_id_sides_side_id_open_join_put(&owner, &m.id, side, models::SideOpenJoinInput {
+        enabled: Some(true), max_open_spots: Some(1), ..Default::default()
+    }).await.unwrap();
+
+    let (first, _) = new_user().await;
+    let (next, _) = new_user().await;
+    let join = models::JoinMatchInput { token: None, side_id: Some(side.clone()) };
+    matches_match_id_join_post(&first, &m.id, join.clone()).await.unwrap();
+    assert!(matches_match_id_join_post(&next, &m.id, join.clone()).await.is_err());
+    matches_match_id_leave_post(&first, &m.id).await.unwrap();
+    matches_match_id_join_post(&next, &m.id, join).await.expect("both public spots freed");
+}

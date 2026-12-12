@@ -92,7 +92,7 @@ make generate-schema  # Generates schema.json and rebuilds openapi_client
 
 ### Service Architecture
 - **DAO Layer**: `agon_services_core/src/dao/` handles all DynamoDB operations (keys in `keys.rs`, record shapes in `records.rs`, per-entity ops in the sibling modules)
-- **API Layer**: `agon_service/src/main.rs` defines OpenAPI endpoints and request/response types
+- **API Layer**: `agon_service/src/main.rs` wires startup and the CLI. `agon_service/src/api/mod.rs` registers the endpoint groups. Shared types live in `agon_service/src/models/`.
 - **Async Worker**: `agon_worker` consumes the DynamoDB stream for search indexing and feed fan-out
 - **Auto-generated Client**: Tests use the generated client in `openapi_client/`
 

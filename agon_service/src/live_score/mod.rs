@@ -9,7 +9,7 @@
 //! generated from them, plus the sport-agnostic envelope types around it.
 //! There's no separate "live" read shape: `GET /matches/:id/score` serves
 //! the same `Score` whether the match is still being scored or long finished,
-//! live or confirmed (see `Score`'s doc comment on `main.rs`).
+//! live or confirmed (see `Score`'s doc comment in `models/scores.rs`).
 //!
 //! Corrections are restricted to undoing the most recently recorded event —
 //! `DELETE /matches/:id/live/events/:seq` only succeeds when `seq` is the
@@ -82,7 +82,7 @@ pub struct LiveEvent {
 #[derive(Object)]
 pub struct LiveScoreSnapshot {
     pub last_seq: u32,
-    pub score: crate::Score,
+    pub score: crate::models::Score,
 }
 
 #[cfg(test)]

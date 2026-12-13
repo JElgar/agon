@@ -907,10 +907,9 @@ pub struct TournamentRecord {
     /// which always auto-generates its bracket at `start`.
     #[serde(default = "default_tournament_generation")]
     pub generation: TournamentGenerationRecord,
-    /// Next zero-based round for rotating tournaments. Older records omit
-    /// this until their first allocation, as do leagues and knockouts.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_round: Option<u32>,
+    /// Next zero-based round to allocate. Only used by rotating tournaments.
+    #[serde(default)]
+    pub next_round: u32,
     /// Denormalized, same pattern as `TeamRecord::follower_count`. Maintained
     /// via atomic `ADD` (`Dao::bump_tournament_entry_count`), never
     /// recomputed from a scan.

@@ -5,7 +5,6 @@ use agon_services_core::dao::{
     DaoError,
     records::{
         ConfirmedScoreRecord, MatchPlayerRecord, MatchRecord, ScoreRecord, TournamentRecord,
-        TournamentRoundInfo,
     },
     tournament_ops::RoundConversion,
 };
@@ -69,7 +68,7 @@ async fn competing_direct_rounds_cannot_claim_the_same_number() {
     };
     assert!(dao.get_match(&loser.id).await.unwrap().is_none());
     let current = dao.get_tournament(&t.id).await.unwrap().unwrap();
-    assert_eq!(current.next_round, Some(1));
+    assert_eq!(current.next_round, 1);
     dao.create_rotating_round(current, loser, &[], None)
         .await
         .unwrap();
@@ -105,39 +104,10 @@ async fn concurrent_first_conversions_leave_no_orphaned_tournament_match_or_pool
             .is_empty()
     );
     let saved = dao.get_tournament(&winner.id).await.unwrap().unwrap();
-    assert_eq!((saved.next_round, saved.entry_count), (Some(2), 2));
+    assert_eq!((saved.next_round, saved.entry_count), (2, 2));
     let original = dao.get_match(&source.id).await.unwrap().unwrap().match_;
     assert_eq!(original.status, "completed");
     assert_eq!(original.tournament_id, Some(winner.id));
-}
-
-#[tokio::test]
-async fn earlier_tournament_resumes_after_highest_round_and_persists_counter() {
-    let Some(TestEnv { dao, .. }) = local_env().await else {
-        return;
-    };
-    let mut t = tournament();
-    t.next_round = None;
-    dao.create_tournament(&t).await.unwrap();
-    for round in [2, 10, 4] {
-        let mut old = fresh_match();
-        old.tournament_id = Some(t.id.clone());
-        old.tournament_round = Some(TournamentRoundInfo { round, slot: 0 });
-        dao.create_match(&old, &[]).await.unwrap();
-    }
-    let mut next = fresh_match();
-    dao.create_rotating_round(t.clone(), &mut next, &[], None)
-        .await
-        .unwrap();
-    assert_eq!(next.tournament_round.unwrap().round, 11);
-    assert_eq!(
-        dao.get_tournament(&t.id).await.unwrap().unwrap().next_round,
-        Some(12)
-    );
-    let stale = dao
-        .create_rotating_round(t, &mut fresh_match(), &[], None)
-        .await;
-    assert!(matches!(stale, Err(DaoError::Conflict(_))));
 }
 
 #[tokio::test]
@@ -198,7 +168,7 @@ async fn stale_conversion_cannot_overfill_the_pool_or_consume_a_round() {
     assert!(matches!(result, Err(DaoError::Conflict(_))));
     assert!(dao.get_match(&next.id).await.unwrap().is_none());
     let saved = dao.get_tournament(&t.id).await.unwrap().unwrap();
-    assert_eq!((saved.next_round, saved.entry_count), (Some(1), 1));
+    assert_eq!((saved.next_round, saved.entry_count), (1, 1));
     assert_eq!(
         dao.get_match(&source.id)
             .await

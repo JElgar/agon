@@ -23,34 +23,6 @@ pub struct RoundConversion<'a> {
 }
 
 impl Dao {
-    /// Existing rotating tournaments predate the counter. GSI1 is ordered by
-    /// zero-padded round, so only the final key is needed, once. The first
-    /// writer must still win an attribute_not_exists guard on the base row.
-    async fn legacy_next_round(&self, tournament_id: &str) -> DaoResult<u32> {
-        let result = self
-            .client
-            .query()
-            .table_name(self.table())
-            .index_name("GSI1")
-            .key_condition_expression("#pk = :pk")
-            .expression_attribute_names("#pk", ATTR_GSI1PK)
-            .expression_attribute_values(":pk", s(format!("TMATCHES#{tournament_id}")))
-            .projection_expression("tournament_round")
-            .scan_index_forward(false)
-            .limit(1)
-            .send()
-            .await
-            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
-        let Some(item) = result.items().first() else {
-            return Ok(0);
-        };
-        let value = item
-            .get("tournament_round")
-            .ok_or_else(|| DaoError::Malformed("missing tournament round".into()))?;
-        let last: TournamentRoundInfo = serde_dynamo::from_attribute_value(value.clone())?;
-        successor(last.round)
-    }
-
     /// Direct rounds use the existing pool. Conversions bring the joined
     /// roster across, including guests, and settle their source match.
     pub async fn create_rotating_round(
@@ -70,23 +42,11 @@ impl Dao {
         let first = conversion
             .as_ref()
             .is_some_and(|c| c.source.tournament_id.is_none());
-        let round = if first {
-            1
-        } else if let Some(round) = tournament.next_round {
-            round
-        } else {
-            // The source match can be newer than the eventually consistent
-            // index. Never assign its number again during the transition.
-            let indexed = self.legacy_next_round(&tournament.id).await?;
-            match conversion
-                .as_ref()
-                .and_then(|c| c.source.tournament_round.as_ref())
-            {
-                Some(source) => indexed.max(successor(source.round)?),
-                None => indexed,
-            }
-        };
-        let following = successor(round)?;
+        // Converting a standalone match makes the source round zero.
+        let round = if first { 1 } else { tournament.next_round };
+        let following = round
+            .checked_add(1)
+            .ok_or_else(|| DaoError::Conflict("round number limit reached".into()))?;
         next.tournament_id = Some(tournament.id.clone());
         next.tournament_round = Some(TournamentRoundInfo { round, slot: 0 });
         let mut writes = self.match_creation_items(next, players)?;
@@ -114,7 +74,7 @@ impl Dao {
             {
                 return Err(DaoError::Conflict("tournament player pool is full".into()));
             }
-            tournament.next_round = Some(following);
+            tournament.next_round = following;
             tournament.entry_count = added;
             let put = Put::builder()
                 .table_name(self.table())
@@ -165,15 +125,10 @@ impl Dao {
             .expression_attribute_names("#format", "format")
             .expression_attribute_values(":running", s("in_progress"))
             .expression_attribute_values(":rotating", s("rotating"))
+            .expression_attribute_values(":expected", AttributeValue::N(t.next_round.to_string()))
             .expression_attribute_values(":following", AttributeValue::N(following.to_string()));
-        let mut guard = String::from("#status = :running AND #format = :rotating AND ");
-        if let Some(expected) = t.next_round {
-            update = update
-                .expression_attribute_values(":expected", AttributeValue::N(expected.to_string()));
-            guard.push_str("next_round = :expected");
-        } else {
-            guard.push_str("attribute_not_exists(next_round)");
-        }
+        let mut guard =
+            String::from("#status = :running AND #format = :rotating AND next_round = :expected");
         let mut expr = String::from("SET next_round = :following");
         if added > 0 {
             let count = t.entry_count + added;
@@ -297,12 +252,6 @@ impl Dao {
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
         Ok(TransactWriteItem::builder().update(update).build())
     }
-}
-
-fn successor(round: u32) -> DaoResult<u32> {
-    round
-        .checked_add(1)
-        .ok_or_else(|| DaoError::Conflict("round number limit reached".into()))
 }
 
 fn transaction_conflict(err: &SdkError<TransactWriteItemsError>) -> bool {

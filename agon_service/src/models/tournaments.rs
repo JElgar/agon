@@ -1,5 +1,5 @@
 use crate::match_format::MatchFormat;
-use crate::membership::{OpenJoinPolicy, OpenJoinPolicyInput};
+use crate::membership::{MatchPlayerRole, OpenJoinPolicy, OpenJoinPolicyInput};
 use crate::models::{ConfirmedScore, Location, MatchSide, MatchStatus, MatchType};
 use poem_openapi::{Enum, Object, Union};
 use std::collections::HashMap;
@@ -155,6 +155,12 @@ pub(crate) struct Tournament {
     /// entries come from an admin or a join link. Set with
     /// `PUT /tournaments/{id}/open-join`.
     pub(crate) open_join: Option<OpenJoinPolicy>,
+    /// The caller's authority on this tournament (`owner`/`admin`), if any.
+    /// Only filled by `GET /tournaments/{id}`.
+    pub(crate) viewer_role: Option<MatchPlayerRole>,
+    /// The caller's own entry status (`"accepted"`/`"requested"`), if they
+    /// have one. Only filled by `GET /tournaments/{id}`.
+    pub(crate) viewer_entry_status: Option<String>,
     pub(crate) created_at: chrono::DateTime<chrono::Utc>,
 }
 

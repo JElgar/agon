@@ -903,6 +903,8 @@ pub fn tournament_from_record(rec: &TournamentRecord) -> Tournament {
         },
         entry_count: rec.entry_count,
         open_join: rec.open_join.as_ref().map(open_join_policy_from_record),
+        viewer_role: None,
+        viewer_entry_status: None,
         squad_labels: rec
             .squad_labels
             .iter()

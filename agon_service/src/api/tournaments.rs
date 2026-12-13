@@ -12,7 +12,7 @@ use crate::models::{
     TournamentStandingsRow,
 };
 use crate::pagination::page_limit;
-use crate::permissions::caller_is_tournament_admin;
+use crate::permissions::{caller_is_tournament_admin, caller_tournament_authority_role};
 use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
 use poem::Result;
@@ -337,19 +337,25 @@ impl TournamentsApi {
         Path(tournament_id): Path<String>,
     ) -> Result<GetTournamentResponse> {
         info!("Getting tournament {tournament_id}");
-        require_uid(dao, &jwt_data).await?;
-        match dao
+        let uid = require_uid(dao, &jwt_data).await?;
+        let Some(record) = dao
             .get_tournament(&tournament_id)
             .await
             .map_err(dao_internal)?
-        {
-            Some(t) => Ok(GetTournamentResponse::Tournament(Json(
-                tournament_from_record(&t),
-            ))),
-            None => Ok(GetTournamentResponse::NotFound(PlainText(
+        else {
+            return Ok(GetTournamentResponse::NotFound(PlainText(
                 "tournament not found".into(),
-            ))),
-        }
+            )));
+        };
+        let mut tournament = tournament_from_record(&record);
+        tournament.viewer_role = caller_tournament_authority_role(&record, &uid)
+            .map(crate::mapping::match_player_role_from_record);
+        tournament.viewer_entry_status = dao
+            .get_tournament_entry(&tournament_id, &uid)
+            .await
+            .map_err(dao_internal)?
+            .map(|e| e.status);
+        Ok(GetTournamentResponse::Tournament(Json(tournament)))
     }
 
     /// League standings, computed on read from the tournament's generated

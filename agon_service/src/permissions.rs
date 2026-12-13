@@ -146,7 +146,7 @@ pub(crate) async fn caller_can_manage_side(
 
 /// The caller's authority on a tournament — same lookup-with-creator-fallback
 /// shape as `caller_match_authority_role`, over `TournamentRecord::authority`.
-fn caller_tournament_authority_role(
+pub(crate) fn caller_tournament_authority_role(
     tournament: &dao::records::TournamentRecord,
     uid: &str,
 ) -> Option<dao::records::MatchPlayerRole> {

@@ -773,6 +773,11 @@ pub enum TournamentEntryAudienceRecord {
 pub enum TournamentFormatRecord {
     Knockout,
     League,
+    /// A run of rounds between the same players with the sides reshuffled
+    /// each round — no fixed squads and no fixture list. Created by
+    /// converting a live match to a tournament when players change sides
+    /// (`POST /matches/{id}/convert-to-tournament`); standings count wins per player.
+    Rotating,
 }
 
 /// How entrants are ordered into the bracket/fixture list at `start`
@@ -969,6 +974,10 @@ pub struct TournamentEntryRecord {
     /// other tournament (`Teams`, or an `Auto` teamless one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub squad: Option<u32>,
+    /// A guest's name, for a rotating tournament's entrant with no account:
+    /// their `entrant_id` is then their id in every round they play.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub added_by_user_id: String,
     pub created_at: String,
 }
@@ -1145,6 +1154,15 @@ impl MatchPlayerRecord {
         self.invitation.as_ref().is_none_or(|inv| {
             inv.status == "accepted" || (inv.status == "pending" && inv.reserve_spot)
         })
+    }
+
+    /// Whether they're actually on the roster: added directly, self-served,
+    /// or an invitee who has accepted. A pending or declined invitee isn't,
+    /// even one with a reserved spot.
+    pub fn has_joined(&self) -> bool {
+        self.invitation
+            .as_ref()
+            .is_none_or(|inv| inv.status == "accepted")
     }
 }
 

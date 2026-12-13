@@ -9,6 +9,10 @@ use std::collections::HashMap;
 pub(crate) enum TournamentFormat {
     Knockout,
     League,
+    /// Rounds between the same players with the sides reshuffled each round.
+    /// No entries or fixtures: it starts in progress and each round is added
+    /// as a match, or by converting a live match (`POST /matches/{id}/convert-to-tournament`).
+    Rotating,
 }
 
 /// Who enters a tournament.
@@ -175,6 +179,9 @@ pub(crate) struct TournamentEntry {
     /// "unassigned", same as a player with no side in an ordinary match;
     /// set it via `POST /tournaments/{id}/entries/{entrant_id}/squad`.
     pub(crate) squad: Option<u32>,
+    /// A guest's name: set only for a rotating tournament's entrant with no
+    /// account, whose `entrant_id` is their id in every round.
+    pub(crate) display_name: Option<String>,
     pub(crate) added_by_user_id: String,
     pub(crate) created_at: chrono::DateTime<chrono::Utc>,
 }
@@ -190,10 +197,14 @@ pub(crate) struct TournamentEntryPage {
 /// entrant (v1 has no request/approve flow).
 #[derive(Object)]
 pub(crate) struct AddTournamentEntryInput {
-    /// A team id when the tournament's `entry_audience` is `"teams"`.
+    /// A team id when the tournament's `entry_audience` is `"teams"`, or a
+    /// user id when it is `"players"`. Leave empty when adding a guest.
     pub(crate) entrant_id: String,
     /// Required when the tournament's `seeding` is `"manual"`.
     pub(crate) seed: Option<u32>,
+    /// Adds a guest with no account to a rotating tournament, by name. They
+    /// get a fresh `entrant_id`, which is their id in every round they play.
+    pub(crate) guest_name: Option<String>,
 }
 
 /// `POST /tournaments/{id}/entries/{entrant_id}/squad` input — assigns (or
@@ -209,7 +220,13 @@ pub(crate) struct AssignTournamentEntrySquadInput {
 /// never denormalized onto the tournament or entry records.
 #[derive(Object)]
 pub(crate) struct TournamentStandingsRow {
+    /// A team id, or for a rotating tournament the player's user id. A guest
+    /// (no account) has no user id, so it's their match player id, which a
+    /// conversion keeps the same in every round.
     pub(crate) entrant_id: String,
+    /// Set only for a guest in a rotating tournament: the name they were added
+    /// under, since there's no account to look it up from.
+    pub(crate) display_name: Option<String>,
     pub(crate) played: u32,
     pub(crate) won: u32,
     pub(crate) drawn: u32,

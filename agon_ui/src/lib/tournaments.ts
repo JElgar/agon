@@ -6,7 +6,9 @@ export type TournamentEntry = components['schemas']['TournamentEntry']
 export type TournamentMatchSummary = components['schemas']['TournamentMatchSummary']
 
 export function tournamentFormatLabel(format: Tournament['format']): string {
-  return format === 'knockout' ? 'Knockout' : 'League'
+  if (format === 'knockout') return 'Knockout'
+  if (format === 'rotating') return 'Rotating teams'
+  return 'League'
 }
 
 export function tournamentStatusLabel(status: string): string {

@@ -59,6 +59,8 @@ pub(super) async fn create_match(
     // entrants (see the player-building section further down).
     let mut tournament_squad_members: std::collections::HashMap<u32, Vec<String>> =
         Default::default();
+    // Set when the match is a round of a rotating tournament.
+    let mut rotating_round: Option<u32> = None;
     if let Some(tournament_id) = input.tournament_id.clone() {
         let Some(tournament) = dao
             .get_tournament(&tournament_id)
@@ -80,7 +82,33 @@ pub(super) async fn create_match(
                 tournament.status
             ))));
         }
-        if tournament.format != dao::records::TournamentFormatRecord::League
+        let rotating = tournament.format == dao::records::TournamentFormatRecord::Rotating;
+        if rotating {
+            // A round of a rotating tournament is an ordinary match with
+            // ad-hoc sides: there are no entrants or squads to pick from.
+            if input
+                .sides
+                .iter()
+                .any(|s| s.team_id.is_some() || s.tournament_squad.is_some())
+            {
+                return Ok(CreateMatchResponse::ValidationError(PlainText(
+                    "a round of a rotating tournament has ad-hoc sides, with no team or squad"
+                        .into(),
+                )));
+            }
+            if match_type_tag(&input.match_type) != tournament.match_type {
+                return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
+                    "tournament is for `{}`, not `{}`",
+                    tournament.match_type,
+                    match_type_tag(&input.match_type)
+                ))));
+            }
+            rotating_round = Some(
+                dao.next_tournament_round(&tournament_id)
+                    .await
+                    .map_err(dao_internal)?,
+            );
+        } else if tournament.format != dao::records::TournamentFormatRecord::League
             || tournament.generation != dao::records::TournamentGenerationRecord::Manual
         {
             return Ok(CreateMatchResponse::ValidationError(PlainText(
@@ -89,91 +117,93 @@ pub(super) async fn create_match(
             )));
         }
 
-        // Accepted entries, bucketed by squad for a teamless
-        // tournament — same source `start_tournament` reads, just on
-        // demand rather than once at `start`.
-        let mut accepted_entrant_ids: std::collections::HashSet<String> = Default::default();
-        let mut cursor: Option<String> = None;
-        loop {
-            let page = dao
-                .list_tournament_entries(&tournament_id, cursor.as_deref(), 50)
-                .await
-                .map_err(dao_internal)?;
-            for e in page.items {
-                if e.status != "accepted" {
-                    continue;
+        if !rotating {
+            // Accepted entries, bucketed by squad for a teamless
+            // tournament — same source `start_tournament` reads, just on
+            // demand rather than once at `start`.
+            let mut accepted_entrant_ids: std::collections::HashSet<String> = Default::default();
+            let mut cursor: Option<String> = None;
+            loop {
+                let page = dao
+                    .list_tournament_entries(&tournament_id, cursor.as_deref(), 50)
+                    .await
+                    .map_err(dao_internal)?;
+                for e in page.items {
+                    if e.status != "accepted" {
+                        continue;
+                    }
+                    accepted_entrant_ids.insert(e.entrant_id.clone());
+                    if let Some(squad) = e.squad {
+                        tournament_squad_members
+                            .entry(squad)
+                            .or_default()
+                            .push(e.entrant_id);
+                    }
                 }
-                accepted_entrant_ids.insert(e.entrant_id.clone());
-                if let Some(squad) = e.squad {
-                    tournament_squad_members
-                        .entry(squad)
-                        .or_default()
-                        .push(e.entrant_id);
+                match page.next_cursor {
+                    Some(c) => cursor = Some(c),
+                    None => break,
                 }
             }
-            match page.next_cursor {
-                Some(c) => cursor = Some(c),
-                None => break,
-            }
-        }
 
-        let mut resolved_sides = Vec::with_capacity(input.sides.len());
-        for side in input.sides.into_iter() {
-            match tournament.entry_audience {
-                dao::records::TournamentEntryAudienceRecord::Teams => {
-                    if side.tournament_squad.is_some() {
-                        return Ok(CreateMatchResponse::ValidationError(PlainText(
-                            "tournament_squad only applies to a teamless tournament".into(),
-                        )));
+            let mut resolved_sides = Vec::with_capacity(input.sides.len());
+            for side in input.sides.into_iter() {
+                match tournament.entry_audience {
+                    dao::records::TournamentEntryAudienceRecord::Teams => {
+                        if side.tournament_squad.is_some() {
+                            return Ok(CreateMatchResponse::ValidationError(PlainText(
+                                "tournament_squad only applies to a teamless tournament".into(),
+                            )));
+                        }
+                        let Some(team_id) = &side.team_id else {
+                            return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
+                                "side `{}` needs a team_id — this tournament's entrants are teams",
+                                side.client_id
+                            ))));
+                        };
+                        if !accepted_entrant_ids.contains(team_id) {
+                            return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
+                                "`{team_id}` is not an accepted entrant of this tournament"
+                            ))));
+                        }
+                        resolved_sides.push(side);
                     }
-                    let Some(team_id) = &side.team_id else {
-                        return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
-                            "side `{}` needs a team_id — this tournament's entrants are teams",
-                            side.client_id
-                        ))));
-                    };
-                    if !accepted_entrant_ids.contains(team_id) {
-                        return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
-                            "`{team_id}` is not an accepted entrant of this tournament"
-                        ))));
+                    dao::records::TournamentEntryAudienceRecord::Players => {
+                        if side.team_id.is_some() {
+                            return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
+                                "side `{}` needs tournament_squad, not team_id — this tournament's entrants are players",
+                                side.client_id
+                            ))));
+                        }
+                        let Some(squad) = side.tournament_squad else {
+                            return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
+                                "side `{}` needs tournament_squad — this tournament's entrants are players",
+                                side.client_id
+                            ))));
+                        };
+                        if !tournament_squad_members.contains_key(&squad) {
+                            return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
+                                "no accepted entrants are assigned to squad {squad}"
+                            ))));
+                        }
+                        // The squad's tournament team, created when the
+                        // tournament started. The side shows the team's name
+                        // and colour, so nothing is copied onto it.
+                        squad_side_client_ids.insert(side.client_id.clone(), squad);
+                        resolved_sides.push(CreateMatchSideInput {
+                            client_id: side.client_id,
+                            team_id: Some(dao::records::squad_team_id(&tournament_id, squad)),
+                            name: None,
+                            colour: None,
+                            max_players: side.max_players,
+                            team_join_enabled: Some(false),
+                            tournament_squad: None,
+                        });
                     }
-                    resolved_sides.push(side);
-                }
-                dao::records::TournamentEntryAudienceRecord::Players => {
-                    if side.team_id.is_some() {
-                        return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
-                            "side `{}` needs tournament_squad, not team_id — this tournament's entrants are players",
-                            side.client_id
-                        ))));
-                    }
-                    let Some(squad) = side.tournament_squad else {
-                        return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
-                            "side `{}` needs tournament_squad — this tournament's entrants are players",
-                            side.client_id
-                        ))));
-                    };
-                    if !tournament_squad_members.contains_key(&squad) {
-                        return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
-                            "no accepted entrants are assigned to squad {squad}"
-                        ))));
-                    }
-                    // The squad's tournament team, created when the
-                    // tournament started. The side shows the team's name
-                    // and colour, so nothing is copied onto it.
-                    squad_side_client_ids.insert(side.client_id.clone(), squad);
-                    resolved_sides.push(CreateMatchSideInput {
-                        client_id: side.client_id,
-                        team_id: Some(dao::records::squad_team_id(&tournament_id, squad)),
-                        name: None,
-                        colour: None,
-                        max_players: side.max_players,
-                        team_join_enabled: Some(false),
-                        tournament_squad: None,
-                    });
                 }
             }
+            input.sides = resolved_sides;
         }
-        input.sides = resolved_sides;
     } else if let Some(msg) =
         tournament_team_side_refusal(dao, input.sides.iter().filter_map(|s| s.team_id.clone()))
             .await?
@@ -630,10 +660,11 @@ pub(super) async fn create_match(
         location: input.location.as_ref().map(location_to_record),
         series_id: None,
         tournament_id: input.tournament_id.clone(),
-        // A manually-added match isn't part of a round/bracket
-        // structure — see `CreateMatchInput::tournament_id`'s doc
-        // comment.
-        tournament_round: None,
+        // A manually-added league match isn't part of a round/bracket
+        // structure — see `CreateMatchInput::tournament_id`'s doc comment.
+        // A rotating tournament's matches are numbered rounds.
+        tournament_round: rotating_round
+            .map(|round| dao::records::TournamentRoundInfo { round, slot: 0 }),
         header_photos,
         sides,
         confirmed_score: None,

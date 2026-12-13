@@ -30,6 +30,7 @@ mod ranked;
 mod ranked_roster;
 mod scores;
 mod search;
+mod split_rounds;
 mod support;
 mod team_join;
 mod team_roles;

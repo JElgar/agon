@@ -665,3 +665,78 @@ async fn a_rotating_tournament_can_be_created_directly_and_rounds_added() {
     team_side.sides[0].team_id = Some("someteam".to_string());
     assert!(matches_post(&owner, team_side).await.is_err());
 }
+
+/// A tournament can have more players than fit in one match: a round created
+/// directly may include players who weren't in the previous round, and leave
+/// out some who were.
+#[tokio::test]
+async fn a_direct_round_can_bring_in_new_players_and_let_others_sit_out() {
+    let (owner, owner_user) = new_user().await;
+    let (_, u1) = new_user().await;
+    let (_, u2) = new_user().await;
+    let (_, u3) = new_user().await;
+    let ids = [
+        owner_user.profile.id.clone(),
+        u1.profile.id.clone(),
+        u2.profile.id.clone(),
+        u3.profile.id.clone(),
+    ];
+
+    let mut input = models::CreateTournamentInput::new(
+        models::MatchType::Netball,
+        "Social rotation".to_string(),
+        String::new(),
+        models::TournamentFormat::Rotating,
+        models::TournamentEntryAudience::Players,
+        2,
+        crate::support::matches::iso_offset_hours(24),
+        "Europe/London".to_string(),
+        models::TournamentSeeding::Random,
+    );
+    input.max_teams = None;
+    let tournament = tournaments_post(&owner, input)
+        .await
+        .expect("create rotating tournament");
+
+    let round = |a: &[&str], b: &[&str]| {
+        let mut m = match_between("Round", a, b);
+        m.match_type = models::MatchType::Netball;
+        m.tournament_id = Some(tournament.id.clone());
+        m
+    };
+    matches_post(&owner, round(&[&ids[0], &ids[1]], &[&ids[2]]))
+        .await
+        .expect("first round");
+    // u3 is new to the tournament and u2 sits this one out.
+    let second = matches_post(&owner, round(&[&ids[0], &ids[3]], &[&ids[1]]))
+        .await
+        .expect("second round with a new player");
+
+    let on_match: BTreeSet<String> = second
+        .players
+        .iter()
+        .filter_map(|p| match &*p.member {
+            models::Member::User(u) => Some(u.user_id.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(on_match, set(&[&ids[0], &ids[1], &ids[3]]));
+}
+
+/// Converting a match to a tournament only moves players already on it;
+/// bringing someone new in is refused.
+#[tokio::test]
+async fn converting_cannot_add_a_player_who_is_not_on_the_match() {
+    let t = Four::start().await;
+    let side_a = side_id_for_user(&t.match_, &t.ids[0]);
+    score_goals(&t.owner, &t.match_.id, 0, &[(&side_a, 1)]).await;
+    let mut a = models::SetPlayerSideInput::new("not-a-player-on-this-match".to_string());
+    a.side_id = Some(side_a);
+    let res = matches_match_id_convert_to_tournament_post(
+        &t.owner,
+        &t.match_.id,
+        models::ConvertMatchToTournamentInput::new(vec![a]),
+    )
+    .await;
+    assert_status_with_content(res, reqwest::StatusCode::BAD_REQUEST, "not on this match");
+}

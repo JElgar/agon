@@ -901,3 +901,39 @@ async fn converting_seeds_the_pool_from_the_match() {
         assert!(entries.iter().any(|e| &e.entrant_id == id));
     }
 }
+
+/// A rotating tournament can cap how many players join its pool.
+#[tokio::test]
+async fn a_rotating_tournament_can_cap_its_pool() {
+    let (owner, owner_user) = new_user().await;
+    let (_, u1) = new_user().await;
+    let (_, u2) = new_user().await;
+
+    let mut input = models::CreateTournamentInput::new(
+        models::MatchType::Netball,
+        "Capped".to_string(),
+        String::new(),
+        models::TournamentFormat::Rotating,
+        models::TournamentEntryAudience::Players,
+        2,
+        crate::support::matches::iso_offset_hours(24),
+        "Europe/London".to_string(),
+        models::TournamentSeeding::Random,
+    );
+    input.max_teams = Some(2);
+    let tournament = tournaments_post(&owner, input).await.expect("create");
+    assert_eq!(tournament.max_teams, Some(2));
+    add_to_pool(
+        &owner,
+        &tournament.id,
+        &[&owner_user.profile.id, &u1.profile.id],
+    )
+    .await;
+    let third = tournaments_tournament_id_entries_post(
+        &owner,
+        &tournament.id,
+        models::AddTournamentEntryInput::new(u2.profile.id.clone()),
+    )
+    .await;
+    assert!(third.is_err(), "the pool is full");
+}

@@ -121,7 +121,7 @@ export function CreateTournamentPage() {
         team_formation: isTeamless ? 'manual' : undefined,
         squad_size: isTeamless ? Number(squadSize) : undefined,
         min_teams: isRotating ? 2 : Number(minTeams),
-        max_teams: !isRotating && maxTeams.trim() ? Number(maxTeams) : undefined,
+        max_teams: maxTeams.trim() ? Number(maxTeams) : undefined,
         location: location?.text.trim() ? { ...location, text: location.text.trim() } : undefined,
         first_round_starts_at: new Date(startsAt).toISOString(),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -224,6 +224,21 @@ export function CreateTournamentPage() {
         )}
       </FormSection>
 
+      )}
+
+      {isRotating && (
+        <FormSection title="Players">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="max-players">Maximum (optional)</Label>
+            <Input
+              id="max-players"
+              type="number"
+              min={2}
+              value={maxTeams}
+              onChange={(e) => setMaxTeams(e.target.value)}
+            />
+          </div>
+        </FormSection>
       )}
 
       {!isRotating && (

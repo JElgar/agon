@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DateTimePicker } from '@/components/ui/date-time-picker'
+import { Avatar } from '@/components/agon/Avatar'
 import { CARD, FormSection } from '@/components/agon/logmatch/parts'
 import { MAX_START_HOURS_IN_PAST, isTooFarInPast } from '@/lib/datetime'
 import { sideDisplayName } from '@/lib/members'
@@ -144,24 +145,7 @@ export function TournamentPage() {
         </div>
       </div>
 
-      {!started && isRotating && (
-        <FormSection title="Start">
-          <div className={CARD}>
-            <p className="text-xs text-muted-foreground">
-              Rotating tournaments have no entries. Start it to begin adding rounds, choosing who
-              plays on which side each time.
-            </p>
-          </div>
-          {startMutation.isError && (
-            <p className="text-sm text-destructive">{startMutation.error.message}</p>
-          )}
-          <Button size="lg" disabled={startMutation.isPending} onClick={() => startMutation.mutate()}>
-            {startMutation.isPending ? 'Starting…' : 'Start tournament'}
-          </Button>
-        </FormSection>
-      )}
-
-      {!started && !isRotating && (
+      {!started && (
         <FormSection
           title="Entries"
           aside={
@@ -194,6 +178,8 @@ export function TournamentPage() {
           </Button>
         </FormSection>
       )}
+
+      {isRotating && <PoolSection tournament={tournament} pool={entries.filter((e) => e.status === 'accepted')} />}
 
       {started && tournament.format === 'league' && (
         <FormSection title="Standings">
@@ -234,7 +220,11 @@ export function TournamentPage() {
       )}
 
       {started && isRotating && tournament.status === 'in_progress' && (
-        <AddRoundSection tournament={tournament} roundCount={matches.length} />
+        <AddRoundSection
+          tournament={tournament}
+          roundCount={matches.length}
+          pool={entries.filter((e) => e.status === 'accepted')}
+        />
       )}
 
       {started &&
@@ -246,19 +236,59 @@ export function TournamentPage() {
   )
 }
 
+/** Who has joined a rotating tournament: the pool every round draws from. */
+function PoolSection({ tournament, pool }: { tournament: Tournament; pool: TournamentEntry[] }) {
+  const displays = useEntrantDisplays(
+    pool.filter((e) => !e.display_name).map((e) => e.entrant_id),
+    tournament.entry_audience,
+  )
+  return (
+    <FormSection
+      title={`Joined (${pool.length}${tournament.max_teams ? ` / ${tournament.max_teams}` : ''})`}
+      aside={
+        <Link to={`/tournaments/${tournament.id}/entries`} className="underline">
+          Manage
+        </Link>
+      }
+    >
+      <div className={CARD}>
+        {pool.length === 0 && (
+          <p className="py-2 text-center text-sm text-muted-foreground">No one has joined yet.</p>
+        )}
+        {pool.map((e) => {
+          const display = displays.get(e.entrant_id)
+          const name = e.display_name ?? display?.name ?? e.entrant_id
+          return (
+            <div key={e.entrant_id} className="flex items-center gap-2.5 border-b py-2 last:border-b-0">
+              <Avatar name={name} imageUrl={display?.imageUrl} size="md" />
+              <span className="flex-1 truncate text-sm font-semibold">{name}</span>
+              {e.display_name && <span className="text-xs text-muted-foreground">Guest</span>}
+            </div>
+          )
+        })}
+      </div>
+    </FormSection>
+  )
+}
+
+type RoundChoice = 'a' | 'b' | 'out'
+
 /**
  * A rotating tournament has no fixtures, so each round is added as a match
  * (`POST /matches` with `tournament_id`): two ad-hoc sides, named and
- * coloured fresh each time. It opens the new match, where the players are
- * put on each side. Converting a live match from its roster editor adds a
- * round too, with the players already placed.
+ * coloured fresh each time. The tournament's entries are the pool: each is
+ * put on a side or left out of the round (people can sit a round out), and
+ * the round opens with that roster. Converting a live match from its roster
+ * editor adds a round too, with the players already placed.
  */
 function AddRoundSection({
   tournament,
   roundCount,
+  pool,
 }: {
   tournament: Tournament
   roundCount: number
+  pool: TournamentEntry[]
 }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -266,6 +296,17 @@ function AddRoundSection({
   const [startsAt, setStartsAt] = useState('')
   const [sideA, setSideA] = useState('Blues')
   const [sideB, setSideB] = useState('Reds')
+  // Anyone the organiser hasn't picked a side for alternates between the
+  // sides, in pool order.
+  const [choices, setChoices] = useState<Record<string, RoundChoice>>({})
+  const displays = useEntrantDisplays(
+    pool.filter((e) => !e.display_name).map((e) => e.entrant_id),
+    tournament.entry_audience,
+  )
+  const nameOf = (e: TournamentEntry) =>
+    e.display_name ?? displays.get(e.entrant_id)?.name ?? e.entrant_id
+  const choiceOf = (e: TournamentEntry, i: number): RoundChoice =>
+    choices[e.entrant_id] ?? (i % 2 === 0 ? 'a' : 'b')
   const timeError =
     startsAt && isTooFarInPast(startsAt)
       ? `A match can't start more than ${MAX_START_HOURS_IN_PAST} hours in the past`
@@ -287,10 +328,35 @@ function AddRoundSection({
         ],
         invites: [],
       }
-      const { data, error } = await fetchClient.POST('/matches', { body })
-      if (error || !data)
+      const { data: created, error } = await fetchClient.POST('/matches', { body })
+      if (error || !created)
         throw new Error(typeof error === 'string' ? error : 'Could not add this round')
-      return data
+
+      const sideIds = { a: created.sides[0]?.id, b: created.sides[1]?.id }
+      const onRoster = new Map(
+        created.players.flatMap((p) =>
+          p.member.type === 'User' ? [[p.member.user_id, p.member.id] as const] : [],
+        ),
+      )
+      const added: components['schemas']['AddMatchPlayerInput'][] = []
+      const moved: components['schemas']['SetPlayerSideInput'][] = []
+      pool.forEach((e, i) => {
+        const choice = choiceOf(e, i)
+        if (choice === 'out') return
+        const side_id = sideIds[choice]
+        const existing = onRoster.get(e.entrant_id)
+        if (e.display_name) added.push({ display_name: e.display_name, player_id: e.entrant_id, side_id })
+        else if (existing) moved.push({ player_id: existing, side_id })
+        else added.push({ user_id: e.entrant_id, side_id })
+      })
+      if (added.length > 0 || moved.length > 0) {
+        const { error: rosterError } = await fetchClient.PATCH('/matches/{match_id}', {
+          params: { path: { match_id: created.id } },
+          body: { added_players: added, side_assignments: moved },
+        })
+        if (rosterError) throw new Error('The round was created, but its players could not be added')
+      }
+      return created
     },
     onSuccess: (created) => {
       queryClient.invalidateQueries({ queryKey: ['tournament', tournament.id, 'matches'] })
@@ -312,7 +378,7 @@ function AddRoundSection({
       {open && (
         <div className={CARD}>
           <p className="text-xs text-muted-foreground">
-            Round {roundCount + 1}. You'll put the players on each side on the next screen.
+            Round {roundCount + 1}. Pick a side for each player, or leave them out of this round.
           </p>
           <div className="flex flex-col gap-1.5">
             <Label>Starts</Label>
@@ -328,6 +394,24 @@ function AddRoundSection({
               <Label htmlFor="round-side-b">Side B</Label>
               <Input id="round-side-b" value={sideB} onChange={(e) => setSideB(e.target.value)} />
             </div>
+          </div>
+          <div className="flex flex-col">
+            {pool.map((e, i) => (
+              <div key={e.entrant_id} className="flex items-center gap-2 border-b py-2 last:border-b-0">
+                <span className="flex-1 truncate text-sm font-semibold">{nameOf(e)}</span>
+                {(['a', 'b', 'out'] as const).map((c) => (
+                  <Button
+                    key={c}
+                    type="button"
+                    size="sm"
+                    variant={choiceOf(e, i) === c ? 'default' : 'outline'}
+                    onClick={() => setChoices((prev) => ({ ...prev, [e.entrant_id]: c }))}
+                  >
+                    {c === 'a' ? sideA || 'A' : c === 'b' ? sideB || 'B' : 'Out'}
+                  </Button>
+                ))}
+              </div>
+            ))}
           </div>
           {mutation.isError && <p className="text-sm text-destructive">{mutation.error.message}</p>}
           <Button disabled={!canSave || mutation.isPending} onClick={() => mutation.mutate()}>

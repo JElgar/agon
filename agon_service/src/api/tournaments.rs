@@ -659,6 +659,13 @@ async fn create_rotating_tournament(
         .with_timezone(&timezone)
         .weekday()
         .num_days_from_sunday() as u8;
+    if let Some(max) = input.max_teams
+        && max < 2
+    {
+        return Ok(CreateTournamentResponse::ValidationError(PlainText(
+            "a rotating tournament's maximum must be at least 2 players".to_string(),
+        )));
+    }
     let tournament = dao::records::TournamentRecord {
         id: new_id(),
         created_by_user_id: uid.clone(),
@@ -672,7 +679,7 @@ async fn create_rotating_tournament(
         team_formation: None,
         squad_size: None,
         min_teams: 2,
-        max_teams: None,
+        max_teams: input.max_teams,
         location: input.location.as_ref().map(location_to_record),
         frequency: "weekly".to_string(),
         weekday,

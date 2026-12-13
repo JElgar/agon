@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ChevronLeft, Plus, Users } from 'lucide-react'
+import { ChevronLeft, Plus, Shuffle, Users } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { Avatar } from '@/components/agon/Avatar'
+import { AutoAssignSheet, type PoolMember } from '@/components/agon/AutoAssignSheet'
 import { CARD, FormSection } from '@/components/agon/logmatch/parts'
 import { MAX_START_HOURS_IN_PAST, isTooFarInPast } from '@/lib/datetime'
 import { sideDisplayName } from '@/lib/members'
@@ -224,6 +225,7 @@ export function TournamentPage() {
           tournament={tournament}
           roundCount={matches.length}
           pool={entries.filter((e) => e.status === 'accepted')}
+          played={new Map((standingsQuery.data ?? []).map((r) => [r.entrant_id, r.played]))}
         />
       )}
 
@@ -285,10 +287,13 @@ function AddRoundSection({
   tournament,
   roundCount,
   pool,
+  played,
 }: {
   tournament: Tournament
   roundCount: number
   pool: TournamentEntry[]
+  /** Rounds each entrant has played so far, for deciding who sits out. */
+  played: Map<string, number>
 }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -307,6 +312,43 @@ function AddRoundSection({
     e.display_name ?? displays.get(e.entrant_id)?.name ?? e.entrant_id
   const choiceOf = (e: TournamentEntry, i: number): RoundChoice =>
     choices[e.entrant_id] ?? (i % 2 === 0 ? 'a' : 'b')
+  const [autoOpen, setAutoOpen] = useState(false)
+  const [perSide, setPerSide] = useState('')
+  const [autoMembers, setAutoMembers] = useState<PoolMember[]>([])
+
+  // With a cap per side and more people than fit, those who have played
+  // the most rounds sit out, so everyone gets a turn; ties keep pool order.
+  // Whoever's left is split into balanced sides in the sheet.
+  const startAutoPick = () => {
+    const cap = Number(perSide)
+    const seats = cap > 0 ? cap * 2 : pool.length
+    const sitting = new Set(
+      pool.length > seats
+        ? pool
+            .map((e, i) => ({ e, i }))
+            .sort((x, y) => (played.get(y.e.entrant_id) ?? 0) - (played.get(x.e.entrant_id) ?? 0) || y.i - x.i)
+            .slice(0, pool.length - seats)
+            .map(({ e }) => e.entrant_id)
+        : [],
+    )
+    setChoices((prev) => {
+      const next = { ...prev }
+      for (const e of pool) if (sitting.has(e.entrant_id)) next[e.entrant_id] = 'out'
+      return next
+    })
+    setAutoMembers(
+      pool
+        .filter((e) => !sitting.has(e.entrant_id))
+        .map((e) => ({
+          id: e.entrant_id,
+          userId: e.display_name ? undefined : e.entrant_id,
+          name: nameOf(e),
+          imageUrl: displays.get(e.entrant_id)?.imageUrl,
+          currentSide: null,
+        })),
+    )
+    setAutoOpen(true)
+  }
   const timeError =
     startsAt && isTooFarInPast(startsAt)
       ? `A match can't start more than ${MAX_START_HOURS_IN_PAST} hours in the past`
@@ -395,6 +437,22 @@ function AddRoundSection({
               <Input id="round-side-b" value={sideB} onChange={(e) => setSideB(e.target.value)} />
             </div>
           </div>
+          <div className="flex items-end gap-2">
+            <div className="flex flex-1 flex-col gap-1.5">
+              <Label htmlFor="round-per-side">Players per side (optional)</Label>
+              <Input
+                id="round-per-side"
+                type="number"
+                min={1}
+                placeholder="Everyone plays"
+                value={perSide}
+                onChange={(e) => setPerSide(e.target.value)}
+              />
+            </div>
+            <Button type="button" variant="outline" disabled={pool.length < 2} onClick={startAutoPick}>
+              <Shuffle className="size-4" /> Auto-pick sides
+            </Button>
+          </div>
           <div className="flex flex-col">
             {pool.map((e, i) => (
               <div key={e.entrant_id} className="flex items-center gap-2 border-b py-2 last:border-b-0">
@@ -417,6 +475,27 @@ function AddRoundSection({
           <Button disabled={!canSave || mutation.isPending} onClick={() => mutation.mutate()}>
             {mutation.isPending ? 'Adding…' : 'Add round'}
           </Button>
+          <AutoAssignSheet
+            open={autoOpen}
+            onOpenChange={setAutoOpen}
+            target={{
+              kind: 'round',
+              sport: tournament.match_type,
+              subtitle: `Round ${roundCount + 1}`,
+              members: autoMembers,
+              sides: [
+                { id: 'a', name: sideA || 'Side A', colour: colourFromName(sideA) ?? SIDE_COLOURS[0].hex },
+                { id: 'b', name: sideB || 'Side B', colour: colourFromName(sideB) ?? SIDE_COLOURS[1].hex },
+              ],
+              onChoose: (sideByMember) =>
+                setChoices((prev) => {
+                  const next = { ...prev }
+                  for (const [id, index] of sideByMember) next[id] = index === 0 ? 'a' : 'b'
+                  return next
+                }),
+              onApplied: () => {},
+            }}
+          />
         </div>
       )}
     </FormSection>

@@ -65,6 +65,17 @@ export type AutoAssignTarget =
       loadRoster: () => Promise<Map<string, number | null>>
       onApplied: () => void
     }
+  | {
+      /** A round that doesn't exist yet: nothing is written, the chosen
+       *  side index per member (by `id`) goes back to the caller. */
+      kind: 'round'
+      sport: string
+      sides: { id: string; name: string; colour?: string; maxPlayers?: number }[]
+      members: PoolMember[]
+      subtitle?: string
+      onChoose: (sideByMember: Map<string, number>) => void
+      onApplied: () => void
+    }
 
 function pct(x: number) {
   return Math.round(x * 100)
@@ -233,6 +244,12 @@ export function AutoAssignSheet({
 
   const applyMutation = useMutation({
     mutationFn: async (p: PlanOutput): Promise<'applied' | 'stale'> => {
+      if (target.kind === 'round') {
+        target.onChoose(
+          new Map(p.sides.flatMap((side, index) => side.players.map((pl) => [pl.id, index] as const))),
+        )
+        return 'applied'
+      }
       // Nobody joined, left or moved since the preview?
       const fresh = await target.loadRoster()
       const same =
@@ -442,7 +459,9 @@ export function AutoAssignSheet({
                       ? 'Applying…'
                       : target.kind === 'tournament'
                         ? 'Apply to entries'
-                        : 'Apply to match'}
+                        : target.kind === 'round'
+                          ? 'Use these sides'
+                          : 'Apply to match'}
                   </Button>
                 </div>
               </div>

@@ -35,7 +35,7 @@ pub(super) enum ConvertMatchToTournamentResponse {
     #[oai(status = 404)]
     NotFound(PlainText<String>),
 
-    /// The match stopped being in progress before the conversion went through.
+    /// The match or tournament changed, or the roster cannot fit in this round.
     #[oai(status = 409)]
     Conflict(PlainText<String>),
 }
@@ -154,15 +154,8 @@ pub(super) async fn convert_match_to_tournament(
 
     let now = now_iso();
 
-    // The tournament this round belongs to, and the next round's number.
-    let (tournament_id, new_round, created_tournament) = match &existing_tournament {
-        Some(t) => {
-            let round = dao
-                .next_tournament_round(&t.id)
-                .await
-                .map_err(dao_internal)?;
-            (t.id.clone(), round, None)
-        }
+    let tournament = match existing_tournament {
+        Some(t) => t,
         None => {
             let mut authority = agg.match_.authority.clone();
             authority
@@ -172,7 +165,7 @@ pub(super) async fn convert_match_to_tournament(
                 chrono::DateTime::parse_from_rfc3339(&agg.match_.starts_at).map_err(|e| {
                     Error::from_string(e.to_string(), StatusCode::INTERNAL_SERVER_ERROR)
                 })?;
-            let tournament = dao::records::TournamentRecord {
+            dao::records::TournamentRecord {
                 id: new_id(),
                 created_by_user_id: uid.clone(),
                 name: agg.match_.name.clone(),
@@ -196,21 +189,12 @@ pub(super) async fn convert_match_to_tournament(
                 points_loss: 0,
                 seeding: dao::records::TournamentSeedingRecord::Random,
                 generation: dao::records::TournamentGenerationRecord::Manual,
+                next_round: Some(0),
                 entry_count: 0,
                 authority,
                 squad_labels: std::collections::HashMap::new(),
                 created_at: now.clone(),
-            };
-            match dao.create_tournament(&tournament).await {
-                Ok(()) => {}
-                Err(dao::DaoError::Conflict(msg)) => {
-                    return Ok(ConvertMatchToTournamentResponse::ValidationError(
-                        PlainText(msg),
-                    ));
-                }
-                Err(e) => return Err(dao_internal(e)),
             }
-            (tournament.id.clone(), 1, Some(tournament))
         }
     };
 
@@ -220,11 +204,6 @@ pub(super) async fn convert_match_to_tournament(
     let copy = agg.duplicate(new_match_id.clone(), now.clone(), now.clone());
     let mut next = copy.match_;
     next.status = "in_progress".to_string();
-    next.tournament_id = Some(tournament_id.clone());
-    next.tournament_round = Some(dao::records::TournamentRoundInfo {
-        round: new_round,
-        slot: 0,
-    });
 
     let reassigned: HashMap<&str, &Option<String>> = input
         .side_assignments
@@ -244,49 +223,16 @@ pub(super) async fn convert_match_to_tournament(
         })
         .collect();
 
-    match dao.create_match(&next, &next_players).await {
-        Ok(()) => {}
-        Err(dao::DaoError::Conflict(msg)) => {
-            return Ok(ConvertMatchToTournamentResponse::ValidationError(
-                PlainText(msg),
-            ));
-        }
-        Err(e) => return Err(dao_internal(e)),
-    }
-
-    // The match's joined players become the tournament's pool. A guest's
-    // entry id is their player id, which every round keeps.
-    for p in agg.players.iter().filter(|p| p.has_joined()) {
-        let entry = dao::records::TournamentEntryRecord {
-            tournament_id: tournament_id.clone(),
-            entrant_id: p.user_id.clone().unwrap_or_else(|| p.player_id.clone()),
-            status: "accepted".to_string(),
-            seed: None,
-            squad: None,
-            display_name: match p.user_id {
-                Some(_) => None,
-                None => Some(p.display_name.clone().unwrap_or_default()),
-            },
-            added_by_user_id: uid.clone(),
-            created_at: now.clone(),
-        };
-        match dao.create_tournament_entry(&entry).await {
-            Ok(()) | Err(dao::DaoError::Conflict(_)) => {}
-            Err(e) => return Err(dao_internal(e)),
-        }
-    }
-
-    // Only now end this round: if anything above failed, the match is
-    // still running and the conversion can simply be tried again.
+    let conversion = dao::tournament_ops::RoundConversion {
+        source: &agg.match_,
+        score: dao::records::ConfirmedScoreRecord {
+            score: score_record,
+            winner_side_id,
+        },
+        added_by: &uid,
+    };
     match dao
-        .end_match_as_tournament_round(
-            &match_id,
-            dao::records::ConfirmedScoreRecord {
-                score: score_record,
-                winner_side_id,
-            },
-            created_tournament.as_ref().map(|t| (t.id.as_str(), 0)),
-        )
+        .create_rotating_round(tournament, &mut next, &next_players, Some(conversion))
         .await
     {
         Ok(()) => {}

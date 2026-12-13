@@ -299,6 +299,7 @@ impl TournamentsApi {
                 TournamentSeeding::Manual => dao::records::TournamentSeedingRecord::Manual,
             },
             generation,
+            next_round: None,
             entry_count: 0,
             authority: std::collections::HashMap::from([(
                 uid,
@@ -692,6 +693,7 @@ async fn create_rotating_tournament(
         points_loss: 0,
         seeding: dao::records::TournamentSeedingRecord::Random,
         generation: dao::records::TournamentGenerationRecord::Manual,
+        next_round: Some(0),
         entry_count: 0,
         authority: std::collections::HashMap::from([(uid, dao::records::MatchPlayerRole::Owner)]),
         squad_labels: std::collections::HashMap::new(),

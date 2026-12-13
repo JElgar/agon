@@ -123,6 +123,76 @@ impl MatchAggregate {
     pub fn effective_max_players(&self) -> Option<u32> {
         effective_max_players(&self.sides)
     }
+
+    /// A copy of this match as a fresh, scheduled one, ready for
+    /// [`Dao::create_match`]: new match id, new side ids, the same details,
+    /// format, location, authority and joined players, and none of the
+    /// original's result, likes, comments, live events, series or tournament
+    /// membership. The caller sets whatever differs for its use (status,
+    /// tournament, who is on which side) on the returned records;
+    /// [`MatchCopy::side_ids`] maps each original side id to its copy.
+    pub fn duplicate(&self, id: String, starts_at: String, created_at: String) -> MatchCopy {
+        let side_ids: HashMap<String, String> = self
+            .sides
+            .iter()
+            .map(|s| (s.side_id.clone(), crate::id::new_id()))
+            .collect();
+        let mut match_ = self.match_.clone();
+        match_.id = id;
+        match_.status = "scheduled".to_string();
+        match_.starts_at = starts_at;
+        match_.created_at = created_at;
+        match_.series_id = None;
+        match_.tournament_id = None;
+        match_.tournament_round = None;
+        match_.confirmed_score = None;
+        match_.pending_score = None;
+        match_.like_count = 0;
+        match_.comment_count = 0;
+        match_.live_seq = 0;
+        match_.live_tip_seq = None;
+        match_.open_joined_count = 0;
+        match_.sides = self
+            .sides
+            .iter()
+            .map(|s| {
+                let mut side = s.clone();
+                side.side_id = side_ids[&s.side_id].clone();
+                side.open_joined_count = 0;
+                (side.side_id.clone(), side)
+            })
+            .collect();
+        match_.side_authority = self
+            .match_
+            .side_authority
+            .iter()
+            .filter_map(|(side_id, admins)| Some((side_ids.get(side_id)?.clone(), admins.clone())))
+            .collect();
+        let players = self
+            .players
+            .iter()
+            .filter(|p| p.has_joined())
+            .map(|p| {
+                let mut player = p.clone();
+                player.side_id = p.side_id.as_ref().and_then(|id| side_ids.get(id).cloned());
+                player
+            })
+            .collect();
+        MatchCopy {
+            match_,
+            players,
+            side_ids,
+        }
+    }
+}
+
+/// The result of [`MatchAggregate::duplicate`].
+#[derive(Debug)]
+pub struct MatchCopy {
+    pub match_: MatchRecord,
+    pub players: Vec<MatchPlayerRecord>,
+    /// Original side id -> the copy's side id.
+    pub side_ids: HashMap<String, String>,
 }
 
 /// A match plus its sides, *without* players — for contexts (the feed) that

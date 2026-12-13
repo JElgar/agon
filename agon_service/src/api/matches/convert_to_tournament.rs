@@ -214,65 +214,32 @@ pub(super) async fn convert_match_to_tournament(
         }
     };
 
-    // The next round: same match, fresh result, sides re-minted so its
-    // scores and rosters never touch this round's.
-    let side_id_map: HashMap<String, String> = agg
-        .sides
-        .iter()
-        .map(|s| (s.side_id.clone(), new_id()))
-        .collect();
+    // The next round: a copy of this match with a fresh result, its own
+    // sides and the same joined players, some of them on new sides.
     let new_match_id = new_id();
-    let mut next = agg.match_.clone();
-    next.id = new_match_id.clone();
+    let copy = agg.duplicate(new_match_id.clone(), now.clone(), now.clone());
+    let mut next = copy.match_;
     next.status = "in_progress".to_string();
-    next.starts_at = now.clone();
-    next.created_at = now.clone();
-    next.series_id = None;
     next.tournament_id = Some(tournament_id.clone());
     next.tournament_round = Some(dao::records::TournamentRoundInfo {
         round: new_round,
         slot: 0,
     });
-    next.confirmed_score = None;
-    next.pending_score = None;
-    next.like_count = 0;
-    next.comment_count = 0;
-    next.live_seq = 0;
-    next.live_tip_seq = None;
-    next.open_joined_count = 0;
-    next.sides = agg
-        .sides
-        .iter()
-        .map(|s| {
-            let mut side = s.clone();
-            side.side_id = side_id_map[&s.side_id].clone();
-            side.open_joined_count = 0;
-            (side.side_id.clone(), side)
-        })
-        .collect();
-    next.side_authority = agg
-        .match_
-        .side_authority
-        .iter()
-        .filter_map(|(side_id, admins)| Some((side_id_map.get(side_id)?.clone(), admins.clone())))
-        .collect();
 
     let reassigned: HashMap<&str, &Option<String>> = input
         .side_assignments
         .iter()
         .map(|a| (a.player_id.as_str(), &a.side_id))
         .collect();
-    let next_players: Vec<dao::records::MatchPlayerRecord> = agg
+    let next_players: Vec<dao::records::MatchPlayerRecord> = copy
         .players
-        .iter()
-        .filter(|p| p.has_joined())
-        .map(|p| {
-            let side_id = match reassigned.get(p.player_id.as_str()) {
-                Some(side_id) => (*side_id).clone(),
-                None => p.side_id.clone(),
-            };
-            let mut player = p.clone();
-            player.side_id = side_id.and_then(|id| side_id_map.get(&id).cloned());
+        .into_iter()
+        .map(|mut player| {
+            if let Some(side_id) = reassigned.get(player.player_id.as_str()) {
+                player.side_id = side_id
+                    .as_ref()
+                    .and_then(|id| copy.side_ids.get(id).cloned());
+            }
             player
         })
         .collect();

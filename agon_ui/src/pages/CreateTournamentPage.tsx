@@ -85,7 +85,7 @@ export function CreateTournamentPage() {
   const [roundRobinTimes, setRoundRobinTimes] = useState('1')
 
   const isLeague = format === 'league'
-  // No entries, squads or fixtures: it starts straight away and each round is a
+  // No entries, squads or fixtures: it has no entries to collect, and each round is a
   // match, with the teams picked fresh every time.
   const isRotating = format === 'rotating'
 
@@ -189,8 +189,8 @@ export function CreateTournamentPage() {
       {isRotating && (
         <div className={CARD}>
           <p className="text-sm text-muted-foreground">
-            Players, not teams. It starts straight away, and you add each round as a match,
-            picking who plays on which side every time. The table counts wins per player.
+            Players, not teams. Once you start it, you add each round as a match, picking who
+            plays on which side every time. The table counts wins per player.
           </p>
         </div>
       )}

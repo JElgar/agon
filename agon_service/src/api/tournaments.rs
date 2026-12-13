@@ -582,9 +582,10 @@ impl TournamentsApi {
     }
 }
 
-/// Creates a rotating tournament: no entries and no generated fixtures, so it
-/// starts `in_progress` and the organiser adds each round as a match
-/// (`POST /matches` with `tournament_id`), picking the sides each time.
+/// Creates a rotating tournament: no entries and no generated fixtures. It
+/// starts `open`; once the organiser starts it (`POST /tournaments/{id}/start`)
+/// they add each round as a match (`POST /matches` with `tournament_id`),
+/// picking the sides each time.
 async fn create_rotating_tournament(
     dao: &dao::Dao,
     uid: String,
@@ -634,7 +635,7 @@ async fn create_rotating_tournament(
         match_type: match_type_tag(&input.match_type).to_string(),
         format: dao::records::TournamentFormatRecord::Rotating,
         match_format: input.match_format.as_ref().map(match_format_to_record),
-        status: "in_progress".to_string(),
+        status: "open".to_string(),
         entry_audience: dao::records::TournamentEntryAudienceRecord::Players,
         team_formation: None,
         squad_size: None,

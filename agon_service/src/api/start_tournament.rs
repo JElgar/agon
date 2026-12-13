@@ -68,6 +68,21 @@ impl StartTournamentApi {
                 format!("tournament is `{}`, not `open`", tournament.status),
             )));
         }
+        // A rotating tournament has no entries or fixtures to generate:
+        // starting it just opens it up for rounds to be added.
+        if tournament.format == dao::records::TournamentFormatRecord::Rotating {
+            dao.set_tournament_status(&tournament_id, "open", "in_progress")
+                .await
+                .map_err(dao_internal)?;
+            let tournament = dao
+                .get_tournament(&tournament_id)
+                .await
+                .map_err(dao_internal)?
+                .unwrap_or(tournament);
+            return Ok(StartTournamentResponse::Tournament(Json(
+                tournament_from_record(&tournament),
+            )));
+        }
         let mut entries: Vec<dao::records::TournamentEntryRecord> = Vec::new();
         let mut cursor: Option<String> = None;
         loop {
@@ -348,9 +363,7 @@ impl StartTournamentApi {
         };
 
         match tournament.format {
-            // A rotating tournament is `in_progress` from the moment it's
-            // created (directly, or by converting a match), so the `open`
-            // check above has already rejected it and this arm is never reached.
+            // Handled before any entries are read, so never reached.
             dao::records::TournamentFormatRecord::Rotating => {}
             dao::records::TournamentFormatRecord::Knockout => {
                 let plan = agon_services_core::tournament::plan_knockout_bracket(&ordered);

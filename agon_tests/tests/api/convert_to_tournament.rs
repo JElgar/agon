@@ -643,6 +643,15 @@ async fn a_rotating_tournament_can_be_created_directly_and_rounds_added() {
     let tournament = tournaments_post(&owner, input)
         .await
         .expect("create rotating tournament");
+    assert_eq!(tournament.status, "open");
+    // Rounds can only be added once it has been started.
+    let mut early = match_between("Early", &[&ids[0]], &[&ids[1]]);
+    early.match_type = models::MatchType::Netball;
+    early.tournament_id = Some(tournament.id.clone());
+    assert!(matches_post(&owner, early).await.is_err());
+    let tournament = tournaments_tournament_id_start_post(&owner, &tournament.id)
+        .await
+        .expect("start rotating tournament");
     assert_eq!(tournament.status, "in_progress");
 
     let mut rounds = Vec::new();
@@ -697,6 +706,10 @@ async fn a_direct_round_can_bring_in_new_players_and_let_others_sit_out() {
     let tournament = tournaments_post(&owner, input)
         .await
         .expect("create rotating tournament");
+    assert_eq!(tournament.status, "open");
+    let tournament = tournaments_tournament_id_start_post(&owner, &tournament.id)
+        .await
+        .expect("start rotating tournament");
 
     let round = |a: &[&str], b: &[&str]| {
         let mut m = match_between("Round", a, b);

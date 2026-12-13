@@ -144,7 +144,24 @@ export function TournamentPage() {
         </div>
       </div>
 
-      {!started && (
+      {!started && isRotating && (
+        <FormSection title="Start">
+          <div className={CARD}>
+            <p className="text-xs text-muted-foreground">
+              Rotating tournaments have no entries. Start it to begin adding rounds, choosing who
+              plays on which side each time.
+            </p>
+          </div>
+          {startMutation.isError && (
+            <p className="text-sm text-destructive">{startMutation.error.message}</p>
+          )}
+          <Button size="lg" disabled={startMutation.isPending} onClick={() => startMutation.mutate()}>
+            {startMutation.isPending ? 'Starting…' : 'Start tournament'}
+          </Button>
+        </FormSection>
+      )}
+
+      {!started && !isRotating && (
         <FormSection
           title="Entries"
           aside={

@@ -1151,6 +1151,15 @@ impl MatchPlayerRecord {
             inv.status == "accepted" || (inv.status == "pending" && inv.reserve_spot)
         })
     }
+
+    /// Whether they're actually on the roster: added directly, self-served,
+    /// or an invitee who has accepted. A pending or declined invitee isn't,
+    /// even one with a reserved spot.
+    pub fn has_joined(&self) -> bool {
+        self.invitation
+            .as_ref()
+            .is_none_or(|inv| inv.status == "accepted")
+    }
 }
 
 /// `MATCH#<matchId>` / `WAITLIST#<userId>` — someone queued for a match/side

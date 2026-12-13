@@ -272,7 +272,7 @@ pub(super) async fn split_match(
     let next_players: Vec<dao::records::MatchPlayerRecord> = agg
         .players
         .iter()
-        .filter(|p| p.invitation.is_none())
+        .filter(|p| p.has_joined())
         .map(|p| {
             let side_id = match reassigned.get(p.player_id.as_str()) {
                 Some(side_id) => (*side_id).clone(),

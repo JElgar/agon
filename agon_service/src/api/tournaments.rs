@@ -405,7 +405,7 @@ impl TournamentsApi {
                         .map(|agg| {
                             agg.players
                                 .iter()
-                                .filter(|p| p.invitation.is_none())
+                                .filter(|p| p.has_joined())
                                 .filter_map(|p| Some((p.side_id.clone()?, p.user_id.clone()?)))
                                 .collect()
                         })

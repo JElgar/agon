@@ -237,7 +237,7 @@ impl Dao {
                 .expression_attribute_values(":tid", s(tournament_id))
                 .expression_attribute_values(
                     ":tr",
-                    serde_dynamo::to_attribute_value(&TournamentRoundInfo { round, slot: 0 })?,
+                    serde_dynamo::to_attribute_value(TournamentRoundInfo { round, slot: 0 })?,
                 )
                 .expression_attribute_values(":g1pk", s(format!("TMATCHES#{tournament_id}")))
                 .expression_attribute_values(":g1sk", s(format!("{round:010}#{match_id}")));

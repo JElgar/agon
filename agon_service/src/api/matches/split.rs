@@ -279,7 +279,6 @@ pub(super) async fn split_match(
                 None => p.side_id.clone(),
             };
             let mut player = p.clone();
-            player.player_id = new_id();
             player.side_id = side_id.and_then(|id| side_id_map.get(&id).cloned());
             player
         })

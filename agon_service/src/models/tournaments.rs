@@ -212,7 +212,13 @@ pub(crate) struct AssignTournamentEntrySquadInput {
 /// never denormalized onto the tournament or entry records.
 #[derive(Object)]
 pub(crate) struct TournamentStandingsRow {
+    /// A team id, or for a rotating tournament the player's user id. A guest
+    /// (no account) has no user id, so it's their match player id, which a
+    /// split keeps the same in every round.
     pub(crate) entrant_id: String,
+    /// Set only for a guest in a rotating tournament: the name they were added
+    /// under, since there's no account to look it up from.
+    pub(crate) display_name: Option<String>,
     pub(crate) played: u32,
     pub(crate) won: u32,
     pub(crate) drawn: u32,

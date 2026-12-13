@@ -518,3 +518,98 @@ async fn splitting_a_series_match_shows_the_tournament_in_the_series() {
         "other occurrences are untouched"
     );
 }
+
+/// A guest (a player with no account) keeps the same id in every round of a
+/// tournament, so the standings give them one row, under their name, for all
+/// the rounds they played.
+#[tokio::test]
+async fn a_guest_keeps_one_id_and_one_standings_row_across_rounds() {
+    let (owner, owner_user) = new_user().await;
+    let (friend, friend_user) = new_user().await;
+    let owner_id = owner_user.profile.id.clone();
+    let friend_id = friend_user.profile.id.clone();
+    let mut input = match_between("Tuesday netball", &[&owner_id], &[&friend_id]);
+    input.match_type = models::MatchType::Netball;
+    let created = matches_post(&owner, input).await.expect("create match");
+    accept_match_invitation(&friend, &created.id).await;
+    let side_a = side_id_for_user(&created, &owner_id);
+    let side_b = side_id_for_user(&created, &friend_id);
+
+    let mut update = models::UpdateMatchInput::new();
+    let mut guest = models::AddMatchPlayerInput::new();
+    guest.display_name = Some("Dave".to_string());
+    guest.side_id = Some(side_a.clone());
+    update.added_players = Some(vec![guest]);
+    matches_match_id_patch(&owner, &created.id, update)
+        .await
+        .expect("add guest");
+    let round1 = get(&owner, &created.id).await;
+    let guest_id = guest_player_id(&round1, "Dave");
+
+    // Round 1: owner and Dave beat the friend. Round 2: Dave switches sides
+    // and the friend's side wins.
+    score_goals(&owner, &round1.id, 0, &[(&side_a, 2), (&side_b, 1)]).await;
+    let guest_move = models::SetPlayerSideInput {
+        player_id: guest_id.clone(),
+        side_id: Some(side_b.clone()),
+    };
+    let round2 = matches_match_id_split_post(
+        &owner,
+        &round1.id,
+        models::SplitMatchInput::new(vec![guest_move]),
+    )
+    .await
+    .expect("split");
+    assert_eq!(guest_player_id(&round2, "Dave"), guest_id);
+    let new_b = side_id_for_user(&round2, &friend_id);
+    let new_a = side_id_for_user(&round2, &owner_id);
+    assert_eq!(
+        round2
+            .players
+            .iter()
+            .find(|p| match &*p.member {
+                models::Member::External(e) => e.id == guest_id,
+                _ => false,
+            })
+            .and_then(|p| p.side_id.clone()),
+        Some(new_b.clone())
+    );
+    score_goals(&owner, &round2.id, 0, &[(&new_a, 1), (&new_b, 2)]).await;
+    finish(&owner, &round2.id).await;
+
+    let tournament_id = round2
+        .tournament
+        .as_ref()
+        .expect("in tournament")
+        .tournament_id
+        .clone();
+    let rows = tournaments_tournament_id_standings_get(&owner, &tournament_id)
+        .await
+        .expect("get standings")
+        .rows;
+    assert_eq!(rows.len(), 3);
+    let dave = rows
+        .iter()
+        .find(|r| r.entrant_id == guest_id)
+        .expect("a row for the guest");
+    assert_eq!(dave.display_name.as_deref(), Some("Dave"));
+    // Dave won round 1 with the owner, then won round 2 with the friend.
+    assert_eq!((dave.played, dave.won, dave.lost), (2, 2, 0));
+    let owner_row = rows
+        .iter()
+        .find(|r| r.entrant_id == owner_id)
+        .expect("owner row");
+    assert_eq!(owner_row.display_name, None);
+    assert_eq!((owner_row.played, owner_row.won, owner_row.lost), (2, 1, 1));
+}
+
+fn guest_player_id(match_: &models::Match, name: &str) -> String {
+    match_
+        .players
+        .iter()
+        .find_map(|p| match &*p.member {
+            models::Member::External(e) if e.display_name == name => Some(e.id.clone()),
+            _ => None,
+        })
+        .expect("guest on the roster")
+}

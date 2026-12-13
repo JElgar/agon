@@ -384,6 +384,8 @@ impl TournamentsApi {
         let rotating = tournament.format == dao::records::TournamentFormatRecord::Rotating;
 
         let mut rows: HashMap<String, TournamentStandingsRow> = HashMap::new();
+        // Guests in a rotating tournament, by match player id.
+        let mut guest_names: HashMap<String, String> = HashMap::new();
         let mut cursor: Option<String> = None;
         loop {
             let page = dao
@@ -406,7 +408,19 @@ impl TournamentsApi {
                             agg.players
                                 .iter()
                                 .filter(|p| p.has_joined())
-                                .filter_map(|p| Some((p.side_id.clone()?, p.user_id.clone()?)))
+                                .filter_map(|p| {
+                                    let key = match &p.user_id {
+                                        Some(user_id) => user_id.clone(),
+                                        None => {
+                                            guest_names.insert(
+                                                p.player_id.clone(),
+                                                p.display_name.clone().unwrap_or_default(),
+                                            );
+                                            p.player_id.clone()
+                                        }
+                                    };
+                                    Some((p.side_id.clone()?, key))
+                                })
                                 .collect()
                         })
                         .unwrap_or_default()
@@ -420,6 +434,7 @@ impl TournamentsApi {
                     rows.entry(team_id.clone())
                         .or_insert(TournamentStandingsRow {
                             entrant_id: team_id.clone(),
+                            display_name: guest_names.get(team_id).cloned(),
                             played: 0,
                             won: 0,
                             drawn: 0,

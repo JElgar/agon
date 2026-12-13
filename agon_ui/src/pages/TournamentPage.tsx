@@ -430,11 +430,15 @@ function entrantNames(matches: TournamentMatchSummary[]): Map<string, string> {
 /** A rotating tournament's table: one row per player, since the sides
  *  change every round. Ranked by wins. */
 function PlayerStandings({ rows }: { rows: TournamentStandingsRow[] }) {
+  // A guest has no account to look up: the server sends their name.
   const names = useEntrantDisplays(
-    rows.map((r) => r.entrant_id),
+    rows.filter((r) => !r.display_name).map((r) => r.entrant_id),
     'players',
   )
-  const ranked = rows.map((r) => ({ ...r, name: names.get(r.entrant_id)?.name ?? r.entrant_id }))
+  const ranked = rows.map((r) => ({
+    ...r,
+    name: r.display_name ?? names.get(r.entrant_id)?.name ?? r.entrant_id,
+  }))
   return (
     <StandingsTable
       rows={ranked}

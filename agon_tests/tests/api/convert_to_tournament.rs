@@ -17,13 +17,13 @@ use openapi::apis::default_api::*;
 use openapi::models;
 use std::collections::{BTreeSet, HashMap};
 
-struct Four {
+struct FourPlayerMatch {
     owner: Configuration,
     ids: [String; 4],
     match_: models::Match,
 }
 
-impl Four {
+impl FourPlayerMatch {
     /// The owner and `p1` on side "a", `p2` and `p3` on side "b", everyone
     /// joined, and the owner's configs kept for scoring. Index into `ids` for
     /// who is who.
@@ -162,7 +162,7 @@ async fn standings(
 /// standings count wins per player.
 #[tokio::test]
 async fn convert_twice_builds_a_three_round_tournament_with_wins_per_player() {
-    let t = Four::start().await;
+    let t = FourPlayerMatch::start().await;
     let [owner, p1, p2, p3] = &t.ids;
 
     // Round 1: owner + p1 beat p2 + p3, 2-1.
@@ -279,7 +279,7 @@ async fn convert_twice_builds_a_three_round_tournament_with_wins_per_player() {
 /// final teams.
 #[tokio::test]
 async fn changing_teams_mid_round_without_converting_credits_the_final_teams() {
-    let t = Four::start().await;
+    let t = FourPlayerMatch::start().await;
     let [owner, p1, p2, p3] = &t.ids;
 
     // Round 1: owner + p1 beat p2 + p3.
@@ -335,7 +335,7 @@ async fn changing_teams_mid_round_without_converting_credits_the_final_teams() {
 /// A match that hasn't started has nothing to end, so it can't be converted.
 #[tokio::test]
 async fn convert_is_refused_before_the_match_starts() {
-    let t = Four::start().await;
+    let t = FourPlayerMatch::start().await;
     let side_b = side_id_for_user(&t.match_, &t.ids[2]);
 
     let res = matches_match_id_convert_to_tournament_post(
@@ -414,7 +414,7 @@ async fn converting_a_series_match_shows_the_tournament_in_the_series() {
     let series_id = created.series.id.clone();
     let first_id = created.first_match_id.clone();
 
-    // Four players join the first occurrence, two a side.
+    // FourPlayerMatch players join the first occurrence, two a side.
     let mut users = Vec::new();
     for _ in 0..4 {
         users.push(new_user().await.1.profile.id);
@@ -740,7 +740,7 @@ async fn a_direct_round_can_bring_in_new_players_and_let_others_sit_out() {
 /// bringing someone new in is refused.
 #[tokio::test]
 async fn converting_cannot_add_a_player_who_is_not_on_the_match() {
-    let t = Four::start().await;
+    let t = FourPlayerMatch::start().await;
     let side_a = side_id_for_user(&t.match_, &t.ids[0]);
     score_goals(&t.owner, &t.match_.id, 0, &[(&side_a, 1)]).await;
     let mut a = models::SetPlayerSideInput::new("not-a-player-on-this-match".to_string());

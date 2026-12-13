@@ -146,6 +146,28 @@ impl Dao {
         }
     }
 
+    /// The round number for the next match added to a tournament: one past
+    /// the highest round any of its matches has, or 0 when it has none.
+    #[tracing::instrument(skip(self))]
+    pub async fn next_tournament_round(&self, tournament_id: &str) -> DaoResult<u32> {
+        let mut next = 0;
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = self
+                .list_tournament_matches(tournament_id, cursor.as_deref(), 50)
+                .await?;
+            for m in &page.items {
+                if let Some(r) = m.tournament_round {
+                    next = next.max(r.round + 1);
+                }
+            }
+            match page.next_cursor {
+                Some(c) => cursor = Some(c),
+                None => return Ok(next),
+            }
+        }
+    }
+
     /// Ends an in-progress match as one round of a tournament: marks it
     /// `completed` with `score` confirmed outright, drops any open pending
     /// submission, and — when `attach` is `Some((tournament_id, round))` —

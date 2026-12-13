@@ -10,7 +10,8 @@ pub(crate) enum TournamentFormat {
     Knockout,
     League,
     /// Rounds between the same players with the sides reshuffled each round.
-    /// Only ever created by `POST /matches/{id}/split`, never directly.
+    /// No entries or fixtures: it starts in progress and each round is added
+    /// as a match, or by splitting a live match (`POST /matches/{id}/split`).
     Rotating,
 }
 

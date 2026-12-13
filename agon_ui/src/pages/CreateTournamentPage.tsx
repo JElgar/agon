@@ -26,6 +26,7 @@ type TournamentSeeding = components['schemas']['TournamentSeeding']
 const FORMAT_OPTIONS: { value: TournamentFormat; label: string }[] = [
   { value: 'knockout', label: 'Knockout' },
   { value: 'league', label: 'League' },
+  { value: 'rotating', label: 'Rotating' },
 ]
 
 const ENTRY_AUDIENCE_OPTIONS: { value: TournamentEntryAudience; label: string }[] = [
@@ -84,11 +85,14 @@ export function CreateTournamentPage() {
   const [roundRobinTimes, setRoundRobinTimes] = useState('1')
 
   const isLeague = format === 'league'
+  // No entries, squads or fixtures: it starts straight away and each round is a
+  // match, with the teams picked fresh every time.
+  const isRotating = format === 'rotating'
 
   // A teamless tournament only supports random seeding + manual squad
   // assignment — enforce that in the form rather than letting the user
   // pick an unsupported combination and find out from a 400.
-  const isTeamless = entryAudience === 'players'
+  const isTeamless = entryAudience === 'players' && !isRotating
 
   const timeError = !startsAt
     ? null
@@ -101,7 +105,7 @@ export function CreateTournamentPage() {
     name.trim() !== '' &&
     !!startsAt &&
     !timeError &&
-    Number(minTeams) >= 2 &&
+    (isRotating || Number(minTeams) >= 2) &&
     (!isTeamless || squadSize.trim() !== '') &&
     (!isLeague || generationMode !== 'round_robin' || Number(roundRobinTimes) >= 1)
 
@@ -113,11 +117,11 @@ export function CreateTournamentPage() {
         description: '',
         format,
         match_format: matchFormat ?? undefined,
-        entry_audience: entryAudience,
+        entry_audience: isRotating ? 'players' : entryAudience,
         team_formation: isTeamless ? 'manual' : undefined,
         squad_size: isTeamless ? Number(squadSize) : undefined,
-        min_teams: Number(minTeams),
-        max_teams: maxTeams.trim() ? Number(maxTeams) : undefined,
+        min_teams: isRotating ? 2 : Number(minTeams),
+        max_teams: !isRotating && maxTeams.trim() ? Number(maxTeams) : undefined,
         location: location?.text.trim() ? { ...location, text: location.text.trim() } : undefined,
         first_round_starts_at: new Date(startsAt).toISOString(),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -182,6 +186,16 @@ export function CreateTournamentPage() {
         <Segmented label="Format" options={FORMAT_OPTIONS} value={format} onChange={setFormat} />
       </FormSection>
 
+      {isRotating && (
+        <div className={CARD}>
+          <p className="text-sm text-muted-foreground">
+            Players, not teams. It starts straight away, and you add each round as a match,
+            picking who plays on which side every time. The table counts wins per player.
+          </p>
+        </div>
+      )}
+
+      {!isRotating && (
       <FormSection title="Who enters">
         <Segmented
           label="Who enters"
@@ -210,6 +224,9 @@ export function CreateTournamentPage() {
         )}
       </FormSection>
 
+      )}
+
+      {!isRotating && (
       <FormSection title={isTeamless ? 'Squads' : 'Teams'}>
         <div className="grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1.5">
@@ -235,7 +252,9 @@ export function CreateTournamentPage() {
         </div>
       </FormSection>
 
-      {!isTeamless && (
+      )}
+
+      {!isTeamless && !isRotating && (
         <FormSection title="Seeding">
           <Segmented label="Seeding" options={SEEDING_OPTIONS} value={seeding} onChange={setSeeding} />
         </FormSection>

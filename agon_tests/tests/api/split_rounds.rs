@@ -613,3 +613,55 @@ fn guest_player_id(match_: &models::Match, name: &str) -> String {
         })
         .expect("guest on the roster")
 }
+
+/// A rotating tournament can be created up front, and every match created
+/// into it becomes the next round with its own sides, so players change teams
+/// from one round to the next without any split.
+#[tokio::test]
+async fn a_rotating_tournament_can_be_created_directly_and_rounds_added() {
+    let (owner, owner_user) = new_user().await;
+    let (_, u1) = new_user().await;
+    let (_, u2) = new_user().await;
+    let ids = [
+        owner_user.profile.id.clone(),
+        u1.profile.id.clone(),
+        u2.profile.id.clone(),
+    ];
+
+    let mut input = models::CreateTournamentInput::new(
+        models::MatchType::Netball,
+        "Thursday rotation".to_string(),
+        String::new(),
+        models::TournamentFormat::Rotating,
+        models::TournamentEntryAudience::Players,
+        2,
+        crate::support::matches::iso_offset_hours(24),
+        "Europe/London".to_string(),
+        models::TournamentSeeding::Random,
+    );
+    input.max_teams = None;
+    let tournament = tournaments_post(&owner, input)
+        .await
+        .expect("create rotating tournament");
+    assert_eq!(tournament.status, "in_progress");
+
+    let mut rounds = Vec::new();
+    for (a, b) in [([&ids[0], &ids[1]], [&ids[2]]), ([&ids[0], &ids[2]], [&ids[1]])] {
+        let mut m = match_between("Round", &a.map(|s| s.as_str()), &b.map(|s| s.as_str()));
+        m.match_type = models::MatchType::Netball;
+        m.tournament_id = Some(tournament.id.clone());
+        let created = matches_post(&owner, m).await.expect("create round");
+        rounds.push(created);
+    }
+    for (i, r) in rounds.iter().enumerate() {
+        let info = r.tournament.as_ref().expect("in the tournament");
+        assert_eq!(info.tournament_id, tournament.id);
+        assert_eq!(info.round, i as i32);
+    }
+
+    let mut team_side = match_between("Bad", &[&ids[0]], &[&ids[1]]);
+    team_side.match_type = models::MatchType::Netball;
+    team_side.tournament_id = Some(tournament.id.clone());
+    team_side.sides[0].team_id = Some("someteam".to_string());
+    assert!(matches_post(&owner, team_side).await.is_err());
+}

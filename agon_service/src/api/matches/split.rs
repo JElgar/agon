@@ -153,24 +153,11 @@ pub(super) async fn split_match(
     // The tournament this round belongs to, and the next round's number.
     let (tournament_id, new_round, created_tournament) = match &existing_tournament {
         Some(t) => {
-            let mut max_round = 0;
-            let mut cursor: Option<String> = None;
-            loop {
-                let page = dao
-                    .list_tournament_matches(&t.id, cursor.as_deref(), 50)
-                    .await
-                    .map_err(dao_internal)?;
-                for m in &page.items {
-                    if let Some(r) = m.tournament_round {
-                        max_round = max_round.max(r.round);
-                    }
-                }
-                match page.next_cursor {
-                    Some(c) => cursor = Some(c),
-                    None => break,
-                }
-            }
-            (t.id.clone(), max_round + 1, None)
+            let round = dao
+                .next_tournament_round(&t.id)
+                .await
+                .map_err(dao_internal)?;
+            (t.id.clone(), round, None)
         }
         None => {
             let mut authority = agg.match_.authority.clone();

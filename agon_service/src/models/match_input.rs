@@ -177,14 +177,16 @@ pub(crate) struct CreateMatchInput {
     /// anyone is seen doing it.
     pub(crate) ranked: Option<bool>,
     /// Adds this match to an existing tournament — manual-generation
-    /// leagues only (see `TournamentGenerationRecord`'s doc comment); a
-    /// knockout or auto-generated league tournament's matches are only ever
-    /// created by `start_tournament`. The tournament must be
-    /// `"in_progress"`, and the caller must be its owner/admin. Each side's
-    /// `team_id` (or `tournament_squad`, for a teamless tournament) must
-    /// reference one of the tournament's accepted entrants. The resulting
-    /// match carries no `tournament_round` — manually-added matches aren't
-    /// part of a round/bracket structure.
+    /// leagues, or a rotating tournament; a knockout or auto-generated
+    /// league tournament's matches are only ever created by
+    /// `start_tournament`. The tournament must be `"in_progress"`, and the
+    /// caller must be its owner/admin. In a league, each side's `team_id`
+    /// (or `tournament_squad`, for a teamless tournament) must reference one
+    /// of the tournament's accepted entrants, and the match carries no
+    /// `tournament_round` — manually-added matches aren't part of a
+    /// round/bracket structure. In a rotating tournament the sides are
+    /// ad-hoc (no team or squad) and the match becomes the next numbered
+    /// round.
     pub(crate) tournament_id: Option<String>,
 }
 

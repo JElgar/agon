@@ -11,6 +11,7 @@ import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { CARD, FormSection } from '@/components/agon/logmatch/parts'
 import { MAX_START_HOURS_IN_PAST, isTooFarInPast } from '@/lib/datetime'
 import { sideDisplayName } from '@/lib/members'
+import { SIDE_COLOURS, colourFromName } from '@/lib/sideColours'
 import { sportLabel } from '@/lib/sports'
 import {
   groupMatchesByRound,
@@ -215,12 +216,109 @@ export function TournamentPage() {
         </FormSection>
       )}
 
+      {started && isRotating && tournament.status === 'in_progress' && (
+        <AddRoundSection tournament={tournament} roundCount={matches.length} />
+      )}
+
       {started &&
         tournament.format === 'league' &&
         (tournament.generation as TournamentGenerationInput | undefined)?.type === 'Manual' && (
         <AddTournamentMatchSection tournament={tournament} entries={entriesQuery.data ?? []} />
       )}
     </div>
+  )
+}
+
+/**
+ * A rotating tournament has no fixtures, so each round is added as a match
+ * (`POST /matches` with `tournament_id`): two ad-hoc sides, named and
+ * coloured fresh each time. It opens the new match, where the players are
+ * put on each side. Splitting a live match from its roster editor adds a
+ * round too, with the players already placed.
+ */
+function AddRoundSection({
+  tournament,
+  roundCount,
+}: {
+  tournament: Tournament
+  roundCount: number
+}) {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [startsAt, setStartsAt] = useState('')
+  const [sideA, setSideA] = useState('Blues')
+  const [sideB, setSideB] = useState('Reds')
+  const timeError =
+    startsAt && isTooFarInPast(startsAt)
+      ? `A match can't start more than ${MAX_START_HOURS_IN_PAST} hours in the past`
+      : null
+  const canSave = !!startsAt && !timeError && sideA.trim() !== '' && sideB.trim() !== '' && sideA !== sideB
+
+  const mutation = useMutation({
+    mutationFn: async () => {
+      const body: CreateMatchInput = {
+        tournament_id: tournament.id,
+        match_type: tournament.match_type,
+        name: tournament.name,
+        description: '',
+        starts_at: new Date(startsAt).toISOString(),
+        format: tournament.match_format,
+        sides: [
+          { client_id: 'a', name: sideA.trim(), colour: colourFromName(sideA) ?? SIDE_COLOURS[0].hex },
+          { client_id: 'b', name: sideB.trim(), colour: colourFromName(sideB) ?? SIDE_COLOURS[1].hex },
+        ],
+        invites: [],
+      }
+      const { data, error } = await fetchClient.POST('/matches', { body })
+      if (error || !data)
+        throw new Error(typeof error === 'string' ? error : 'Could not add this round')
+      return data
+    },
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ['tournament', tournament.id, 'matches'] })
+      navigate(`/matches/${created.id}`)
+    },
+  })
+
+  return (
+    <FormSection
+      title="Add round"
+      aside={
+        !open ? (
+          <button className="flex items-center gap-1 underline" onClick={() => setOpen(true)}>
+            <Plus className="size-3.5" /> Add
+          </button>
+        ) : undefined
+      }
+    >
+      {open && (
+        <div className={CARD}>
+          <p className="text-xs text-muted-foreground">
+            Round {roundCount + 1}. You'll put the players on each side on the next screen.
+          </p>
+          <div className="flex flex-col gap-1.5">
+            <Label>Starts</Label>
+            <DateTimePicker value={startsAt} onChange={setStartsAt} />
+            {timeError && <p className="text-xs text-destructive">{timeError}</p>}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="round-side-a">Side A</Label>
+              <Input id="round-side-a" value={sideA} onChange={(e) => setSideA(e.target.value)} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="round-side-b">Side B</Label>
+              <Input id="round-side-b" value={sideB} onChange={(e) => setSideB(e.target.value)} />
+            </div>
+          </div>
+          {mutation.isError && <p className="text-sm text-destructive">{mutation.error.message}</p>}
+          <Button disabled={!canSave || mutation.isPending} onClick={() => mutation.mutate()}>
+            {mutation.isPending ? 'Adding…' : 'Add round'}
+          </Button>
+        </div>
+      )}
+    </FormSection>
   )
 }
 

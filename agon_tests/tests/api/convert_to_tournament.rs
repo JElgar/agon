@@ -3,7 +3,7 @@
 //! converting.
 //!
 //! Every test plays netball, a live-scored sport, so each round's score is
-//! whatever the goals recorded on it add up to — the same source the split
+//! whatever the goals recorded on it add up to — the same source the conversion
 //! endpoint reads when it ends a round.
 
 use crate::support::assertions::{assert_status, assert_status_with_content};

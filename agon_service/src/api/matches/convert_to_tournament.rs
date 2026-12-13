@@ -1,17 +1,12 @@
+use super::{scoring, write};
 use crate::access::require_uid;
 use crate::assets::Assets;
 use crate::auth::JwtClaims;
-use crate::hydrate::{hydrate_match, tournaments_for_matches};
-use crate::mapping::{
-    dao_internal, is_live_scored_sport, match_from_records, match_player_role_from_record,
-    match_score_from_record, score_side_ids, score_to_record, tournament_from_record,
-};
-use crate::match_rules::submitted_winner;
-use crate::media::sign_match_headers;
+use crate::mapping::{dao_internal, tournament_from_record};
 use crate::models::{ConvertMatchToTournamentInput, Match, Tournament};
 use crate::permissions::caller_match_authority_role;
 use crate::util::{new_id, now_iso};
-use agon_services_core::dao;
+use agon_services_core::dao::{self, match_ops::MatchAggregate};
 use poem::http::StatusCode;
 use poem::{Error, Result};
 use poem_openapi::ApiResponse;
@@ -96,8 +91,6 @@ pub(super) async fn convert_match_to_tournament(
         None => None,
     };
 
-    let side_ids: std::collections::HashSet<&str> =
-        agg.sides.iter().map(|s| s.side_id.as_str()).collect();
     for a in &input.side_assignments {
         if !agg.players.iter().any(|p| p.player_id == a.player_id) {
             return Ok(ConvertMatchToTournamentResponse::ValidationError(
@@ -105,7 +98,7 @@ pub(super) async fn convert_match_to_tournament(
             ));
         }
         if let Some(side_id) = &a.side_id
-            && !side_ids.contains(side_id.as_str())
+            && !agg.match_.sides.contains_key(side_id)
         {
             return Ok(ConvertMatchToTournamentResponse::ValidationError(
                 PlainText(format!("side `{side_id}` is not part of this match")),
@@ -113,42 +106,26 @@ pub(super) async fn convert_match_to_tournament(
         }
     }
 
-    // The round's result: the caller's, or what live scoring adds up to.
-    let (score_record, winner_side_id) = match &input.score {
-        Some(score) => {
-            if score_side_ids(score)
-                .iter()
-                .any(|sid| !side_ids.contains(sid))
-            {
-                return Ok(ConvertMatchToTournamentResponse::ValidationError(
-                    PlainText("score references a side that is not part of this match".into()),
-                ));
-            }
-            let ids: Vec<String> = agg.sides.iter().map(|s| s.side_id.clone()).collect();
-            (
-                score_to_record(score),
-                submitted_winner(score, &ids, input.winner_side_id.clone()),
-            )
-        }
+    // Conversion explicitly accepts a supplied result even when live detail exists.
+    let score = match input.score {
+        Some(score) => score,
         None => {
-            let live = if is_live_scored_sport(&agg.match_.match_type) {
-                dao.get_match_score(&match_id, &agg.match_.match_type)
-                    .await
-                    .map_err(dao_internal)?
-            } else {
-                None
-            };
-            let Some(record) = live else {
+            let Some(score) = scoring::live_score(dao, &agg).await? else {
                 return Ok(ConvertMatchToTournamentResponse::ValidationError(
                     PlainText(
                         "this match has no score yet, so it can't be ended as a round".into(),
                     ),
                 ));
             };
-            let derived = match_score_from_record(&record);
-            let ids: Vec<String> = agg.sides.iter().map(|s| s.side_id.clone()).collect();
-            let winner = submitted_winner(&derived, &ids, input.winner_side_id.clone());
-            (score_to_record(&derived), winner)
+            score
+        }
+    };
+    let result = match scoring::match_result(&agg, &score, input.winner_side_id) {
+        Ok(result) => result,
+        Err(msg) => {
+            return Ok(ConvertMatchToTournamentResponse::ValidationError(
+                PlainText(msg),
+            ));
         }
     };
 
@@ -161,8 +138,7 @@ pub(super) async fn convert_match_to_tournament(
 
     // The next round: a copy of this match with a fresh result, its own
     // sides and the same joined players, some of them on new sides.
-    let new_match_id = new_id();
-    let copy = agg.duplicate(new_match_id.clone(), now.clone(), now.clone());
+    let copy = agg.duplicate(new_id(), now.clone(), now);
     let mut next = copy.match_;
     next.status = "in_progress".to_string();
 
@@ -186,10 +162,7 @@ pub(super) async fn convert_match_to_tournament(
 
     let conversion = dao::tournament_ops::RoundConversion {
         source: &agg.match_,
-        score: dao::records::ConfirmedScoreRecord {
-            score: score_record,
-            winner_side_id,
-        },
+        score: result,
         added_by: &uid,
     };
     match dao
@@ -203,13 +176,8 @@ pub(super) async fn convert_match_to_tournament(
         Err(e) => return Err(dao_internal(e)),
     }
 
-    let tournaments = tournaments_for_matches(dao, [&next]).await?;
-    let mut sides: Vec<dao::records::MatchSideRecord> = next.sides.values().cloned().collect();
-    sides.sort_by(|a, b| a.side_id.cmp(&b.side_id));
-    let mut m = match_from_records(&next, &sides, &next_players, false, &tournaments);
-    m.viewer_role = caller_match_authority_role(&next, &uid).map(match_player_role_from_record);
-    sign_match_headers(assets, &mut m);
-    let m = hydrate_match(dao, m).await?;
+    let next = MatchAggregate::from_records(next, next_players);
+    let m = write::response(dao, assets, &uid, &next, false).await?;
     Ok(ConvertMatchToTournamentResponse::Match(Json(m)))
 }
 

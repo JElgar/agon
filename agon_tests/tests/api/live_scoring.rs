@@ -214,3 +214,49 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
     );
     assert!(matches!(overridden.status, models::MatchStatus::Completed));
 }
+
+#[tokio::test]
+async fn paired_watch_can_finish_from_live_goals_but_cannot_edit_the_match() {
+    let (owner, _) = new_user().await;
+    let (_, invitee) = new_user().await;
+    let m = matches_post(&owner, netball_match_input(&invitee.profile.id))
+        .await
+        .expect("create match");
+    let side = &m.sides[0].id;
+    append_live_events_raw(&owner, &m.id, 0, vec![netball_goal_event_json(side, false)]).await;
+
+    // Only a device can finish without explicitly submitting the score.
+    assert_status_with_content(
+        matches_match_id_finish_post(&owner, &m.id).await,
+        reqwest::StatusCode::BAD_REQUEST,
+        "a completed match needs a score",
+    );
+
+    let code = uuid::Uuid::new_v4().simple().to_string();
+    devices_pairing_codes_code_confirm_post(&owner, &code)
+        .await
+        .expect("confirm pairing");
+    let token = devices_pair_post(&owner, models::PairDeviceInput::new(code))
+        .await
+        .expect("pair watch");
+    let mut watch = owner.clone();
+    watch.bearer_access_token = Some(token.access_token);
+    let mut edit = models::UpdateMatchInput::new();
+    edit.status = Some(models::MatchStatus::Completed);
+    edit.name = Some("Renamed".into());
+    assert_status_with_content(
+        matches_match_id_patch(&watch, &m.id, edit).await,
+        reqwest::StatusCode::FORBIDDEN,
+        "a paired device can only finish a match",
+    );
+
+    let finished = matches_match_id_finish_post(&watch, &m.id)
+        .await
+        .expect("finish from live goals");
+    assert_eq!(finished.name, m.name);
+    assert_eq!(finished.status, models::MatchStatus::Completed);
+    assert_eq!(
+        finished.confirmed_score.unwrap().winner_side_id.as_ref(),
+        Some(side)
+    );
+}

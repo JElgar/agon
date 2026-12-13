@@ -3,7 +3,13 @@
 
 mod convert_to_tournament;
 mod create;
+mod ranked;
+mod roster;
+mod scoring;
+mod tournament;
 mod update;
+mod validation;
+mod write;
 
 use crate::access::{AuthSchema, DeviceTouchCache, require_uid_scoped};
 use crate::assets::Assets;

@@ -2,15 +2,14 @@
 //! (`POST /matches/{id}/convert-to-tournament`), and moving players between sides without
 //! converting.
 //!
-//! Every test plays netball, a live-scored sport, so each round's score is
-//! whatever the goals recorded on it add up to — the same source the conversion
-//! endpoint reads when it ends a round.
+//! Netball rounds default to the score derived from recorded goals unless
+//! the organiser supplies the result at conversion.
 
 use crate::support::assertions::{assert_status, assert_status_with_content};
 use crate::support::auth::new_user;
 use crate::support::live::{append_live_events_raw, netball_goal_event_json};
 use crate::support::matches::{
-    accept_match_invitation, match_between, player_id_for_user, side_id_for_user,
+    accept_match_invitation, match_between, player_id_for_user, side_id_for_user, simple_score,
 };
 use openapi::apis::configuration::Configuration;
 use openapi::apis::default_api::*;
@@ -330,6 +329,36 @@ async fn changing_teams_mid_round_without_converting_credits_the_final_teams() {
     assert_eq!(table[p1.as_str()], (2, 1, 0, 1, 1));
     assert_eq!(table[p2.as_str()], (2, 1, 0, 1, 1));
     assert_eq!(table[p3.as_str()], (2, 1, 0, 1, 1));
+}
+
+#[tokio::test]
+async fn conversion_validates_a_supplied_score_and_prefers_it_over_live_goals() {
+    let t = FourPlayerMatch::start().await;
+    let a = side_id_for_user(&t.match_, &t.ids[0]);
+    let b = side_id_for_user(&t.match_, &t.ids[2]);
+    score_goals(&t.owner, &t.match_.id, 0, &[(&a, 1)]).await;
+
+    let mut invalid = models::ConvertMatchToTournamentInput::new(vec![]);
+    invalid.score = Some(Box::new(simple_score(&a, "unknown", 0, 2)));
+    assert_status_with_content(
+        matches_match_id_convert_to_tournament_post(&t.owner, &t.match_.id, invalid).await,
+        reqwest::StatusCode::BAD_REQUEST,
+        "score references a side that is not part of this match",
+    );
+
+    // Conversion can settle a different result directly. The score decides
+    // the winner even if the supplied winner agrees with the live goals.
+    let mut input = models::ConvertMatchToTournamentInput::new(vec![]);
+    let score = simple_score(&a, &b, 0, 2);
+    input.score = Some(Box::new(score.clone()));
+    input.winner_side_id = Some(a);
+    let next = matches_match_id_convert_to_tournament_post(&t.owner, &t.match_.id, input)
+        .await
+        .expect("convert with a supplied result");
+    assert!(next.confirmed_score.is_none());
+    let result = get(&t.owner, &t.match_.id).await.confirmed_score.unwrap();
+    assert_eq!(*result.score, score);
+    assert_eq!(result.winner_side_id, Some(b));
 }
 
 /// A match that hasn't started has nothing to end, so it can't be converted.
@@ -856,11 +885,13 @@ async fn the_pool_includes_guests_who_keep_their_id_in_rounds() {
     stranger.player_id = Some("not-a-guest".to_string());
     let mut update = models::UpdateMatchInput::new();
     update.added_players = Some(vec![stranger]);
-    assert!(
-        matches_match_id_patch(&owner, &round.id, update)
-            .await
-            .is_err()
+    update.name = Some("Should not be saved".into());
+    assert_status_with_content(
+        matches_match_id_patch(&owner, &round.id, update).await,
+        reqwest::StatusCode::BAD_REQUEST,
+        "is not a guest of this match's tournament",
     );
+    assert_eq!(get(&owner, &round.id).await.name, round.name);
 }
 
 /// Converting a match seeds the pool from its joined players, guests included.

@@ -119,6 +119,16 @@ pub struct MatchAggregate {
 }
 
 impl MatchAggregate {
+    /// Keep newly created matches and rounds in the same side order as reads.
+    pub fn from_records(match_: MatchRecord, players: Vec<MatchPlayerRecord>) -> Self {
+        let sides = sorted_sides(&match_.sides);
+        Self {
+            match_,
+            sides,
+            players,
+        }
+    }
+
     /// See [`effective_max_players`].
     pub fn effective_max_players(&self) -> Option<u32> {
         effective_max_players(&self.sides)
@@ -366,13 +376,7 @@ impl Dao {
         let players: Vec<MatchPlayerRecord> = self
             .query_match_collection(match_id, &Sk::player_prefix())
             .await?;
-        let sides = sorted_sides(&match_.sides);
-
-        Ok(Some(MatchAggregate {
-            match_,
-            sides,
-            players,
-        }))
+        Ok(Some(MatchAggregate::from_records(match_, players)))
     }
 
     /// Fetch many matches' meta items by id in one round-trip, keyed by id.

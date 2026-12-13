@@ -330,10 +330,10 @@ pub(crate) struct SetSideJoinSettingsInput {
     pub(crate) team_join_enabled: bool,
 }
 
-/// Starts (or extends) a rotating tournament by ending the current match
+/// Converts a match to a round of a rotating tournament (or extends one) by ending the current match
 /// as one round and opening the next with different sides.
 #[derive(Object)]
-pub(crate) struct SplitMatchInput {
+pub(crate) struct ConvertMatchToTournamentInput {
     /// Who plays on which side in the next round. Players not listed keep
     /// the side they have now, so only the players who change teams need to
     /// be sent. Side ids are this match's own; the next round's sides are

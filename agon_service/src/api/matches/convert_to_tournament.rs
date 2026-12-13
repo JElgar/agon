@@ -8,7 +8,7 @@ use crate::mapping::{
 };
 use crate::match_rules::submitted_winner;
 use crate::media::sign_match_headers;
-use crate::models::{Match, SplitMatchInput};
+use crate::models::{ConvertMatchToTournamentInput, Match};
 use crate::permissions::caller_match_authority_role;
 use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use tracing::info;
 
 #[derive(ApiResponse)]
-pub(super) enum SplitMatchResponse {
+pub(super) enum ConvertMatchToTournamentResponse {
     /// The next round's match.
     #[oai(status = 200)]
     Match(Json<Match>),
@@ -28,30 +28,30 @@ pub(super) enum SplitMatchResponse {
     #[oai(status = 400)]
     ValidationError(PlainText<String>),
 
-    /// Only a match's owner or an admin can split it.
+    /// Only a match's owner or an admin can convert it.
     #[oai(status = 403)]
     Forbidden(PlainText<String>),
 
     #[oai(status = 404)]
     NotFound(PlainText<String>),
 
-    /// The match stopped being in progress before the split went through.
+    /// The match stopped being in progress before the conversion went through.
     #[oai(status = 409)]
     Conflict(PlainText<String>),
 }
 
-pub(super) async fn split_match(
+pub(super) async fn convert_match_to_tournament(
     dao: &dao::Dao,
     assets: &Assets,
     jwt_data: JwtClaims,
     match_id: String,
-    input: SplitMatchInput,
-) -> Result<SplitMatchResponse> {
-    info!("Splitting match {match_id} into a new round");
+    input: ConvertMatchToTournamentInput,
+) -> Result<ConvertMatchToTournamentResponse> {
+    info!("Converting match {match_id} to a tournament round");
     let uid = require_uid(dao, &jwt_data).await?;
 
     let Some(agg) = dao.get_match(&match_id).await.map_err(dao_internal)? else {
-        return Ok(SplitMatchResponse::NotFound(PlainText(
+        return Ok(ConvertMatchToTournamentResponse::NotFound(PlainText(
             "match not found".into(),
         )));
     };
@@ -59,14 +59,14 @@ pub(super) async fn split_match(
         caller_match_authority_role(&agg.match_, &uid),
         Some(dao::records::MatchPlayerRole::Owner | dao::records::MatchPlayerRole::Admin)
     ) {
-        return Ok(SplitMatchResponse::Forbidden(PlainText(
-            "only a match owner or admin can split it into a new round".into(),
+        return Ok(ConvertMatchToTournamentResponse::Forbidden(PlainText(
+            "only a match owner or admin can convert it to a tournament".into(),
         )));
     }
     if agg.match_.status != "in_progress" {
-        return Ok(SplitMatchResponse::ValidationError(PlainText(
-            "only a match that's in progress can be split into a new round".into(),
-        )));
+        return Ok(ConvertMatchToTournamentResponse::ValidationError(
+            PlainText("only a match that's in progress can be converted to a tournament".into()),
+        ));
     }
 
     // A match already in a tournament can only continue a rotating one.
@@ -84,9 +84,12 @@ pub(super) async fn split_match(
                     Some(t)
                 }
                 _ => {
-                    return Ok(SplitMatchResponse::ValidationError(PlainText(
-                        "this match is part of a tournament that can't take another round".into(),
-                    )));
+                    return Ok(ConvertMatchToTournamentResponse::ValidationError(
+                        PlainText(
+                            "this match is part of a tournament that can't take another round"
+                                .into(),
+                        ),
+                    ));
                 }
             }
         }
@@ -97,17 +100,16 @@ pub(super) async fn split_match(
         agg.sides.iter().map(|s| s.side_id.as_str()).collect();
     for a in &input.side_assignments {
         if !agg.players.iter().any(|p| p.player_id == a.player_id) {
-            return Ok(SplitMatchResponse::ValidationError(PlainText(format!(
-                "player `{}` is not on this match",
-                a.player_id
-            ))));
+            return Ok(ConvertMatchToTournamentResponse::ValidationError(
+                PlainText(format!("player `{}` is not on this match", a.player_id)),
+            ));
         }
         if let Some(side_id) = &a.side_id
             && !side_ids.contains(side_id.as_str())
         {
-            return Ok(SplitMatchResponse::ValidationError(PlainText(format!(
-                "side `{side_id}` is not part of this match"
-            ))));
+            return Ok(ConvertMatchToTournamentResponse::ValidationError(
+                PlainText(format!("side `{side_id}` is not part of this match")),
+            ));
         }
     }
 
@@ -118,9 +120,9 @@ pub(super) async fn split_match(
                 .iter()
                 .any(|sid| !side_ids.contains(sid))
             {
-                return Ok(SplitMatchResponse::ValidationError(PlainText(
-                    "score references a side that is not part of this match".into(),
-                )));
+                return Ok(ConvertMatchToTournamentResponse::ValidationError(
+                    PlainText("score references a side that is not part of this match".into()),
+                ));
             }
             let ids: Vec<String> = agg.sides.iter().map(|s| s.side_id.clone()).collect();
             (
@@ -137,9 +139,11 @@ pub(super) async fn split_match(
                 None
             };
             let Some(record) = live else {
-                return Ok(SplitMatchResponse::ValidationError(PlainText(
-                    "this match has no score yet, so it can't be ended as a round".into(),
-                )));
+                return Ok(ConvertMatchToTournamentResponse::ValidationError(
+                    PlainText(
+                        "this match has no score yet, so it can't be ended as a round".into(),
+                    ),
+                ));
             };
             let derived = match_score_from_record(&record);
             let ids: Vec<String> = agg.sides.iter().map(|s| s.side_id.clone()).collect();
@@ -200,7 +204,9 @@ pub(super) async fn split_match(
             match dao.create_tournament(&tournament).await {
                 Ok(()) => {}
                 Err(dao::DaoError::Conflict(msg)) => {
-                    return Ok(SplitMatchResponse::ValidationError(PlainText(msg)));
+                    return Ok(ConvertMatchToTournamentResponse::ValidationError(
+                        PlainText(msg),
+                    ));
                 }
                 Err(e) => return Err(dao_internal(e)),
             }
@@ -274,13 +280,15 @@ pub(super) async fn split_match(
     match dao.create_match(&next, &next_players).await {
         Ok(()) => {}
         Err(dao::DaoError::Conflict(msg)) => {
-            return Ok(SplitMatchResponse::ValidationError(PlainText(msg)));
+            return Ok(ConvertMatchToTournamentResponse::ValidationError(
+                PlainText(msg),
+            ));
         }
         Err(e) => return Err(dao_internal(e)),
     }
 
     // Only now end this round: if anything above failed, the match is
-    // still running and the split can simply be tried again.
+    // still running and the conversion can simply be tried again.
     match dao
         .end_match_as_tournament_round(
             &match_id,
@@ -294,7 +302,7 @@ pub(super) async fn split_match(
     {
         Ok(()) => {}
         Err(dao::DaoError::Conflict(msg)) => {
-            return Ok(SplitMatchResponse::Conflict(PlainText(msg)));
+            return Ok(ConvertMatchToTournamentResponse::Conflict(PlainText(msg)));
         }
         Err(e) => return Err(dao_internal(e)),
     }
@@ -306,5 +314,5 @@ pub(super) async fn split_match(
     m.viewer_role = caller_match_authority_role(&next, &uid).map(match_player_role_from_record);
     sign_match_headers(assets, &mut m);
     let m = hydrate_match(dao, m).await?;
-    Ok(SplitMatchResponse::Match(Json(m)))
+    Ok(ConvertMatchToTournamentResponse::Match(Json(m)))
 }

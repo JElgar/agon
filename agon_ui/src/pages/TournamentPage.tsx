@@ -233,7 +233,7 @@ export function TournamentPage() {
  * A rotating tournament has no fixtures, so each round is added as a match
  * (`POST /matches` with `tournament_id`): two ad-hoc sides, named and
  * coloured fresh each time. It opens the new match, where the players are
- * put on each side. Splitting a live match from its roster editor adds a
+ * put on each side. Converting a live match from its roster editor adds a
  * round too, with the players already placed.
  */
 function AddRoundSection({

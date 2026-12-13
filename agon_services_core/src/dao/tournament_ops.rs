@@ -174,7 +174,7 @@ impl Dao {
     /// links it to that tournament (including the `TMATCHES#` GSI1
     /// projection `Dao::create_match` writes for tournament matches).
     /// Guarded on the match still being `in_progress`, so two concurrent
-    /// splits can't both end it; `Conflict` if it no longer is.
+    /// two conversions can't both end it; `Conflict` if it no longer is.
     #[tracing::instrument(skip(self, score))]
     pub async fn end_match_as_tournament_round(
         &self,

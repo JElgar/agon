@@ -11,7 +11,7 @@ pub(crate) enum TournamentFormat {
     League,
     /// Rounds between the same players with the sides reshuffled each round.
     /// No entries or fixtures: it starts in progress and each round is added
-    /// as a match, or by splitting a live match (`POST /matches/{id}/split`).
+    /// as a match, or by converting a live match (`POST /matches/{id}/convert-to-tournament`).
     Rotating,
 }
 
@@ -215,7 +215,7 @@ pub(crate) struct AssignTournamentEntrySquadInput {
 pub(crate) struct TournamentStandingsRow {
     /// A team id, or for a rotating tournament the player's user id. A guest
     /// (no account) has no user id, so it's their match player id, which a
-    /// split keeps the same in every round.
+    /// conversion keeps the same in every round.
     pub(crate) entrant_id: String,
     /// Set only for a guest in a rotating tournament: the name they were added
     /// under, since there's no account to look it up from.

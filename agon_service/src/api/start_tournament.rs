@@ -348,7 +348,7 @@ impl StartTournamentApi {
         };
 
         match tournament.format {
-            // Created already `in_progress` by splitting a match, so the
+            // Created already `in_progress` by converting a match, so the
             // `open` check above has turned it away before it gets here.
             dao::records::TournamentFormatRecord::Rotating => {}
             dao::records::TournamentFormatRecord::Knockout => {

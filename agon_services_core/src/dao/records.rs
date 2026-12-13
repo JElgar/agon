@@ -775,8 +775,8 @@ pub enum TournamentFormatRecord {
     League,
     /// A run of rounds between the same players with the sides reshuffled
     /// each round — no fixed squads and no fixture list. Created by
-    /// splitting a live match when players change sides
-    /// (`POST /matches/{id}/split`); standings count wins per player.
+    /// converting a live match to a tournament when players change sides
+    /// (`POST /matches/{id}/convert-to-tournament`); standings count wins per player.
     Rotating,
 }
 

@@ -168,7 +168,7 @@ export function MatchRosterEditor({
   // carry on with the new sides (wins go to the final teams, `save` above),
   // or end here as one round of a rotating tournament and carry on in a new
   // round with the new sides.
-  const newRound = useMutation({
+  const convertToTournament = useMutation({
     mutationFn: async () => {
       if (removedIdsBody.length > 0) {
         const { error: removeError } = await fetchClient.PATCH('/matches/{match_id}', {
@@ -177,12 +177,12 @@ export function MatchRosterEditor({
         })
         if (removeError) throw new Error('Failed to save the roster')
       }
-      const { data, error } = await fetchClient.POST('/matches/{match_id}/split', {
+      const { data, error } = await fetchClient.POST('/matches/{match_id}/convert-to-tournament', {
         params: { path: { match_id: match.id } },
         body: { side_assignments: sideAssignmentsBody },
       })
       if (error || !data)
-        throw new Error(typeof error === 'string' ? error : 'Could not start a new round')
+        throw new Error(typeof error === 'string' ? error : 'Could not convert this match to a tournament')
       return data
     },
     onSuccess: (next) => {
@@ -192,8 +192,8 @@ export function MatchRosterEditor({
     },
   })
   const sidesMoved = sideAssignmentsBody.length > 0
-  const busy = save.isPending || newRound.isPending
-  const canStartNewRound =
+  const busy = save.isPending || convertToTournament.isPending
+  const canConvertToTournament =
     match.status === 'in_progress' &&
     sidesMoved &&
     (!match.tournament || match.tournament.format === 'rotating') &&
@@ -208,7 +208,7 @@ export function MatchRosterEditor({
     .filter((p): p is MatchPlayer => !!p)
     .map((p) => memberName(p.member))
   const handleSaveClick = () => {
-    if (canStartNewRound) {
+    if (canConvertToTournament) {
       setRoundOpen(true)
     } else if (removedIds.size > 0) {
       setConfirmOpen(true)
@@ -382,18 +382,18 @@ export function MatchRosterEditor({
             <DialogTitle>Players are changing teams</DialogTitle>
           </DialogHeader>
           <p className="text-sm text-muted-foreground">
-            You can carry on with this match, or start a new round. A new round ends this match
-            with its score so far and begins another with the new teams, so each round has its
-            own result. Rounds are grouped in a tournament that counts wins per player.
+            You can carry on with this match, or convert it to a tournament. Converting ends this
+            match with its score so far and begins another with the new teams, so each round has
+            its own result. The rounds are grouped in a tournament that counts wins per player.
           </p>
-          {(save.isError || newRound.isError) && (
+          {(save.isError || convertToTournament.isError) && (
             <p className="text-xs text-destructive">
-              {newRound.error?.message ?? 'Something went wrong. Please try again.'}
+              {convertToTournament.error?.message ?? 'Something went wrong. Please try again.'}
             </p>
           )}
           <div className="mt-2 flex flex-col gap-2">
-            <Button type="button" disabled={busy} onClick={() => newRound.mutate()}>
-              {newRound.isPending ? 'Starting…' : 'Start a new round'}
+            <Button type="button" disabled={busy} onClick={() => convertToTournament.mutate()}>
+              {convertToTournament.isPending ? 'Converting…' : match.tournament ? 'Start the next round' : 'Convert to tournament'}
             </Button>
             <Button
               type="button"

@@ -1,6 +1,6 @@
-//! Splitting a live match into rounds of a rotating tournament
-//! (`POST /matches/{id}/split`), and moving players between sides without
-//! splitting.
+//! Converting a live match into rounds of a rotating tournament
+//! (`POST /matches/{id}/convert-to-tournament`), and moving players between sides without
+//! converting.
 //!
 //! Every test plays netball, a live-scored sport, so each round's score is
 //! whatever the goals recorded on it add up to — the same source the split
@@ -82,18 +82,18 @@ fn assignments(match_: &models::Match, moves: &[(&str, &str)]) -> Vec<models::Se
         .collect()
 }
 
-async fn split(
+async fn convert(
     config: &Configuration,
     match_: &models::Match,
     moves: &[(&str, &str)],
 ) -> models::Match {
-    matches_match_id_split_post(
+    matches_match_id_convert_to_tournament_post(
         config,
         &match_.id,
-        models::SplitMatchInput::new(assignments(match_, moves)),
+        models::ConvertMatchToTournamentInput::new(assignments(match_, moves)),
     )
     .await
-    .expect("split match")
+    .expect("convert match")
 }
 
 async fn get(config: &Configuration, match_id: &str) -> models::Match {
@@ -157,11 +157,11 @@ async fn standings(
         .collect()
 }
 
-/// Splitting a match, then splitting the new round again, builds one
+/// Converting a match, then converting the new round again, builds one
 /// tournament across three matches, each with its own result, and the
 /// standings count wins per player.
 #[tokio::test]
-async fn split_twice_builds_a_three_round_tournament_with_wins_per_player() {
+async fn convert_twice_builds_a_three_round_tournament_with_wins_per_player() {
     let t = Four::start().await;
     let [owner, p1, p2, p3] = &t.ids;
 
@@ -171,7 +171,7 @@ async fn split_twice_builds_a_three_round_tournament_with_wins_per_player() {
     score_goals(&t.owner, &t.match_.id, 0, &[(&side_a, 2), (&side_b, 1)]).await;
 
     // p1 and p2 swap sides for round 2.
-    let round2 = split(&t.owner, &t.match_, &[(p1, &side_b), (p2, &side_a)]).await;
+    let round2 = convert(&t.owner, &t.match_, &[(p1, &side_b), (p2, &side_a)]).await;
     assert_eq!(round2.status, models::MatchStatus::InProgress);
     let info = round2
         .tournament
@@ -206,8 +206,8 @@ async fn split_twice_builds_a_three_round_tournament_with_wins_per_player() {
     // Round 2: p1 + p3 beat owner + p2, 2-1.
     score_goals(&t.owner, &round2.id, 0, &[(&new_a, 1), (&new_b, 2)]).await;
 
-    // Split again: p3 and the owner swap.
-    let round3 = split(&t.owner, &round2, &[(owner, &new_b), (p3, &new_a)]).await;
+    // Convert again: p3 and the owner swap.
+    let round3 = convert(&t.owner, &round2, &[(owner, &new_b), (p3, &new_a)]).await;
     assert_eq!(round3.tournament.as_ref().expect("in tournament").round, 2);
     assert_eq!(
         round3
@@ -274,11 +274,11 @@ async fn split_twice_builds_a_three_round_tournament_with_wins_per_player() {
     assert_eq!(table[p3.as_str()], (3, 1, 0, 2, 1));
 }
 
-/// Moving a player between sides in a tournament round without splitting
+/// Moving a player between sides in a tournament round without converting
 /// keeps the round as it is: no new match, and the result is credited to the
 /// final teams.
 #[tokio::test]
-async fn changing_teams_mid_round_without_splitting_credits_the_final_teams() {
+async fn changing_teams_mid_round_without_converting_credits_the_final_teams() {
     let t = Four::start().await;
     let [owner, p1, p2, p3] = &t.ids;
 
@@ -287,8 +287,8 @@ async fn changing_teams_mid_round_without_splitting_credits_the_final_teams() {
     let side_b = side_id_for_user(&t.match_, p2);
     score_goals(&t.owner, &t.match_.id, 0, &[(&side_a, 2), (&side_b, 1)]).await;
 
-    // Split into round 2 with p1 and p2 swapped: owner + p2 v p1 + p3.
-    let round2 = split(&t.owner, &t.match_, &[(p1, &side_b), (p2, &side_a)]).await;
+    // Convert to round 2 with p1 and p2 swapped: owner + p2 v p1 + p3.
+    let round2 = convert(&t.owner, &t.match_, &[(p1, &side_b), (p2, &side_a)]).await;
     let tournament_id = round2
         .tournament
         .as_ref()
@@ -299,7 +299,7 @@ async fn changing_teams_mid_round_without_splitting_credits_the_final_teams() {
     let new_b = side_id_for_user(&round2, p1);
 
     // Partway through round 2, p3 moves to the owner's side — a plain edit,
-    // not a split.
+    // not a conversion.
     let mut update = models::UpdateMatchInput::new();
     update.side_assignments = Some(assignments(&round2, &[(p3, &new_a)]));
     matches_match_id_patch(&t.owner, &round2.id, update)
@@ -332,24 +332,24 @@ async fn changing_teams_mid_round_without_splitting_credits_the_final_teams() {
     assert_eq!(table[p3.as_str()], (2, 1, 0, 1, 1));
 }
 
-/// A match that hasn't started has nothing to end, so it can't be split.
+/// A match that hasn't started has nothing to end, so it can't be converted.
 #[tokio::test]
-async fn split_is_refused_before_the_match_starts() {
+async fn convert_is_refused_before_the_match_starts() {
     let t = Four::start().await;
     let side_b = side_id_for_user(&t.match_, &t.ids[2]);
 
-    let res = matches_match_id_split_post(
+    let res = matches_match_id_convert_to_tournament_post(
         &t.owner,
         &t.match_.id,
-        models::SplitMatchInput::new(assignments(&t.match_, &[(&t.ids[1], &side_b)])),
+        models::ConvertMatchToTournamentInput::new(assignments(&t.match_, &[(&t.ids[1], &side_b)])),
     )
     .await;
     assert_status_with_content(res, reqwest::StatusCode::BAD_REQUEST, "in progress");
 }
 
-/// Only the match's owner or an admin can split it; a player can't.
+/// Only the match's owner or an admin can convert it; a player can't.
 #[tokio::test]
-async fn split_is_refused_for_a_plain_player() {
+async fn convert_is_refused_for_a_plain_player() {
     let (owner, owner_user) = new_user().await;
     let (player, player_user) = new_user().await;
     let mut input = match_between(
@@ -363,21 +363,21 @@ async fn split_is_refused_for_a_plain_player() {
     let side_a = side_id_for_user(&created, &owner_user.profile.id);
     score_goals(&owner, &created.id, 0, &[(&side_a, 1)]).await;
 
-    let res = matches_match_id_split_post(
+    let res = matches_match_id_convert_to_tournament_post(
         &player,
         &created.id,
-        models::SplitMatchInput::new(assignments(&created, &[(&player_user.profile.id, &side_a)])),
+        models::ConvertMatchToTournamentInput::new(assignments(&created, &[(&player_user.profile.id, &side_a)])),
     )
     .await;
     assert_status(res, reqwest::StatusCode::FORBIDDEN);
 }
 
-/// Splitting a match that belongs to a series leaves the series as it was:
-/// the split match keeps its place as the series occurrence, the series
+/// Converting a match that belongs to a series leaves the series as it was:
+/// the converted match keeps its place as the series occurrence, the series
 /// reports the tournament it became, and the later rounds, which aren't
 /// occurrences, are not added to the series.
 #[tokio::test]
-async fn splitting_a_series_match_shows_the_tournament_in_the_series() {
+async fn converting_a_series_match_shows_the_tournament_in_the_series() {
     let (owner, _owner_user) = new_user().await;
     let team = teams_post(
         &owner,
@@ -457,10 +457,10 @@ async fn splitting_a_series_match_shows_the_tournament_in_the_series() {
         .await
         .expect("get series");
 
-    // Play, then split with one player from each side swapping.
+    // Play, then convert with one player from each side swapping.
     score_goals(&owner, &first_id, 0, &[(&bibs_id, 2), (&skins_id, 1)]).await;
     let first = get(&owner, &first_id).await;
-    let round2 = split(
+    let round2 = convert(
         &owner,
         &first,
         &[(&users[0], &skins_id), (&users[2], &bibs_id)],
@@ -490,23 +490,23 @@ async fn splitting_a_series_match_shows_the_tournament_in_the_series() {
     assert_eq!(after.status, before.status);
     assert_eq!(after.occurrences_generated, before.occurrences_generated);
 
-    // Its match list points at the tournament in place of the split match, and
+    // Its match list points at the tournament in place of the converted match, and
     // doesn't list the later round.
     let occurrences = match_series_series_id_occurrences_get(&owner, &series_id, None, None)
         .await
         .expect("list occurrences")
         .items;
-    let split_one = occurrences
+    let converted_one = occurrences
         .iter()
         .find(|o| o.match_id == first_id)
-        .expect("the split match is still an occurrence");
-    assert_eq!(split_one.index, 0);
+        .expect("the converted match is still an occurrence");
+    assert_eq!(converted_one.index, 0);
     assert_eq!(
-        split_one.tournament_id.as_deref(),
+        converted_one.tournament_id.as_deref(),
         Some(tournament.tournament_id.as_str())
     );
     assert_eq!(
-        split_one.tournament_name.as_deref(),
+        converted_one.tournament_name.as_deref(),
         Some("Tuesday netball")
     );
     assert!(occurrences.iter().all(|o| o.match_id != round2.id));
@@ -553,13 +553,13 @@ async fn a_guest_keeps_one_id_and_one_standings_row_across_rounds() {
         player_id: guest_id.clone(),
         side_id: Some(side_b.clone()),
     };
-    let round2 = matches_match_id_split_post(
+    let round2 = matches_match_id_convert_to_tournament_post(
         &owner,
         &round1.id,
-        models::SplitMatchInput::new(vec![guest_move]),
+        models::ConvertMatchToTournamentInput::new(vec![guest_move]),
     )
     .await
-    .expect("split");
+    .expect("convert");
     assert_eq!(guest_player_id(&round2, "Dave"), guest_id);
     let new_b = side_id_for_user(&round2, &friend_id);
     let new_a = side_id_for_user(&round2, &owner_id);
@@ -616,7 +616,7 @@ fn guest_player_id(match_: &models::Match, name: &str) -> String {
 
 /// A rotating tournament can be created up front, and every match created
 /// into it becomes the next round with its own sides, so players change teams
-/// from one round to the next without any split.
+/// from one round to the next without any conversion.
 #[tokio::test]
 async fn a_rotating_tournament_can_be_created_directly_and_rounds_added() {
     let (owner, owner_user) = new_user().await;

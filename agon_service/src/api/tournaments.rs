@@ -238,7 +238,7 @@ impl TournamentsApi {
         // (James, 2026-11-09: "for knockout we can keep it as is").
         let generation = match (format, &input.generation) {
             (dao::records::TournamentFormatRecord::Rotating, _) => unreachable!(
-                "a rotating tournament is created by `create_rotating_tournament`, before generation is resolved"
+                "rotating tournaments are handled by `create_rotating_tournament` earlier in this function and never reach this point"
             ),
             (dao::records::TournamentFormatRecord::Knockout, None) => {
                 dao::records::TournamentGenerationRecord::RoundRobin { times: 1 }

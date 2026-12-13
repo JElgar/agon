@@ -348,8 +348,9 @@ impl StartTournamentApi {
         };
 
         match tournament.format {
-            // Created already `in_progress` by converting a match, so the
-            // `open` check above has turned it away before it gets here.
+            // A rotating tournament is `in_progress` from the moment it's
+            // created (directly, or by converting a match), so the `open`
+            // check above has already rejected it and this arm is never reached.
             dao::records::TournamentFormatRecord::Rotating => {}
             dao::records::TournamentFormatRecord::Knockout => {
                 let plan = agon_services_core::tournament::plan_knockout_bracket(&ordered);

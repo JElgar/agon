@@ -1,3 +1,4 @@
+use super::tournament_joining::tournament_open_join_to_record;
 use crate::access::{AuthSchema, require_uid};
 use crate::hydrate::{batch_team_metas, hydrate_side_team};
 use crate::mapping::{
@@ -84,11 +85,10 @@ pub(super) struct TournamentsApi;
 
 #[OpenApi]
 impl TournamentsApi {
-    /// Create a tournament. Entries are added afterwards (`POST
-    /// /tournaments/:id/entries`, organiser-direct-add only in v1) and the
-    /// match list is generated once the organiser calls `start`. v1 only
-    /// supports `entry_audience: "teams"` — see `CreateTournamentInput`'s
-    /// doc comment.
+    /// Create a tournament. Entries come afterwards: an admin adds them
+    /// (`POST /tournaments/:id/entries`), or players join themselves (`POST
+    /// /tournaments/:id/join`) through a join link or the open-join policy.
+    /// The match list is generated once an admin calls `start`.
     #[oai(path = "/tournaments", method = "post")]
     async fn create_tournament(
         &self,
@@ -268,6 +268,11 @@ impl TournamentsApi {
                 dao::records::TournamentGenerationRecord::RoundRobin { times: r.times }
             }
         };
+        let open_join =
+            match tournament_open_join_to_record(entry_audience, input.open_join.as_ref()) {
+                Ok(p) => p,
+                Err(msg) => return Ok(CreateTournamentResponse::ValidationError(PlainText(msg))),
+            };
         let now = now_iso();
         let tournament_id = new_id();
         let tournament = dao::records::TournamentRecord {
@@ -305,6 +310,7 @@ impl TournamentsApi {
                 dao::records::MatchPlayerRole::Owner,
             )]),
             squad_labels: std::collections::HashMap::new(),
+            open_join,
             created_at: now,
         };
 
@@ -666,6 +672,13 @@ async fn create_rotating_tournament(
             "a rotating tournament's maximum must be at least 2 players".to_string(),
         )));
     }
+    let open_join = match tournament_open_join_to_record(
+        dao::records::TournamentEntryAudienceRecord::Players,
+        input.open_join.as_ref(),
+    ) {
+        Ok(p) => p,
+        Err(msg) => return invalid(&msg),
+    };
     let tournament = dao::records::TournamentRecord {
         id: new_id(),
         created_by_user_id: uid.clone(),
@@ -695,6 +708,7 @@ async fn create_rotating_tournament(
         entry_count: 0,
         authority: std::collections::HashMap::from([(uid, dao::records::MatchPlayerRole::Owner)]),
         squad_labels: std::collections::HashMap::new(),
+        open_join,
         created_at: now_iso(),
     };
     match dao.create_tournament(&tournament).await {

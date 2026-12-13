@@ -226,6 +226,14 @@ async fn invite_card(
                 image_url: m.header_photos.first().map(|p| p.image_url.clone()),
             })
         }
+        InvitationContextRecord::Tournament {
+            tournament_name, ..
+        } => Some(PreviewCard {
+            target_url: target_url.to_string(),
+            title: format!("Enter {tournament_name}"),
+            description: format!("You're invited to enter {tournament_name} on Agon."),
+            image_url: None,
+        }),
         InvitationContextRecord::Team { team_id, team_name } => {
             let logo = dao
                 .get_team(team_id)

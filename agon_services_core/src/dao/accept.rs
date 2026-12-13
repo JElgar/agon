@@ -114,6 +114,12 @@ impl Dao {
         // 2 + 3. Link (or, onto the waitlist, remove) the roster entry, and
         // (match) the accepter's own feed row + cap-guarded headcount `ADD`.
         let (roster_write, feed_put, match_id, team_id, slot_update) = match &inv.context {
+            // Only join links carry a tournament context; no invitation does.
+            InvitationContextRecord::Tournament { .. } => {
+                return Err(DaoError::Malformed(format!(
+                    "invitation {invitation_id} is to a tournament"
+                )));
+            }
             InvitationContextRecord::Match { match_id, .. } => {
                 let (existing, starts_at, side_max_players, total_max_players) = self
                     .match_player_for_invitation(match_id, invitation_id)
@@ -426,6 +432,9 @@ impl Dao {
         };
 
         match &inv.context {
+            InvitationContextRecord::Tournament { .. } => Err(DaoError::Malformed(format!(
+                "invitation {invitation_id} is to a tournament"
+            ))),
             InvitationContextRecord::Match { match_id, .. } => {
                 if self
                     .get_waitlist_entry(match_id, accepting_user_id)

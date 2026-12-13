@@ -199,6 +199,7 @@ pub(super) async fn convert_match_to_tournament(
                 entry_count: 0,
                 authority,
                 squad_labels: std::collections::HashMap::new(),
+                open_join: None,
                 created_at: now.clone(),
             };
             match dao.create_tournament(&tournament).await {
@@ -268,6 +269,7 @@ pub(super) async fn convert_match_to_tournament(
                 None => Some(p.display_name.clone().unwrap_or_default()),
             },
             added_by_user_id: uid.clone(),
+            joined_via: None,
             created_at: now.clone(),
         };
         match dao.create_tournament_entry(&entry).await {

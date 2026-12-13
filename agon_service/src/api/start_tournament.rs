@@ -13,6 +13,30 @@ use poem_openapi::{ApiResponse, OpenApi};
 use std::collections::HashMap;
 use tracing::info;
 
+/// One member of a teamless tournament's squad: a player with an account, or
+/// a guest (`guest_name`), whose entry id is their player id in every match.
+#[derive(Clone)]
+struct SquadMember {
+    entrant_id: String,
+    guest_name: Option<String>,
+}
+
+impl SquadMember {
+    fn user_id(&self) -> Option<String> {
+        match self.guest_name {
+            Some(_) => None,
+            None => Some(self.entrant_id.clone()),
+        }
+    }
+
+    fn player_id(&self) -> String {
+        match self.guest_name {
+            Some(_) => self.entrant_id.clone(),
+            None => new_id(),
+        }
+    }
+}
+
 #[derive(ApiResponse)]
 enum StartTournamentResponse {
     #[oai(status = 200)]
@@ -106,9 +130,9 @@ impl StartTournamentApi {
         }
 
         // Filled only for a teamless tournament: each squad's team (see
-        // `squad_team_id`), keyed by team id, with its member user ids. The
-        // teams are created below, once every squad has validated.
-        let mut squad_teams: Vec<(dao::records::TeamRecord, Vec<String>)> = Vec::new();
+        // `squad_team_id`) with its members. The teams are created below,
+        // once every squad has validated.
+        let mut squad_teams: Vec<(dao::records::TeamRecord, Vec<SquadMember>)> = Vec::new();
 
         let ordered: Vec<String> = match tournament.entry_audience {
             dao::records::TournamentEntryAudienceRecord::Teams => {
@@ -149,12 +173,16 @@ impl StartTournamentApi {
                         "every accepted entry needs a squad assignment before starting".into(),
                     )));
                 }
-                let mut by_squad: std::collections::BTreeMap<u32, Vec<String>> = Default::default();
+                let mut by_squad: std::collections::BTreeMap<u32, Vec<SquadMember>> =
+                    Default::default();
                 for e in entries {
                     by_squad
                         .entry(e.squad.unwrap())
                         .or_default()
-                        .push(e.entrant_id);
+                        .push(SquadMember {
+                            entrant_id: e.entrant_id,
+                            guest_name: e.display_name,
+                        });
                 }
                 if (by_squad.len() as u32) < tournament.min_teams {
                     return Ok(StartTournamentResponse::ValidationError(PlainText(
@@ -202,11 +230,11 @@ impl StartTournamentApi {
             let now = now_iso();
             let records: Vec<dao::records::TeamMemberRecord> = members
                 .iter()
-                .map(|user_id| dao::records::TeamMemberRecord {
+                .map(|member| dao::records::TeamMemberRecord {
                     team_id: team.id.clone(),
                     membership_id: new_id(),
-                    user_id: Some(user_id.clone()),
-                    display_name: None,
+                    user_id: member.user_id(),
+                    display_name: member.guest_name.clone(),
                     role: "member".into(),
                     invitation: None,
                     created_at: now.clone(),
@@ -220,7 +248,7 @@ impl StartTournamentApi {
                 info!("squad team {} already exists; reusing it", team.id);
             }
         }
-        let squad_members: HashMap<String, Vec<String>> = squad_teams
+        let squad_members: HashMap<String, Vec<SquadMember>> = squad_teams
             .into_iter()
             .map(|(team, members)| (team.id, members))
             .collect();
@@ -309,10 +337,10 @@ impl StartTournamentApi {
                         .cloned()
                         .unwrap_or_default()
                         .into_iter()
-                        .map(|user_id| dao::records::MatchPlayerRecord {
-                            player_id: new_id(),
-                            user_id: Some(user_id),
-                            display_name: None,
+                        .map(|member| dao::records::MatchPlayerRecord {
+                            player_id: member.player_id(),
+                            user_id: member.user_id(),
+                            display_name: member.guest_name,
                             side_id: Some(side.side_id.clone()),
                             is_member_of_team: None,
                             invitation: None,

@@ -13,9 +13,10 @@ use crate::live_score::{LiveEvent, LiveEventInput, NewLiveEventInput};
 use crate::match_format::MatchFormat;
 use crate::membership::{
     ExternalMember, Invitation, InvitationContext, InvitationKind, InvitationMatchContext,
-    InvitationStatus, InvitationTeamContext, JoinLink, JoinLinkScope, JoinRequest,
-    JoinRequestStatus, MatchPlayerRole, Member, OpenJoinAudience, OpenJoinPolicy, OpenJoinScope,
-    OpenJoinScopeKind, SideOpenJoinPolicy, TokenInvitation, UserInvitation, UserMember,
+    InvitationStatus, InvitationTeamContext, InvitationTournamentContext, JoinLink, JoinLinkScope,
+    JoinRequest, JoinRequestStatus, MatchPlayerRole, Member, OpenJoinAudience, OpenJoinPolicy,
+    OpenJoinScope, OpenJoinScopeKind, SideOpenJoinPolicy, TokenInvitation, UserInvitation,
+    UserMember,
 };
 use crate::models::{
     BestFigure, Comment, ConfirmedScore, CreateMatchSeriesEndAfterNInput,
@@ -26,8 +27,8 @@ use crate::models::{
     ScoreConfirmation, ScoreResponseKind, ScoreSubmission, ScoreSubmissionResponse,
     ScoreSubmissionStatus, SearchMatch, SetsScore, SimpleScore, SquadLabel, Tournament,
     TournamentEntry, TournamentEntryAudience, TournamentFormat, TournamentGenerationInput,
-    TournamentGenerationManualInput, TournamentGenerationRoundRobinInput, TournamentMatchSummary,
-    TournamentSeeding, UserProfile, UserStats,
+    TournamentGenerationManualInput, TournamentGenerationRoundRobinInput, TournamentJoinLink,
+    TournamentMatchSummary, TournamentSeeding, UserProfile, UserStats,
 };
 use crate::models::{LadderPlacement, LadderRating, RatingHistoryPoint};
 use crate::notification::{
@@ -901,6 +902,7 @@ pub fn tournament_from_record(rec: &TournamentRecord) -> Tournament {
             }
         },
         entry_count: rec.entry_count,
+        open_join: rec.open_join.as_ref().map(open_join_policy_from_record),
         squad_labels: rec
             .squad_labels
             .iter()
@@ -1145,7 +1147,7 @@ pub fn invitation_kind_from_record(rec: &InvitationKindRecord) -> InvitationKind
 pub fn invitation_context_match_id(rec: &InvitationContextRecord) -> Option<&str> {
     match rec {
         InvitationContextRecord::Match { match_id, .. } => Some(match_id),
-        InvitationContextRecord::Team { .. } => None,
+        InvitationContextRecord::Team { .. } | InvitationContextRecord::Tournament { .. } => None,
     }
 }
 
@@ -1184,6 +1186,13 @@ pub fn invitation_context_from_record(
                 team_name: team_name.clone(),
             })
         }
+        InvitationContextRecord::Tournament {
+            tournament_id,
+            tournament_name,
+        } => InvitationContext::Tournament(InvitationTournamentContext {
+            tournament_id: tournament_id.clone(),
+            tournament_name: tournament_name.clone(),
+        }),
     }
 }
 
@@ -1388,19 +1397,42 @@ pub fn join_link_scope_to_record(scope: &JoinLinkScope) -> JoinLinkScopeRecord {
     }
 }
 
-/// Build the API `JoinLink` from a record. `match_id` falls back to empty for
-/// a (currently impossible — team join-links aren't built yet) non-match
-/// context, rather than panicking on what would still just be a read path.
+/// Build the API `JoinLink` from a match join link's record. Only called
+/// with match links (tournament links map through
+/// [`tournament_join_link_from_record`]); `match_id` falls back to empty for
+/// any other context rather than panicking on a read path.
 pub fn join_link_from_record(rec: &JoinLinkRecord) -> JoinLink {
     let match_id = match &rec.context {
         InvitationContextRecord::Match { match_id, .. } => match_id.clone(),
-        InvitationContextRecord::Team { .. } => String::new(),
+        InvitationContextRecord::Team { .. } | InvitationContextRecord::Tournament { .. } => {
+            String::new()
+        }
     };
     JoinLink {
         id: rec.id.clone(),
         match_id,
         token: rec.token.clone(),
         scope: join_link_scope_from_record(&rec.scope),
+        created_by_user_id: rec.created_by_user_id.clone(),
+        created_at: parse_ts(&rec.created_at),
+        revoked_at: parse_ts_opt(&rec.revoked_at),
+    }
+}
+
+/// Build the API `TournamentJoinLink` from a tournament join link's record.
+/// `tournament_id` falls back to empty for any other context, same as
+/// [`join_link_from_record`].
+pub fn tournament_join_link_from_record(rec: &JoinLinkRecord) -> TournamentJoinLink {
+    let tournament_id = match &rec.context {
+        InvitationContextRecord::Tournament { tournament_id, .. } => tournament_id.clone(),
+        InvitationContextRecord::Match { .. } | InvitationContextRecord::Team { .. } => {
+            String::new()
+        }
+    };
+    TournamentJoinLink {
+        id: rec.id.clone(),
+        tournament_id,
+        token: rec.token.clone(),
         created_by_user_id: rec.created_by_user_id.clone(),
         created_at: parse_ts(&rec.created_at),
         revoked_at: parse_ts_opt(&rec.revoked_at),

@@ -469,6 +469,38 @@ impl TournamentsApi {
             }
         }
 
+        // Everyone in a rotating tournament's pool is on the table, even
+        // before their first round.
+        if rotating {
+            let mut cursor: Option<String> = None;
+            loop {
+                let page = dao
+                    .list_tournament_entries(&tournament_id, cursor.as_deref(), 50)
+                    .await
+                    .map_err(dao_internal)?;
+                for e in page.items.iter().filter(|e| e.status == "accepted") {
+                    let row = rows
+                        .entry(e.entrant_id.clone())
+                        .or_insert(TournamentStandingsRow {
+                            entrant_id: e.entrant_id.clone(),
+                            display_name: None,
+                            played: 0,
+                            won: 0,
+                            drawn: 0,
+                            lost: 0,
+                            points: 0,
+                        });
+                    if e.display_name.is_some() {
+                        row.display_name = e.display_name.clone();
+                    }
+                }
+                match page.next_cursor {
+                    Some(c) => cursor = Some(c),
+                    None => break,
+                }
+            }
+        }
+
         let mut rows: Vec<TournamentStandingsRow> = rows.into_values().collect();
         rows.sort_by_key(|r| std::cmp::Reverse(r.points));
         Ok(GetTournamentStandingsResponse::Standings(Json(

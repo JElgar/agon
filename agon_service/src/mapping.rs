@@ -1009,6 +1009,7 @@ pub fn tournament_entry_from_record(rec: &TournamentEntryRecord) -> TournamentEn
         status: rec.status.clone(),
         seed: rec.seed,
         squad: rec.squad,
+        display_name: rec.display_name.clone(),
         added_by_user_id: rec.added_by_user_id.clone(),
         created_at: parse_ts(&rec.created_at),
     }

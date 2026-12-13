@@ -173,11 +173,36 @@ impl TournamentEntriesApi {
                 "only the tournament's owner or an admin can add entries".into(),
             )));
         }
-        if tournament.status != "open" {
+        let rotating = tournament.format == dao::records::TournamentFormatRecord::Rotating;
+        // A rotating tournament keeps taking players once it's running: the
+        // entries are the pool each round draws from.
+        let accepts_entries =
+            tournament.status == "open" || (rotating && tournament.status == "in_progress");
+        if !accepts_entries {
             return Ok(AddTournamentEntryResponse::ValidationError(PlainText(
                 format!("tournament is `{}`, not `open`", tournament.status),
             )));
         }
+        let guest_name = input
+            .guest_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string);
+        if input.guest_name.is_some() && (!rotating || guest_name.is_none()) {
+            return Ok(AddTournamentEntryResponse::ValidationError(PlainText(
+                "guests can only be added, with a name, to a rotating tournament".into(),
+            )));
+        }
+        let entrant_id = match &guest_name {
+            Some(_) => crate::util::new_id(),
+            None if input.entrant_id.is_empty() => {
+                return Ok(AddTournamentEntryResponse::ValidationError(PlainText(
+                    "entrant_id is required".into(),
+                )));
+            }
+            None => input.entrant_id.clone(),
+        };
         if tournament.seeding == dao::records::TournamentSeedingRecord::Manual
             && input.seed.is_none()
         {
@@ -215,12 +240,13 @@ impl TournamentEntriesApi {
 
         let entry = dao::records::TournamentEntryRecord {
             tournament_id: tournament_id.clone(),
-            entrant_id: input.entrant_id,
+            entrant_id,
             status: "accepted".to_string(),
             seed: input.seed,
             // Unassigned until the organiser calls the squad endpoint below
             // — only meaningful on a teamless tournament.
             squad: None,
+            display_name: guest_name,
             added_by_user_id: uid,
             created_at: now_iso(),
         };
@@ -276,6 +302,11 @@ impl TournamentEntriesApi {
         if tournament.entry_audience != dao::records::TournamentEntryAudienceRecord::Players {
             return Ok(AssignTournamentEntrySquadResponse::ValidationError(
                 PlainText("squads only apply to a teamless tournament".into()),
+            ));
+        }
+        if tournament.format == dao::records::TournamentFormatRecord::Rotating {
+            return Ok(AssignTournamentEntrySquadResponse::ValidationError(
+                PlainText("a rotating tournament has no squads".into()),
             ));
         }
         if tournament.status != "open" {

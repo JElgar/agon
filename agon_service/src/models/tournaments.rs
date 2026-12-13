@@ -179,6 +179,9 @@ pub(crate) struct TournamentEntry {
     /// "unassigned", same as a player with no side in an ordinary match;
     /// set it via `POST /tournaments/{id}/entries/{entrant_id}/squad`.
     pub(crate) squad: Option<u32>,
+    /// A guest's name: set only for a rotating tournament's entrant with no
+    /// account, whose `entrant_id` is their id in every round.
+    pub(crate) display_name: Option<String>,
     pub(crate) added_by_user_id: String,
     pub(crate) created_at: chrono::DateTime<chrono::Utc>,
 }
@@ -194,10 +197,14 @@ pub(crate) struct TournamentEntryPage {
 /// entrant (v1 has no request/approve flow).
 #[derive(Object)]
 pub(crate) struct AddTournamentEntryInput {
-    /// A team id when the tournament's `entry_audience` is `"teams"`.
+    /// A team id when the tournament's `entry_audience` is `"teams"`, or a
+    /// user id when it is `"players"`. Leave empty when adding a guest.
     pub(crate) entrant_id: String,
     /// Required when the tournament's `seeding` is `"manual"`.
     pub(crate) seed: Option<u32>,
+    /// Adds a guest with no account to a rotating tournament, by name. They
+    /// get a fresh `entrant_id`, which is their id in every round they play.
+    pub(crate) guest_name: Option<String>,
 }
 
 /// `POST /tournaments/{id}/entries/{entrant_id}/squad` input — assigns (or

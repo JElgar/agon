@@ -71,6 +71,14 @@ impl StartTournamentApi {
         // A rotating tournament has no entries or fixtures to generate:
         // starting it just opens it up for rounds to be added.
         if tournament.format == dao::records::TournamentFormatRecord::Rotating {
+            if tournament.entry_count < 2 {
+                return Ok(StartTournamentResponse::ValidationError(PlainText(
+                    format!(
+                        "need at least 2 players to start (have {})",
+                        tournament.entry_count
+                    ),
+                )));
+            }
             dao.set_tournament_status(&tournament_id, "open", "in_progress")
                 .await
                 .map_err(dao_internal)?;

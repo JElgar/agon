@@ -12,6 +12,10 @@ pub(crate) struct AddMatchPlayerInput {
     pub(crate) display_name: Option<String>,
     /// The side they played for. None to add them unassigned.
     pub(crate) side_id: Option<String>,
+    /// For a guest in a round of a rotating tournament: their entry's id, so
+    /// they keep one id across every round. Must name a guest entry of the
+    /// match's tournament.
+    pub(crate) player_id: Option<String>,
 }
 
 /// Reassign an existing player to a side (or correct who played for whom).

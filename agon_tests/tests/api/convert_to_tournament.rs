@@ -366,7 +366,10 @@ async fn convert_is_refused_for_a_plain_player() {
     let res = matches_match_id_convert_to_tournament_post(
         &player,
         &created.id,
-        models::ConvertMatchToTournamentInput::new(assignments(&created, &[(&player_user.profile.id, &side_a)])),
+        models::ConvertMatchToTournamentInput::new(assignments(
+            &created,
+            &[(&player_user.profile.id, &side_a)],
+        )),
     )
     .await;
     assert_status(res, reqwest::StatusCode::FORBIDDEN);
@@ -614,6 +617,19 @@ fn guest_player_id(match_: &models::Match, name: &str) -> String {
         .expect("guest on the roster")
 }
 
+/// Adds each user to a rotating tournament's pool.
+async fn add_to_pool(config: &Configuration, tournament_id: &str, user_ids: &[&String]) {
+    for id in user_ids {
+        tournaments_tournament_id_entries_post(
+            config,
+            tournament_id,
+            models::AddTournamentEntryInput::new((*id).clone()),
+        )
+        .await
+        .expect("add to pool");
+    }
+}
+
 /// A rotating tournament can be created up front, and every match created
 /// into it becomes the next round with its own sides, so players change teams
 /// from one round to the next without any conversion.
@@ -649,13 +665,17 @@ async fn a_rotating_tournament_can_be_created_directly_and_rounds_added() {
     early.match_type = models::MatchType::Netball;
     early.tournament_id = Some(tournament.id.clone());
     assert!(matches_post(&owner, early).await.is_err());
+    add_to_pool(&owner, &tournament.id, &[&ids[0], &ids[1], &ids[2]]).await;
     let tournament = tournaments_tournament_id_start_post(&owner, &tournament.id)
         .await
         .expect("start rotating tournament");
     assert_eq!(tournament.status, "in_progress");
 
     let mut rounds = Vec::new();
-    for (a, b) in [([&ids[0], &ids[1]], [&ids[2]]), ([&ids[0], &ids[2]], [&ids[1]])] {
+    for (a, b) in [
+        ([&ids[0], &ids[1]], [&ids[2]]),
+        ([&ids[0], &ids[2]], [&ids[1]]),
+    ] {
         let mut m = match_between("Round", &a.map(|s| s.as_str()), &b.map(|s| s.as_str()));
         m.match_type = models::MatchType::Netball;
         m.tournament_id = Some(tournament.id.clone());
@@ -707,6 +727,12 @@ async fn a_direct_round_can_bring_in_new_players_and_let_others_sit_out() {
         .await
         .expect("create rotating tournament");
     assert_eq!(tournament.status, "open");
+    add_to_pool(
+        &owner,
+        &tournament.id,
+        &[&ids[0], &ids[1], &ids[2], &ids[3]],
+    )
+    .await;
     let tournament = tournaments_tournament_id_start_post(&owner, &tournament.id)
         .await
         .expect("start rotating tournament");
@@ -752,4 +778,126 @@ async fn converting_cannot_add_a_player_who_is_not_on_the_match() {
     )
     .await;
     assert_status_with_content(res, reqwest::StatusCode::BAD_REQUEST, "not on this match");
+}
+
+/// The entries are the pool: a guest is added by name, keeps one id when put
+/// into a round, and the table lists the whole pool before anyone has played.
+#[tokio::test]
+async fn the_pool_includes_guests_who_keep_their_id_in_rounds() {
+    let (owner, owner_user) = new_user().await;
+    let (_, u1) = new_user().await;
+    let ids = [owner_user.profile.id.clone(), u1.profile.id.clone()];
+
+    let mut input = models::CreateTournamentInput::new(
+        models::MatchType::Netball,
+        "Pool night".to_string(),
+        String::new(),
+        models::TournamentFormat::Rotating,
+        models::TournamentEntryAudience::Players,
+        2,
+        crate::support::matches::iso_offset_hours(24),
+        "Europe/London".to_string(),
+        models::TournamentSeeding::Random,
+    );
+    input.max_teams = None;
+    let tournament = tournaments_post(&owner, input).await.expect("create");
+
+    // Starting needs two players.
+    add_to_pool(&owner, &tournament.id, &[&ids[0]]).await;
+    assert!(
+        tournaments_tournament_id_start_post(&owner, &tournament.id)
+            .await
+            .is_err()
+    );
+    let mut guest_input = models::AddTournamentEntryInput::new(String::new());
+    guest_input.guest_name = Some("Dave".to_string());
+    let guest_entry = tournaments_tournament_id_entries_post(&owner, &tournament.id, guest_input)
+        .await
+        .expect("add guest");
+    assert_eq!(guest_entry.display_name.as_deref(), Some("Dave"));
+    add_to_pool(&owner, &tournament.id, &[&ids[1]]).await;
+    tournaments_tournament_id_start_post(&owner, &tournament.id)
+        .await
+        .expect("start");
+
+    // Everyone in the pool is on the table before a round is played.
+    let rows = tournaments_tournament_id_standings_get(&owner, &tournament.id)
+        .await
+        .expect("standings")
+        .rows;
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r.played == 0));
+
+    // A round with the whole pool: the guest is added under their entry id.
+    let mut m = match_between("Round", &[&ids[0]], &[&ids[1]]);
+    m.match_type = models::MatchType::Netball;
+    m.tournament_id = Some(tournament.id.clone());
+    let round = matches_post(&owner, m).await.expect("create round");
+    let side_a = side_id_for_user(&round, &ids[0]);
+    let mut guest = models::AddMatchPlayerInput::new();
+    guest.display_name = Some("Dave".to_string());
+    guest.player_id = Some(guest_entry.entrant_id.clone());
+    guest.side_id = Some(side_a);
+    let mut update = models::UpdateMatchInput::new();
+    update.added_players = Some(vec![guest]);
+    matches_match_id_patch(&owner, &round.id, update)
+        .await
+        .expect("add guest to round");
+    let round = get(&owner, &round.id).await;
+    assert_eq!(
+        guest_player_id(&round, "Dave"),
+        guest_entry.entrant_id,
+        "the guest keeps their entry id in the round"
+    );
+
+    // An id that isn't a guest of this tournament is refused.
+    let mut stranger = models::AddMatchPlayerInput::new();
+    stranger.display_name = Some("Eve".to_string());
+    stranger.player_id = Some("not-a-guest".to_string());
+    let mut update = models::UpdateMatchInput::new();
+    update.added_players = Some(vec![stranger]);
+    assert!(
+        matches_match_id_patch(&owner, &round.id, update)
+            .await
+            .is_err()
+    );
+}
+
+/// Converting a match seeds the pool from its joined players, guests included.
+#[tokio::test]
+async fn converting_seeds_the_pool_from_the_match() {
+    let t = FourPlayerMatch::start().await;
+    let side_a = side_id_for_user(&t.match_, &t.ids[0]);
+    let side_b = side_id_for_user(&t.match_, &t.ids[2]);
+    let mut guest = models::AddMatchPlayerInput::new();
+    guest.display_name = Some("Dave".to_string());
+    guest.side_id = Some(side_b.clone());
+    let mut update = models::UpdateMatchInput::new();
+    update.added_players = Some(vec![guest]);
+    matches_match_id_patch(&t.owner, &t.match_.id, update)
+        .await
+        .expect("add guest");
+    score_goals(&t.owner, &t.match_.id, 0, &[(&side_a, 1)]).await;
+    let match_ = get(&t.owner, &t.match_.id).await;
+    let round2 = convert(&t.owner, &match_, &[]).await;
+    let tournament_id = round2
+        .tournament
+        .as_ref()
+        .expect("in tournament")
+        .tournament_id
+        .clone();
+
+    let entries = tournaments_tournament_id_entries_get(&t.owner, &tournament_id, None, None)
+        .await
+        .expect("entries")
+        .items;
+    assert_eq!(entries.len(), 5);
+    let dave = entries
+        .iter()
+        .find(|e| e.display_name.as_deref() == Some("Dave"))
+        .expect("guest in the pool");
+    assert_eq!(dave.entrant_id, guest_player_id(&round2, "Dave"));
+    for id in &t.ids {
+        assert!(entries.iter().any(|e| &e.entrant_id == id));
+    }
 }

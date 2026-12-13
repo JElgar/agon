@@ -254,6 +254,28 @@ pub(super) async fn convert_match_to_tournament(
         Err(e) => return Err(dao_internal(e)),
     }
 
+    // The match's joined players become the tournament's pool. A guest's
+    // entry id is their player id, which every round keeps.
+    for p in agg.players.iter().filter(|p| p.has_joined()) {
+        let entry = dao::records::TournamentEntryRecord {
+            tournament_id: tournament_id.clone(),
+            entrant_id: p.user_id.clone().unwrap_or_else(|| p.player_id.clone()),
+            status: "accepted".to_string(),
+            seed: None,
+            squad: None,
+            display_name: match p.user_id {
+                Some(_) => None,
+                None => Some(p.display_name.clone().unwrap_or_default()),
+            },
+            added_by_user_id: uid.clone(),
+            created_at: now.clone(),
+        };
+        match dao.create_tournament_entry(&entry).await {
+            Ok(()) | Err(dao::DaoError::Conflict(_)) => {}
+            Err(e) => return Err(dao_internal(e)),
+        }
+    }
+
     // Only now end this round: if anything above failed, the match is
     // still running and the conversion can simply be tried again.
     match dao

@@ -974,6 +974,10 @@ pub struct TournamentEntryRecord {
     /// other tournament (`Teams`, or an `Auto` teamless one).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub squad: Option<u32>,
+    /// A guest's name, for a rotating tournament's entrant with no account:
+    /// their `entrant_id` is then their id in every round they play.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub added_by_user_id: String,
     pub created_at: String,
 }

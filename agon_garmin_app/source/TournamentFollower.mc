@@ -7,6 +7,10 @@ import Toybox.WatchUi;
 //! `agonView` ticks once a second, so this is every 10 seconds.
 const FOLLOW_EVERY_TICKS = 10;
 
+//! How often the open match is re-read once it is known to be in a
+//! tournament.
+const ROSTER_EVERY_TICKS = 30;
+
 //! Follows a tournament from match to match with one continuous activity.
 //!
 //! A tournament's matches are ordinary matches that carry a `tournament`
@@ -129,13 +133,21 @@ class TournamentFollower {
         }
         var list = buildMatchList(items as Array);
         var openId = getApp().matchContext.matchId;
-        if (!waiting && containsMatch(list, openId)) {
-            _misses = 0;
-            return;
-        }
-        _misses += 1;
-        if (_misses < 2 && !waiting) {
-            return;
+        // Full-time ends the match for the wearer even though the server
+        // keeps it in progress until someone finishes it (that call isn't
+        // open to a watch), so it is never counted as still going.
+        var ended = waiting || getApp().score.period == FootballScore.PERIOD_FULL_TIME;
+        if (!ended) {
+            if (containsMatch(list, openId)) {
+                _misses = 0;
+                return;
+            }
+            _misses += 1;
+            if (_misses < 2) {
+                return;
+            }
+        } else {
+            list = withoutMatch(list, openId);
         }
         if (list.size() == 1) {
             switchTo((list[0] as Dictionary).get("id") as String);
@@ -149,6 +161,18 @@ class TournamentFollower {
         } else if (!waiting) {
             endOpenMatch();
         }
+    }
+
+    function withoutMatch(list as Array, matchId as String) as Array {
+        var kept = [];
+        var i = 0;
+        while (i < list.size()) {
+            if (!((list[i] as Dictionary).get("id") as String).equals(matchId)) {
+                kept = kept.add(list[i]);
+            }
+            i += 1;
+        }
+        return kept;
     }
 
     function containsMatch(list as Array, matchId as String) as Boolean {

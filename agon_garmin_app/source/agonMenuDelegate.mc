@@ -82,7 +82,10 @@ function buildMainMenu() as WatchUi.Menu2 {
 
     // Always available, regardless of period — whatever state the match
     // is in, the wearer can finish their activity (see EndMatchFlow.mc).
-    menu.addItem(new WatchUi.MenuItem("End match", null, :end_match, {}));
+    // In a tournament a match ends with Full-time and the next one picks up
+    // the same activity, so this is what finishes the whole thing.
+    var endLabel = getApp().tournamentFollower.isActive() ? "End activity" : "End match";
+    menu.addItem(new WatchUi.MenuItem(endLabel, null, :end_match, {}));
     return menu;
 }
 

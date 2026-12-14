@@ -703,6 +703,17 @@ class LiveApiClient {
     //! — a bare `Communications.makeWebRequest` here could race the
     //! score-poll timer's own queued requests (see the class doc comment).
     function refreshRoster() as Void {
+        requestRoster(method(:onRoster));
+    }
+
+    //! The same refresh without the buzz, polled by `agonView` so a match
+    //! converted into a tournament, or a changed roster, is noticed
+    //! without the wearer asking.
+    function refreshRosterQuietly() as Void {
+        requestRoster(method(:onRosterQuiet));
+    }
+
+    function requestRoster(callback as Method) as Void {
         if (_matchId == null) {
             return;
         }
@@ -712,7 +723,13 @@ class LiveApiClient {
             :headers => { "Authorization" => "Bearer " + DeviceAuth.getAccessToken() },
             :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
         };
-        enqueueRequest(url, null, options, method(:onRoster));
+        enqueueRequest(url, null, options, callback);
+    }
+
+    function onRosterQuiet(responseCode as Number, data as Dictionary or String or Null) as Void {
+        if (responseCode == 200 && data != null) {
+            getApp().matchContext.populateFrom(data as Dictionary);
+        }
     }
 
     function onRoster(responseCode as Number, data as Dictionary or String or Null) as Void {

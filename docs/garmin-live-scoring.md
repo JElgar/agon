@@ -621,3 +621,15 @@ off for a timer that runs straight through; the choice is kept in
 
 An organiser scoring a match they aren't playing in is not moved
 automatically and uses "Switch match".
+
+Converting a standalone match into a tournament while it is open is noticed
+too: `agonView` re-reads the match every 10 seconds (every 30 once it is in a
+tournament, which also picks up roster changes) and `MatchContext` takes the
+`tournament` field from it, which starts the follower.
+
+Ending a match in a tournament is Full-time. The watch then treats the match
+as over (the server keeps it in progress until someone finishes it from the
+app, a call a paired watch isn't allowed to make), pauses the activity and
+moves on as above. "End activity" (the menu's last item, "End match" outside a
+tournament) is the Save/Discard flow that finishes the whole recording and
+exits.

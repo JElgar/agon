@@ -61,6 +61,14 @@ class agonView extends WatchUi.View {
         if (_tickCount % FOLLOW_EVERY_TICKS == 0) {
             getApp().tournamentFollower.onTick();
         }
+        // Re-reads the match: a standalone match can be converted into a
+        // tournament round while it is being scored (the follower only
+        // starts once the match says it belongs to one), and players come
+        // and go. Quicker until a tournament is found, then relaxed.
+        var rosterEvery = getApp().tournamentFollower.isActive() ? ROSTER_EVERY_TICKS : FOLLOW_EVERY_TICKS;
+        if (_tickCount % rosterEvery == 0) {
+            getApp().liveApiClient.refreshRosterQuietly();
+        }
         // Ticks the current-half clock below even on ticks that don't hit
         // the network.
         WatchUi.requestUpdate();

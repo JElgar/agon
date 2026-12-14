@@ -11,12 +11,7 @@ use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
 use poem::Result;
 
-/// Invite people to a team: each invitee gets both a pending roster slot
-/// (with an embedded invitation, via `build_invited_team_member`) and a
-/// standalone invitation — exactly like a match invite, so they show up
-/// on the team's member list immediately and `Dao::accept_invitation_tx`
-/// has a roster entry to link on acceptance. Shared by
-/// `add_team_invitations` and `create_team`'s bundled initial invites.
+/// Create a pending roster entry and a standalone invitation for each invitee.
 pub(crate) async fn invite_to_team(
     dao: &dao::Dao,
     team_id: &str,
@@ -58,11 +53,8 @@ pub(crate) async fn invite_to_team(
     Ok(created)
 }
 
-/// If `rec` is a pending match invitation and that match/side has no room,
-/// the reason — checked before accepting, so a full match leaves the
-/// invitation pending (same as `join_match`'s pre-check) rather than
-/// accepting into an over-cap roster. `Ok(None)` for a team invitation (no
-/// capacity concept) or a match with room.
+/// Check capacity before acceptance so a full match leaves the invitation pending.
+/// Team invitations have no capacity limit.
 async fn match_invite_full_reason(
     dao: &dao::Dao,
     rec: &dao::records::InvitationRecord,
@@ -72,12 +64,8 @@ async fn match_invite_full_reason(
         .and_then(|agg| invite_full_reason(&agg, rec)))
 }
 
-/// The match `rec` invites someone to, as it is now: `None` for a team
-/// invitation, or for a match that's gone (`accept_invitation_tx` then
-/// surfaces `NotFound`). Split out of [`match_invite_full_reason`] so that an
-/// accept can make one read serve both its capacity check and its rating
-/// consent, which has to judge the match's current `ranked`, not anything
-/// copied onto the invitation.
+/// Capacity and rating consent depend on the current match, including its ranked status.
+/// Returns `None` for team invitations and missing matches.
 pub(crate) async fn invited_match(
     dao: &dao::Dao,
     rec: &dao::records::InvitationRecord,
@@ -88,8 +76,7 @@ pub(crate) async fn invited_match(
     dao.get_match(match_id).await.map_err(dao_internal)
 }
 
-/// [`match_invite_full_reason`] against an already-loaded `agg`: whether the
-/// side `rec`'s roster row is on (or the match, if it has none) has room.
+/// Check the invited side and overall capacity using the loaded match.
 pub(crate) fn invite_full_reason(
     agg: &dao::match_ops::MatchAggregate,
     rec: &dao::records::InvitationRecord,
@@ -109,14 +96,8 @@ pub(crate) fn invite_full_reason(
     full_reason(agg, target_side_id.as_deref())
 }
 
-/// What a `DaoError::Conflict` from `Dao::accept_invitation_tx` actually
-/// means, resolved by re-reading rather than guessed. `respond_to_invitation`
-/// and `respond_to_invitation_by_token` both pre-check capacity via
-/// `match_invite_full_reason` before calling it, so a Conflict there is one
-/// of two rare races: the invitation was revoked concurrently (re-read finds
-/// it gone), or capacity closed in the same narrow window the transaction's
-/// own cap guard caught (re-read finds the match/side full) — the same
-/// split `join_match`'s atomic race-guard fallback uses.
+/// Recheck after a transaction conflict to distinguish a revoked invitation
+/// from a slot taken between the capacity check and acceptance.
 pub(crate) enum AcceptConflictOutcome {
     NotFound,
     Conflict(RosterConflictKind, &'static str),
@@ -214,13 +195,8 @@ pub(crate) fn build_invited_player(
     (player, invitation)
 }
 
-/// Build a pending team-member roster slot together with its standalone
-/// invitation, exactly the team-side counterpart of `build_invited_player`:
-/// the member carries the invitation embedded (so it shows up on the team's
-/// member list immediately, pre-accepted-looking as pending) while the
-/// standalone `InvitationRecord` drives the inbox/notification and is what
-/// `Dao::accept_invitation_tx` looks up by id to link the two. Shared by
-/// `add_team_invitations` and `create_team`'s bundled initial invites.
+/// The roster entry stores the proposed role. Its embedded invitation shares
+/// an ID with the inbox invitation so acceptance can link the two.
 fn build_invited_team_member(
     team_id: &str,
     team_name: &str,
@@ -296,11 +272,7 @@ fn build_invited_team_member(
     (member, invitation)
 }
 
-/// One standalone invitation as its API `InvitationDetail`, with a match
-/// context resolved against the match's current record — see
-/// `mapping::invitation_context_from_record` for why that is read at response
-/// time. One extra read for a match invitation, none for a team invitation
-/// (an empty batch sends no request).
+/// Resolve match details at response time. Team invitations need no extra read.
 pub(crate) async fn invitation_detail(
     dao: &dao::Dao,
     rec: &dao::records::InvitationRecord,

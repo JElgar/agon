@@ -340,6 +340,26 @@ impl MatchesApi {
             .await
     }
 
+    /// Turns a match that hasn't started into an open rotating tournament
+    /// with no rounds. Everyone who has joined the match (guests included)
+    /// becomes an entry in the tournament's pool. The match is cancelled.
+    /// Players who are only invited are not carried over.
+    ///
+    /// Owner or admin only. Rejects a match that has started, one in a
+    /// series, or one already in a tournament.
+    #[oai(
+        path = "/matches/:match_id/convert-to-open-tournament",
+        method = "post"
+    )]
+    async fn convert_scheduled_match_to_tournament(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(jwt_data): AuthSchema,
+        Path(match_id): Path<String>,
+    ) -> Result<convert_to_tournament::ConvertScheduledMatchResponse> {
+        convert_to_tournament::convert_scheduled_match_to_tournament(dao, jwt_data, match_id).await
+    }
+
     #[oai(path = "/matches/:match_id", method = "patch")]
     async fn update_match(
         &self,

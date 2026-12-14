@@ -50,11 +50,17 @@ function buildMatchList(items as Array) as Array {
             if (name == null || (name as String).length() == 0) {
                 name = "Match";
             }
+            var tournament = item.get("tournament");
+            var round = null;
+            if (tournament != null) {
+                round = (tournament as Dictionary).get("round");
+            }
             matches = matches.add({
                 "id" => id,
                 "name" => name,
                 "starts_at" => item.get("starts_at"),
-                "status" => item.get("status")
+                "status" => item.get("status"),
+                "round" => round
             });
         }
         i += 1;
@@ -116,6 +122,15 @@ function matchIsTomorrow(match as Dictionary) as Boolean {
 //! "<weekday> <day> <month> HH:MM" (e.g. "Mon 14 Dec 19:00") otherwise, so
 //! weekly matches on the same weekday and time stay distinguishable. "" if `starts_at` is missing/unparseable.
 function matchSubLabel(match as Dictionary) as String {
+    var label = matchTimeLabel(match);
+    var round = match.get("round");
+    if (round != null) {
+        return "Round " + ((round as Number) + 1) + " · " + label;
+    }
+    return label;
+}
+
+function matchTimeLabel(match as Dictionary) as String {
     if (matchIsLive(match)) {
         return "Live now";
     }
@@ -416,6 +431,7 @@ class MatchMenuDelegate extends WatchUi.Menu2InputDelegate {
             // comment on why this is set once here rather than passed
             // into populateFrom itself.
             getApp().matchContext.setMyUserId(_userId);
+            getApp().tournamentFollower.reset();
             getApp().matchContext.populateFrom(match);
             getApp().liveApiClient.setMatch(getApp().matchContext.matchId);
             // Start acquiring a GPS fix now, while the wearer waits for

@@ -13,6 +13,30 @@ use poem_openapi::{ApiResponse, OpenApi};
 use std::collections::HashMap;
 use tracing::info;
 
+/// One member of a teamless tournament's squad: a player with an account, or
+/// a guest (`guest_name`), whose entry id is their player id in every match.
+#[derive(Clone)]
+struct SquadMember {
+    entrant_id: String,
+    guest_name: Option<String>,
+}
+
+impl SquadMember {
+    fn user_id(&self) -> Option<String> {
+        match self.guest_name {
+            Some(_) => None,
+            None => Some(self.entrant_id.clone()),
+        }
+    }
+
+    fn player_id(&self) -> String {
+        match self.guest_name {
+            Some(_) => self.entrant_id.clone(),
+            None => new_id(),
+        }
+    }
+}
+
 #[derive(ApiResponse)]
 enum StartTournamentResponse {
     #[oai(status = 200)]
@@ -68,6 +92,29 @@ impl StartTournamentApi {
                 format!("tournament is `{}`, not `open`", tournament.status),
             )));
         }
+        // A rotating tournament has no entries or fixtures to generate:
+        // starting it just opens it up for rounds to be added.
+        if tournament.format == dao::records::TournamentFormatRecord::Rotating {
+            if tournament.entry_count < 2 {
+                return Ok(StartTournamentResponse::ValidationError(PlainText(
+                    format!(
+                        "need at least 2 players to start (have {})",
+                        tournament.entry_count
+                    ),
+                )));
+            }
+            dao.set_tournament_status(&tournament_id, "open", "in_progress")
+                .await
+                .map_err(dao_internal)?;
+            let tournament = dao
+                .get_tournament(&tournament_id)
+                .await
+                .map_err(dao_internal)?
+                .unwrap_or(tournament);
+            return Ok(StartTournamentResponse::Tournament(Json(
+                tournament_from_record(&tournament),
+            )));
+        }
         let mut entries: Vec<dao::records::TournamentEntryRecord> = Vec::new();
         let mut cursor: Option<String> = None;
         loop {
@@ -83,9 +130,9 @@ impl StartTournamentApi {
         }
 
         // Filled only for a teamless tournament: each squad's team (see
-        // `squad_team_id`), keyed by team id, with its member user ids. The
-        // teams are created below, once every squad has validated.
-        let mut squad_teams: Vec<(dao::records::TeamRecord, Vec<String>)> = Vec::new();
+        // `squad_team_id`) with its members. The teams are created below,
+        // once every squad has validated.
+        let mut squad_teams: Vec<(dao::records::TeamRecord, Vec<SquadMember>)> = Vec::new();
 
         let ordered: Vec<String> = match tournament.entry_audience {
             dao::records::TournamentEntryAudienceRecord::Teams => {
@@ -126,12 +173,16 @@ impl StartTournamentApi {
                         "every accepted entry needs a squad assignment before starting".into(),
                     )));
                 }
-                let mut by_squad: std::collections::BTreeMap<u32, Vec<String>> = Default::default();
+                let mut by_squad: std::collections::BTreeMap<u32, Vec<SquadMember>> =
+                    Default::default();
                 for e in entries {
                     by_squad
                         .entry(e.squad.unwrap())
                         .or_default()
-                        .push(e.entrant_id);
+                        .push(SquadMember {
+                            entrant_id: e.entrant_id,
+                            guest_name: e.display_name,
+                        });
                 }
                 if (by_squad.len() as u32) < tournament.min_teams {
                     return Ok(StartTournamentResponse::ValidationError(PlainText(
@@ -179,11 +230,11 @@ impl StartTournamentApi {
             let now = now_iso();
             let records: Vec<dao::records::TeamMemberRecord> = members
                 .iter()
-                .map(|user_id| dao::records::TeamMemberRecord {
+                .map(|member| dao::records::TeamMemberRecord {
                     team_id: team.id.clone(),
                     membership_id: new_id(),
-                    user_id: Some(user_id.clone()),
-                    display_name: None,
+                    user_id: member.user_id(),
+                    display_name: member.guest_name.clone(),
                     role: "member".into(),
                     invitation: None,
                     created_at: now.clone(),
@@ -197,7 +248,7 @@ impl StartTournamentApi {
                 info!("squad team {} already exists; reusing it", team.id);
             }
         }
-        let squad_members: HashMap<String, Vec<String>> = squad_teams
+        let squad_members: HashMap<String, Vec<SquadMember>> = squad_teams
             .into_iter()
             .map(|(team, members)| (team.id, members))
             .collect();
@@ -286,10 +337,10 @@ impl StartTournamentApi {
                         .cloned()
                         .unwrap_or_default()
                         .into_iter()
-                        .map(|user_id| dao::records::MatchPlayerRecord {
-                            player_id: new_id(),
-                            user_id: Some(user_id),
-                            display_name: None,
+                        .map(|member| dao::records::MatchPlayerRecord {
+                            player_id: member.player_id(),
+                            user_id: member.user_id(),
+                            display_name: member.guest_name,
                             side_id: Some(side.side_id.clone()),
                             is_member_of_team: None,
                             invitation: None,
@@ -348,6 +399,8 @@ impl StartTournamentApi {
         };
 
         match tournament.format {
+            // Handled before any entries are read, so never reached.
+            dao::records::TournamentFormatRecord::Rotating => {}
             dao::records::TournamentFormatRecord::Knockout => {
                 let plan = agon_services_core::tournament::plan_knockout_bracket(&ordered);
                 let minted: HashMap<String, String> = plan

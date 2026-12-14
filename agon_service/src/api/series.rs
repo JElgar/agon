@@ -1,4 +1,5 @@
 use crate::access::{AuthSchema, require_uid};
+use crate::hydrate::tournaments_for_matches;
 use crate::mapping::{
     dao_internal, location_to_record, match_series_from_record,
     match_series_occurrence_from_record, match_series_status_str, match_type_tag,
@@ -523,10 +524,22 @@ impl SeriesApi {
             }
             Err(e) => return Err(dao_internal(e)),
         };
+        let match_ids: Vec<String> = page.items.iter().map(|o| o.match_id.clone()).collect();
+        let metas = dao
+            .batch_get_match_metas(&match_ids)
+            .await
+            .map_err(dao_internal)?;
+        let tournaments = tournaments_for_matches(dao, metas.values()).await?;
         let items = page
             .items
             .iter()
-            .map(match_series_occurrence_from_record)
+            .map(|o| {
+                let tournament = metas
+                    .get(&o.match_id)
+                    .and_then(|m| m.tournament_id.as_ref())
+                    .and_then(|id| tournaments.get(id));
+                match_series_occurrence_from_record(o, tournament)
+            })
             .collect();
         Ok(ListMatchSeriesOccurrencesResponse::Occurrences(Json(
             MatchSeriesOccurrencePage {

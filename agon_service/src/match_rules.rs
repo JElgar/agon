@@ -5,11 +5,7 @@ use crate::models::{MatchStatus, Score, UpdateMatchInput};
 use agon_services_core::dao;
 use poem::Result;
 
-/// How far into the past a match/tournament's start time is allowed to be
-/// when it isn't being created with a result (i.e. it's still "Scheduled",
-/// not "Completed") — covers someone logging a game shortly after it
-/// actually started instead of waiting for the no-score/has-score split to
-/// force it into the future. Older than this and it's rejected outright.
+/// Grace period for backdating scheduled matches and tournaments without results.
 pub(crate) const MAX_SCHEDULED_START_IN_PAST: chrono::Duration = chrono::Duration::hours(24);
 
 /// For head-to-head matches a tie is a complete outcome. Never fall back
@@ -52,12 +48,7 @@ fn tied_sets_clear_an_explicit_winner() {
     assert_eq!(submitted_winner(&score, &sides, Some("a".into())), None);
 }
 
-/// Compares two sides by a score function and returns the higher-scoring
-/// side's id — `None` if tied, or if there aren't exactly two sides (every
-/// match today is exactly two, but this stays honest rather than guessing
-/// for a hypothetical multi-side match). Shared by each sport's own
-/// `winner` (`crate::sports::{football,cricket,netball}`) — not sport-
-/// specific itself, so it stays here rather than moving into any one of them.
+/// Return the higher-scoring side only for a two-sided match with no tie.
 pub(crate) fn two_side_winner(
     side_ids: &[String],
     score_for: impl Fn(&str) -> i64,
@@ -74,13 +65,8 @@ pub(crate) fn two_side_winner(
     }
 }
 
-/// Whether an `UpdateMatchInput` touches only the fields a `SideAdmin` (who
-/// holds no match-wide authority) may use `update_match` for: submitting a
-/// score, and nothing else — not the roster, format, metadata, or any of
-/// the match-admin-only settings below. `status` is allowed only as
-/// `Completed`, the one transition finishing a score can legitimately drive
-/// (e.g. `LiveScoringPage`'s "Finish match"), never a `SideAdmin` cancelling
-/// or otherwise moving the match.
+/// Side admins may submit scores and optionally mark the match completed.
+/// No other status or field changes are allowed.
 pub(crate) fn update_match_input_is_scoring_only(input: &UpdateMatchInput) -> bool {
     input.name.is_none()
         && input.description.is_none()
@@ -99,9 +85,7 @@ pub(crate) fn update_match_input_is_scoring_only(input: &UpdateMatchInput) -> bo
         && input.ranked.is_none()
 }
 
-/// `Some(reason)` when any of `team_ids` is a tournament's squad team. Used
-/// by match and series creation outside a tournament: a squad's team only
-/// plays in the tournament that made it.
+/// Tournament squads can only play in the tournament that created them.
 pub(crate) async fn tournament_team_side_refusal(
     dao: &dao::Dao,
     team_ids: impl Iterator<Item = String>,
@@ -119,12 +103,7 @@ pub(crate) async fn tournament_team_side_refusal(
     }))
 }
 
-/// `Some(reason)` when `team_id` is a teamless tournament's squad team
-/// (`TeamRecord::tournament_id`). Those exist only inside their tournament,
-/// so the team endpoints (edit, delete, members, invitations, leave,
-/// transfer, follow) refuse them; the organiser renames a squad on the
-/// tournament instead. `None` for an ordinary team or a missing one (each
-/// endpoint reports a missing team itself).
+/// Manage squads through their tournament. Leave missing teams to the endpoint.
 pub(crate) async fn tournament_team_refusal(
     dao: &dao::Dao,
     team_id: &str,

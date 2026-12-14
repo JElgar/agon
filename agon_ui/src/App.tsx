@@ -43,6 +43,7 @@ import { SportStatsPage } from '@/pages/SportStatsPage'
 import { AcceptInvitePage } from '@/pages/AcceptInvitePage'
 import { JoinMatchPage } from '@/pages/JoinMatchPage'
 import { OAuthConsentPage } from '@/pages/OAuthConsentPage'
+import { JoinTournamentPage } from '@/pages/JoinTournamentPage'
 import { PairDevicePage } from '@/pages/PairDevicePage'
 import { PairedDevicesPage } from '@/pages/PairedDevicesPage'
 import { MatchRecordingPage } from '@/pages/MatchRecordingPage'
@@ -125,7 +126,10 @@ function ComingSoon({ title }: { title: string }) {
  *  `/matches/:matchId`, but not `/matches/search` or `/matches/scheduled`,
  *  which have no pinned bar of their own). */
 function hasPinnedActionBar(pathname: string): boolean {
-  return /^\/matches\/(?!search$|scheduled$)[^/]+$/.test(pathname)
+  return (
+    /^\/matches\/(?!search$|scheduled$)[^/]+$/.test(pathname) ||
+    /^\/tournaments\/(?!new$)[^/]+$/.test(pathname)
+  )
 }
 
 function AppShell({ onSignOut }: { onSignOut: () => void }) {
@@ -205,6 +209,7 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/invitations" element={<ComingSoon title="Invitations" />} />
           <Route path="/invite/:token" element={<AcceptInvitePage />} />
           <Route path="/join/:token" element={<JoinMatchPage />} />
+          <Route path="/join-tournament/:token" element={<JoinTournamentPage />} />
           <Route path="/pair" element={<PairDevicePage />} />
           <Route path="/oauth/consent" element={<OAuthConsentPage />} />
           <Route path="/search" element={<UserSearchPage />} />
@@ -261,7 +266,7 @@ function pendingLinkPath(pending: PendingInvite): string {
  *  `/join/:token` pathname, or a pairing code from `/pair?code=...` — else
  *  null. */
 function pendingLinkFromPath(pathname: string, search: string): PendingInvite | null {
-  const linkMatch = pathname.match(/^\/(invite|join)\/([^/]+)/)
+  const linkMatch = pathname.match(/^\/(invite|join|join-tournament)\/([^/]+)/)
   if (linkMatch) {
     return { kind: linkMatch[1] as PendingInvite['kind'], token: decodeURIComponent(linkMatch[2]) }
   }

@@ -1,5 +1,5 @@
-//! Join-link operations: create, get (by id / by token), list (by match),
-//! revoke. Standalone entities, same shape as `invitation.rs` — see
+//! Join-link operations: create, get (by id / by token), list (by match or
+//! tournament), revoke. Standalone entities, same shape as `invitation.rs` — see
 //! `JoinLinkRecord`'s doc comment for why. Projects to GSI1 for the
 //! list-by-match query and to GSI2 for token lookup (a distinct
 //! `JOINLINK_TOKEN#` prefix from `InvitationRecord`'s `TOKEN#`, so the two
@@ -19,8 +19,9 @@ pub const TYPE_JOIN_LINK: &str = "join_link";
 
 impl Dao {
     /// Build the item map for a join link, applying the GSI projections:
-    /// GSI1 (`MATCHJOINLINKS#<matchId>` / `<created_at>#<id>`) for a match-join
-    /// link, so a match's links can be listed newest-first; GSI2
+    /// GSI1 (`MATCHJOINLINKS#<matchId>` or `TOURNAMENTJOINLINKS#<id>` /
+    /// `<created_at>#<id>`), so a match's or tournament's links can be listed
+    /// newest-first; GSI2
     /// (`JOINLINK_TOKEN#<token>`) always, for token lookup.
     fn join_link_item(&self, link: &JoinLinkRecord) -> DaoResult<super::item::Item> {
         let base = to_item(
@@ -35,6 +36,12 @@ impl Dao {
             InvitationContextRecord::Match { match_id, .. } => {
                 builder = builder.gsi1(
                     format!("MATCHJOINLINKS#{match_id}"),
+                    format!("{}#{}", link.created_at, link.id),
+                );
+            }
+            InvitationContextRecord::Tournament { tournament_id, .. } => {
+                builder = builder.gsi1(
+                    format!("TOURNAMENTJOINLINKS#{tournament_id}"),
                     format!("{}#{}", link.created_at, link.id),
                 );
             }
@@ -129,6 +136,28 @@ impl Dao {
             .key_condition_expression("#pk = :pk")
             .expression_attribute_names("#pk", ATTR_GSI1PK)
             .expression_attribute_values(":pk", s(format!("MATCHJOINLINKS#{match_id}")));
+
+        self.query_page(query, cursor, limit).await
+    }
+
+    /// List a tournament's join links, newest first, via GSI1.
+    /// Cursor-paginated.
+    #[tracing::instrument(skip(self))]
+    pub async fn list_tournament_join_links(
+        &self,
+        tournament_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> DaoResult<Page<JoinLinkRecord>> {
+        let query = self
+            .client
+            .query()
+            .table_name(self.table())
+            .index_name("GSI1")
+            .scan_index_forward(false)
+            .key_condition_expression("#pk = :pk")
+            .expression_attribute_names("#pk", ATTR_GSI1PK)
+            .expression_attribute_values(":pk", s(format!("TOURNAMENTJOINLINKS#{tournament_id}")));
 
         self.query_page(query, cursor, limit).await
     }

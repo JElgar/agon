@@ -2,6 +2,7 @@ config:
   agon_infra:privateKeyBase64:
     secure: AAABAPo4Pd9bS9v3k1NQvKn1/MZZz4o2ZGqz9wqG+iqAAT+dROMX5rUa45r9D81diNGcNplPJXyoh2DUx3t1ICDXxutU9QIGZu7rJh9epiXLW7RonVdAJfVtj6lY31Wza0XF0GTPkGDfphuO6ZNlcJCm2NeO+3AAg7Q7lBmPZvqsozt6a/Zei/ds7rR5qcumxN0Ys8bdDHp/r++OnqV+MPtZ6MK9nwPCRxXSgIjA8MgBlSyiUUZGw89oVybx87AUEJn2Ro54O6w5YNBFwvkr6CA2GVbPNlBwyWRRPlGJxXoJ7plp1Ufh+K62mUXrVlfufuzQxKb+rk6y4xoFfGoU+vaS5/xGzSJICzc6IVXS0g7nrW7ms/IERqFrPrLnMxXodpOC7MS7ZiK7eu+A7aoh3M18wKHC5lQm1yi6MKCTV7c5/F3+AtKpb1pKZQyEv654aNhOupbAdwPhfTnbKM465uiCWLNZTJBZMGyKvEgr2VRQgmhjC4fHQdLxzt6fpW8hWtJiEToZwb2M+BT0I13JWh6rhvRDHjAex+TMAIesqoaLB7nPNSJP1oX/NvMMPO2Lr7T5zlkvpzfr1VSPsqMEey+CcBqSOn3XqIOhCQjOlTQhpnAJJ6jdgeIvXrHePRKlQyoxuV2doyr2aPcHM1r2Jn7hPY495h5rqcQpQjqojQraO9GQ3oLWAWvUkhAqRkjsqw1Vj2GkdpMP5ECoTbaxU2CBMWO1t2/4qH3pF+SGW2kd49jAILmsEf6En3SUyaklfnfwzg==
   agon_infra:nodeIp: 51.75.19.160
+  agon_infra:k3sVersion: v1.37.3+k3s1
   agon_infra:nodeServiceName: vps-d49390ee.vps.ovh.net
   agon_infra:letsencrypt-email: jamesnelgar@gmail.com
   gcp:project: agon-prod-515412
@@ -16,9 +17,9 @@ config:
   agon_infra:googleOauthClientId: 169505942692-0m0vfg0ukb4mmcd4k3c51mk6ulsgbmiv.apps.googleusercontent.com
   agon_infra:googleOauthClientSecret:
     secure: AAABADrBOBxZhJhQjqFwGiqFOwKwJ2q7AHeIrG/n9S9be9zuEbwJdDDVDpFHANTFdTOlPA3PrOAkg6XFO4ZDYQepIg==
-  agon_infra:agonServiceImage: ghcr.io/jelgar/agon_service:sha-9868bde
-  agon_infra:agonWorkerImage: ghcr.io/jelgar/agon_worker:sha-9868bde
-  agon_infra:agonUiImage: ghcr.io/jelgar/agon_ui:sha-79e3ea9
+  agon_infra:agonServiceImage: ghcr.io/jelgar/agon_service:sha-7369e1a
+  agon_infra:agonWorkerImage: ghcr.io/jelgar/agon_worker:sha-bb4148d
+  agon_infra:agonUiImage: ghcr.io/jelgar/agon_ui:sha-99ae4e6
   aws:region: eu-west-1
   aws:accessKey:
     secure: AAABAAN91fr2WhhjhuM8FkJGOMtAxmo/MduZChe6MgMlXouHEu8ft8qoXICpu0qVqJBSfA==

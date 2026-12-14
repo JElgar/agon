@@ -238,6 +238,23 @@ pub(super) async fn update_match(
         input.ranked.unwrap_or(agg.match_.ranked),
     );
     let added_players = input.added_players.as_deref().unwrap_or_default();
+    // A guest in a rotating tournament's round keeps their entry's id.
+    for p in added_players.iter().filter(|p| p.player_id.is_some()) {
+        let player_id = p.player_id.as_deref().unwrap_or_default();
+        let guest_entry = match &agg.match_.tournament_id {
+            Some(tournament_id) => dao
+                .get_tournament_entry(tournament_id, player_id)
+                .await
+                .map_err(dao_internal)?
+                .filter(|e| e.display_name.is_some()),
+            None => None,
+        };
+        if p.user_id.is_some() || guest_entry.is_none() {
+            return Ok(UpdateMatchResponse::ValidationError(PlainText(format!(
+                "`{player_id}` is not a guest of this match's tournament"
+            ))));
+        }
+    }
     // The ladder itself is no longer needed, only whether the match would
     // have one: the surviving rules say nothing about which sport it is.
     if resulting_ladder.is_some() && (ranked_change == Some(true) || !added_players.is_empty()) {
@@ -737,7 +754,7 @@ pub(super) async fn update_match(
     if let Some(added) = &input.added_players {
         for p in added {
             let player = dao::records::MatchPlayerRecord {
-                player_id: new_id(),
+                player_id: p.player_id.clone().unwrap_or_else(new_id),
                 user_id: p.user_id.clone(),
                 display_name: p.display_name.clone(),
                 side_id: p.side_id.clone(),

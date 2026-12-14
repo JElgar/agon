@@ -1,4 +1,5 @@
 use crate::match_format::MatchFormat;
+use crate::membership::{MatchPlayerRole, OpenJoinPolicy, OpenJoinPolicyInput};
 use crate::models::{ConfirmedScore, Location, MatchSide, MatchStatus, MatchType};
 use poem_openapi::{Enum, Object, Union};
 use std::collections::HashMap;
@@ -9,6 +10,10 @@ use std::collections::HashMap;
 pub(crate) enum TournamentFormat {
     Knockout,
     League,
+    /// Rounds between the same players with the sides reshuffled each round.
+    /// No entries or fixtures: it starts in progress and each round is added
+    /// as a match, or by converting a live match (`POST /matches/{id}/convert-to-tournament`).
+    Rotating,
 }
 
 /// Who enters a tournament.
@@ -101,6 +106,10 @@ pub(crate) struct CreateTournamentInput {
     /// `TournamentGenerationInput`'s doc comment. Defaults to a single
     /// round robin (`RoundRobin { times: 1 }`) when omitted.
     pub(crate) generation: Option<TournamentGenerationInput>,
+    /// Who may enter without an invite or a join link. Omit for a private
+    /// tournament, the default. Players tournaments only, with `audience:
+    /// individuals`; `max_open_spots` is ignored (`max_teams` caps entries).
+    pub(crate) open_join: Option<OpenJoinPolicyInput>,
 }
 
 /// `TOURNAMENT#<id>` as the API sees it — see `TournamentRecord`'s doc
@@ -142,6 +151,16 @@ pub(crate) struct Tournament {
     /// sides and standings rows refer to it by that team's id. Renaming a
     /// squad after that renames its team.
     pub(crate) squad_labels: HashMap<String, SquadLabel>,
+    /// Who may enter without an invite or a join link. `None` is private:
+    /// entries come from an admin or a join link. Set with
+    /// `PUT /tournaments/{id}/open-join`.
+    pub(crate) open_join: Option<OpenJoinPolicy>,
+    /// The caller's authority on this tournament (`owner`/`admin`), if any.
+    /// Only filled by `GET /tournaments/{id}`.
+    pub(crate) viewer_role: Option<MatchPlayerRole>,
+    /// The caller's own entry status (`"accepted"`/`"requested"`), if they
+    /// have one. Only filled by `GET /tournaments/{id}`.
+    pub(crate) viewer_entry_status: Option<String>,
     pub(crate) created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -166,8 +185,9 @@ pub(crate) struct SetSquadLabelInput {
 pub(crate) struct TournamentEntry {
     pub(crate) tournament_id: String,
     pub(crate) entrant_id: String,
-    /// `"requested"` | `"accepted"` — v1 only ever writes `"accepted"`
-    /// (direct add by the organiser; no open-entry/approval flow yet).
+    /// `"requested"` (asked to join, awaiting an admin's approval) |
+    /// `"accepted"`. Only accepted entries play and count toward
+    /// `Tournament.entry_count`.
     pub(crate) status: String,
     pub(crate) seed: Option<u32>,
     /// Which fixed squad (0-based) this entrant belongs to — only set on a
@@ -175,6 +195,9 @@ pub(crate) struct TournamentEntry {
     /// "unassigned", same as a player with no side in an ordinary match;
     /// set it via `POST /tournaments/{id}/entries/{entrant_id}/squad`.
     pub(crate) squad: Option<u32>,
+    /// A guest's name: set only for an entrant with no account, whose
+    /// `entrant_id` is their id in every match they play.
+    pub(crate) display_name: Option<String>,
     pub(crate) added_by_user_id: String,
     pub(crate) created_at: chrono::DateTime<chrono::Utc>,
 }
@@ -186,14 +209,54 @@ pub(crate) struct TournamentEntryPage {
     pub(crate) next_cursor: Option<String>,
 }
 
-/// `POST /tournaments/{id}/entries` input — the organiser directly adding an
-/// entrant (v1 has no request/approve flow).
+/// `POST /tournaments/{id}/entries` input: an admin adding an entrant
+/// directly. Players add themselves with `POST /tournaments/{id}/join`.
 #[derive(Object)]
 pub(crate) struct AddTournamentEntryInput {
-    /// A team id when the tournament's `entry_audience` is `"teams"`.
+    /// A team id when the tournament's `entry_audience` is `"teams"`, or a
+    /// user id when it is `"players"`. Leave empty when adding a guest.
     pub(crate) entrant_id: String,
     /// Required when the tournament's `seeding` is `"manual"`.
     pub(crate) seed: Option<u32>,
+    /// Adds a guest with no account to a players tournament, by name. They
+    /// get a fresh `entrant_id`, which is their id in every match they play.
+    pub(crate) guest_name: Option<String>,
+}
+
+/// `POST /tournaments/{id}/join` input. With `token`, joins through that join
+/// link; without, through the tournament's open-join policy.
+#[derive(Object)]
+pub(crate) struct JoinTournamentInput {
+    pub(crate) token: Option<String>,
+}
+
+/// A shareable, many-use link that enters whoever opens it into a players
+/// tournament, while it's open. `POST /tournaments/{id}/join-links`.
+#[derive(Object)]
+pub(crate) struct TournamentJoinLink {
+    pub(crate) id: String,
+    pub(crate) tournament_id: String,
+    pub(crate) token: String,
+    pub(crate) created_by_user_id: String,
+    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
+    /// Set once revoked: the link no longer lets anyone join.
+    pub(crate) revoked_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Public preview of a tournament join link, readable before sign-in:
+/// `GET /tournament-join-links/by-token/{token}`.
+#[derive(Object)]
+pub(crate) struct TournamentJoinLinkPreview {
+    pub(crate) tournament_id: String,
+    pub(crate) tournament_name: String,
+    pub(crate) match_type: MatchType,
+    pub(crate) format: TournamentFormat,
+    /// `"open"` while it still takes entries.
+    pub(crate) status: String,
+    pub(crate) first_round_starts_at: chrono::DateTime<chrono::Utc>,
+    pub(crate) location: Option<Location>,
+    pub(crate) entry_count: u64,
+    pub(crate) max_teams: Option<u32>,
 }
 
 /// `POST /tournaments/{id}/entries/{entrant_id}/squad` input — assigns (or
@@ -209,7 +272,13 @@ pub(crate) struct AssignTournamentEntrySquadInput {
 /// never denormalized onto the tournament or entry records.
 #[derive(Object)]
 pub(crate) struct TournamentStandingsRow {
+    /// A team id, or for a rotating tournament the player's user id. A guest
+    /// (no account) has no user id, so it's their match player id, which a
+    /// conversion keeps the same in every round.
     pub(crate) entrant_id: String,
+    /// Set only for a guest in a rotating tournament: the name they were added
+    /// under, since there's no account to look it up from.
+    pub(crate) display_name: Option<String>,
     pub(crate) played: u32,
     pub(crate) won: u32,
     pub(crate) drawn: u32,

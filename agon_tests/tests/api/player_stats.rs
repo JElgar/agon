@@ -1,6 +1,7 @@
 use crate::support::auth::new_user;
 use crate::support::matches::{
-    accept_match_invitation, match_between, player_id_for_user, side_id_for_user, simple_score,
+    accept_match_invitation, grant_side_admin, match_between, player_id_for_user, side_id_for_user,
+    simple_score,
 };
 use crate::support::stats::assert_matches_played_reaches;
 use openapi::apis::configuration::Configuration;
@@ -92,8 +93,9 @@ async fn cricket_stats_track_batting_bowling_fielding_and_derived_rates() {
         Default::default(),
     )));
 
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let updated = matches_match_id_patch(
-        &owner_config,
+        &opponent_config,
         &created.id,
         models::UpdateMatchInput {
             score: Some(Box::new(cricket_score)),
@@ -108,7 +110,7 @@ async fn cricket_stats_track_batting_bowling_fielding_and_derived_rates() {
         .expect("pending score after patch")
         .submission_id;
     matches_match_id_score_submissions_submission_id_respond_post(
-        &opponent_config,
+        &owner_config,
         &created.id,
         &submission_id,
         models::RespondToScoreInput {
@@ -311,8 +313,9 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
     );
     football_score.goals = Some(vec![goal1, goal2, goal3, own_goal]);
 
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let updated = matches_match_id_patch(
-        &owner_config,
+        &opponent_config,
         &created.id,
         models::UpdateMatchInput {
             score: Some(Box::new(models::Score::Football(Box::new(football_score)))),
@@ -327,7 +330,7 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
         .expect("pending score after patch")
         .submission_id;
     matches_match_id_score_submissions_submission_id_respond_post(
-        &opponent_config,
+        &owner_config,
         &created.id,
         &submission_id,
         models::RespondToScoreInput {
@@ -410,8 +413,9 @@ async fn netball_stats_track_goals_scored() {
         goal(&side_b, &opponent_pid, false),
     ]);
 
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let updated = matches_match_id_patch(
-        &owner_config,
+        &opponent_config,
         &created.id,
         models::UpdateMatchInput {
             score: Some(Box::new(models::Score::Netball(Box::new(netball_score)))),
@@ -426,7 +430,7 @@ async fn netball_stats_track_goals_scored() {
         .expect("pending score after patch")
         .submission_id;
     matches_match_id_score_submissions_submission_id_respond_post(
-        &opponent_config,
+        &owner_config,
         &created.id,
         &submission_id,
         models::RespondToScoreInput {
@@ -481,8 +485,9 @@ async fn a_drawn_match_credits_draws_not_wins_or_losses() {
     let side_a = side_id_for_user(&created, &owner.profile.id);
     let side_b = side_id_for_user(&created, &opponent.profile.id);
 
+    grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let updated = matches_match_id_patch(
-        &owner_config,
+        &opponent_config,
         &created.id,
         models::UpdateMatchInput {
             score: Some(Box::new(simple_score(&side_a, &side_b, 2, 2))),
@@ -497,7 +502,7 @@ async fn a_drawn_match_credits_draws_not_wins_or_losses() {
         .expect("pending score after patch")
         .submission_id;
     matches_match_id_score_submissions_submission_id_respond_post(
-        &opponent_config,
+        &owner_config,
         &created.id,
         &submission_id,
         models::RespondToScoreInput {
@@ -544,7 +549,7 @@ async fn play_cricket_bowling_match(
     let bowler_pid = player_id_for_user(&created, bowler_id);
 
     let mut innings = models::CricketScoreInnings::new(
-        side_b,
+        side_b.clone(),
         side_a.clone(),
         runs_conceded + 20,
         wickets,
@@ -567,8 +572,9 @@ async fn play_cricket_bowling_match(
         Default::default(),
     )));
 
+    grant_side_admin(bowler_config, &created.id, &side_b, &batter.profile.id).await;
     let updated = matches_match_id_patch(
-        bowler_config,
+        &batter_config,
         &created.id,
         models::UpdateMatchInput {
             score: Some(Box::new(score)),
@@ -583,7 +589,7 @@ async fn play_cricket_bowling_match(
         .expect("pending score after patch")
         .submission_id;
     matches_match_id_score_submissions_submission_id_respond_post(
-        &batter_config,
+        bowler_config,
         &created.id,
         &submission_id,
         models::RespondToScoreInput {

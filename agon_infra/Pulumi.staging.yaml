@@ -10,8 +10,8 @@ config:
     secure: AAABAOHPLhnLxwES04NhLHmMCq4u/vww/OEXJ/Iw6LmBcrJBhvyQ4xn7qZyTPFXd74A5qu0465zpsh2gbIc5p6AA/2GwjY+uif0Rn0bn1duh1we/VQ==
   hcloud:token:
     secure: AAABAGj7oe9pnKlRP9flfZMIkQFRhh1AeaURflQNPIWwMEHebPAQtMykOcDvy3E9NEdoh0XeOnOwqHelr6jiNHwHaf1jN397UJGDdLvc4wF5Pyz4ccCXXdMzWm4Htu15
-  agon_infra:agonServiceImage: ghcr.io/jelgar/agon_service:sha-d59e66a
-  agon_infra:agonUiImage: ghcr.io/jelgar/agon_ui:sha-4150d40
+  agon_infra:agonServiceImage: ghcr.io/jelgar/agon_service:sha-6321861
+  agon_infra:agonUiImage: ghcr.io/jelgar/agon_ui:sha-6321861
   agon_infra:supabaseAnonKey: sb_publishable_snWJggcOaut2Cce4srqJ2w_CqJhHTRx
   agon_infra:supabaseUrl: https://gkebmzhvdbsktamfdsil.supabase.co
   agon_infra:firebaseVapidKey: BONN6WrqpQJwhM8QwzMcCnia4an9KBsQmH1EWndMSdYvqlWCV6OW0PfPlD70L80rHl9W-vx4h8oe9FETSbeT-fo
@@ -20,7 +20,7 @@ config:
     secure: AAABAJBgfjzGVypxRD8oOluoYaZ6+rkRuJ0dvGpKYNzyRxepovpRkwDZli9rYS40frNSJg==
   aws:secretKey:
     secure: AAABAB5yiLg3l2kvn0TCSA4JzJzhTJqK6+QRfGRdMo8YJv+hm9ANZwwgCA9fiiY0hlYJOZz4pNrB4aBhSjqTliVsLoq3KsBW
-  agon_infra:agonWorkerImage: ghcr.io/jelgar/agon_worker:sha-4150d40
+  agon_infra:agonWorkerImage: ghcr.io/jelgar/agon_worker:sha-6321861
   agon_infra:grafanaAdminPassword:
     secure: AAABAMvy4LoxYNBmHwvlttPqHhd/6KHyDm2WELiFLWin+3lcCNPL8IP9fKjIpg==
   ovh:endpoint: ovh-eu
@@ -30,6 +30,7 @@ config:
   ovh:consumerKey:
     secure: AAABANAOlZN4I/ZaMhGF/kIg0w/S8cxq1jlx8xwHJUJZ7GoY/s+4PBPozsU42nP8CnaORv/kDYk7ujNHjXQTzw==
   agon_infra:nodeIp: 51.38.64.148
+  agon_infra:k3sVersion: v1.37.3+k3s1
   agon_infra:nodeServiceName: vps-0a0d860d.vps.ovh.net
   agon_infra:supabaseJwksUrl: https://gkebmzhvdbsktamfdsil.supabase.co/auth/v1/.well-known/jwks.json
   agon_infra:agonStaticJwks: '{"keys":[{"kty":"EC","crv":"P-256","alg":"ES256","use":"sig","kid":"agon-test","x":"BfABiGvViutZXbhJ94phPDxQiSsx8srjwuS_GXDa_8I","y":"w9keuf1Io98x-EiIT0DLSeP7ttIUvPdBp9kOTq3p9tE"}]}'

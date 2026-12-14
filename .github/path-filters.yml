@@ -22,3 +22,14 @@ ui:
 garmin:
   - 'agon_garmin_app/**'
   - '.github/workflows/build-garmin.yml'
+# The integration tests compile against the OpenAPI client generated from
+# agon_service's schema, so a change to the API (or anything it is built from)
+# can break them, as can a change to the tests themselves.
+tests:
+  - 'agon_tests/**'
+  - 'agon_service/**'
+  - 'agon_core/**'
+  - 'agon_services_core/**'
+  - 'Cargo.toml'
+  - 'Cargo.lock'
+  - '.github/workflows/compile-tests.yml'

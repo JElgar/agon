@@ -181,9 +181,9 @@ export function AcceptInvitePage() {
 function destinationFor(detail?: InvitationDetail): string {
   if (!detail) return '/feed'
   const context = detail.context as InvitationContext
-  return context.type === 'Match'
-    ? `/matches/${context.match_id}`
-    : `/teams/${context.team_id}`
+  if (context.type === 'Match') return `/matches/${context.match_id}`
+  if (context.type === 'Tournament') return `/tournaments/${context.tournament_id}`
+  return `/teams/${context.team_id}`
 }
 
 /** Human labels for the invite context. `name` may be blank (server snapshot), so fall back. */
@@ -197,6 +197,13 @@ function contextLabel(context: InvitationContext): {
       name: context.match_name || 'a match',
       kind: '',
       action: 'View match',
+    }
+  }
+  if (context.type === 'Tournament') {
+    return {
+      name: context.tournament_name || 'a tournament',
+      kind: '',
+      action: 'View tournament',
     }
   }
   return {

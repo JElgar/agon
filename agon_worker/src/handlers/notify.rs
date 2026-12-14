@@ -194,6 +194,8 @@ async fn notify_invitation(
                 status: "pending".to_string(),
             }
         }
+        // Only join links carry a tournament context; no invitation does.
+        InvitationContextRecord::Tournament { .. } => return Ok(()),
     };
 
     let notif = NotificationRecord {

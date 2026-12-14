@@ -1,3 +1,4 @@
+use super::tournament_joining::tournament_open_join_to_record;
 use crate::access::{AuthSchema, require_uid};
 use crate::hydrate::{batch_team_metas, hydrate_side_team};
 use crate::mapping::{
@@ -11,7 +12,7 @@ use crate::models::{
     TournamentStandingsRow,
 };
 use crate::pagination::page_limit;
-use crate::permissions::caller_is_tournament_admin;
+use crate::permissions::{caller_is_tournament_admin, caller_tournament_authority_role};
 use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
 use poem::Result;
@@ -84,11 +85,10 @@ pub(super) struct TournamentsApi;
 
 #[OpenApi]
 impl TournamentsApi {
-    /// Create a tournament. Entries are added afterwards (`POST
-    /// /tournaments/:id/entries`, organiser-direct-add only in v1) and the
-    /// match list is generated once the organiser calls `start`. v1 only
-    /// supports `entry_audience: "teams"` — see `CreateTournamentInput`'s
-    /// doc comment.
+    /// Create a tournament. Entries come afterwards: an admin adds them
+    /// (`POST /tournaments/:id/entries`), or players join themselves (`POST
+    /// /tournaments/:id/join`) through a join link or the open-join policy.
+    /// The match list is generated once an admin calls `start`.
     #[oai(path = "/tournaments", method = "post")]
     async fn create_tournament(
         &self,
@@ -103,6 +103,9 @@ impl TournamentsApi {
         let format = match input.format {
             TournamentFormat::Knockout => dao::records::TournamentFormatRecord::Knockout,
             TournamentFormat::League => dao::records::TournamentFormatRecord::League,
+            TournamentFormat::Rotating => {
+                return create_rotating_tournament(dao, uid, input).await;
+            }
         };
         // A supplied match_format must be for this tournament's own sport —
         // same check as `CreateMatchInput.format`.
@@ -234,6 +237,9 @@ impl TournamentsApi {
         // auto-generates its bracket, so there's nothing for it to choose
         // (James, 2026-11-09: "for knockout we can keep it as is").
         let generation = match (format, &input.generation) {
+            (dao::records::TournamentFormatRecord::Rotating, _) => unreachable!(
+                "rotating tournaments are handled by `create_rotating_tournament` earlier in this function and never reach this point"
+            ),
             (dao::records::TournamentFormatRecord::Knockout, None) => {
                 dao::records::TournamentGenerationRecord::RoundRobin { times: 1 }
             }
@@ -262,6 +268,11 @@ impl TournamentsApi {
                 dao::records::TournamentGenerationRecord::RoundRobin { times: r.times }
             }
         };
+        let open_join =
+            match tournament_open_join_to_record(entry_audience, input.open_join.as_ref()) {
+                Ok(p) => p,
+                Err(msg) => return Ok(CreateTournamentResponse::ValidationError(PlainText(msg))),
+            };
         let now = now_iso();
         let tournament_id = new_id();
         let tournament = dao::records::TournamentRecord {
@@ -299,6 +310,7 @@ impl TournamentsApi {
                 dao::records::MatchPlayerRole::Owner,
             )]),
             squad_labels: std::collections::HashMap::new(),
+            open_join,
             created_at: now,
         };
 
@@ -325,19 +337,25 @@ impl TournamentsApi {
         Path(tournament_id): Path<String>,
     ) -> Result<GetTournamentResponse> {
         info!("Getting tournament {tournament_id}");
-        require_uid(dao, &jwt_data).await?;
-        match dao
+        let uid = require_uid(dao, &jwt_data).await?;
+        let Some(record) = dao
             .get_tournament(&tournament_id)
             .await
             .map_err(dao_internal)?
-        {
-            Some(t) => Ok(GetTournamentResponse::Tournament(Json(
-                tournament_from_record(&t),
-            ))),
-            None => Ok(GetTournamentResponse::NotFound(PlainText(
+        else {
+            return Ok(GetTournamentResponse::NotFound(PlainText(
                 "tournament not found".into(),
-            ))),
-        }
+            )));
+        };
+        let mut tournament = tournament_from_record(&record);
+        tournament.viewer_role = caller_tournament_authority_role(&record, &uid)
+            .map(crate::mapping::match_player_role_from_record);
+        tournament.viewer_entry_status = dao
+            .get_tournament_entry(&tournament_id, &uid)
+            .await
+            .map_err(dao_internal)?
+            .map(|e| e.status);
+        Ok(GetTournamentResponse::Tournament(Json(tournament)))
     }
 
     /// League standings, computed on read from the tournament's generated
@@ -367,13 +385,16 @@ impl TournamentsApi {
                 "tournament not found".into(),
             )));
         };
-        if tournament.format != dao::records::TournamentFormatRecord::League {
+        if tournament.format == dao::records::TournamentFormatRecord::Knockout {
             return Ok(GetTournamentStandingsResponse::ValidationError(PlainText(
-                "standings only apply to a league tournament".into(),
+                "standings only apply to a league or rotating tournament".into(),
             )));
         }
+        let rotating = tournament.format == dao::records::TournamentFormatRecord::Rotating;
 
         let mut rows: HashMap<String, TournamentStandingsRow> = HashMap::new();
+        // Guests in a rotating tournament, by match player id.
+        let mut guest_names: HashMap<String, String> = HashMap::new();
         let mut cursor: Option<String> = None;
         loop {
             let page = dao
@@ -384,15 +405,45 @@ impl TournamentsApi {
                 let Some(confirmed) = &m.confirmed_score else {
                     continue;
                 };
-                let team_ids: Vec<(String, String)> = m
-                    .sides
-                    .values()
-                    .filter_map(|s| s.team_id.as_ref().map(|t| (s.side_id.clone(), t.clone())))
-                    .collect();
+                // A league standing is per team. A rotating tournament has
+                // no teams, so each row is a player (`entrant_id` is their
+                // user id) credited with their side's result in every round
+                // they played.
+                let team_ids: Vec<(String, String)> = if rotating {
+                    dao.get_match(&m.id)
+                        .await
+                        .map_err(dao_internal)?
+                        .map(|agg| {
+                            agg.players
+                                .iter()
+                                .filter(|p| p.has_joined())
+                                .filter_map(|p| {
+                                    let key = match &p.user_id {
+                                        Some(user_id) => user_id.clone(),
+                                        None => {
+                                            guest_names.insert(
+                                                p.player_id.clone(),
+                                                p.display_name.clone().unwrap_or_default(),
+                                            );
+                                            p.player_id.clone()
+                                        }
+                                    };
+                                    Some((p.side_id.clone()?, key))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    m.sides
+                        .values()
+                        .filter_map(|s| s.team_id.as_ref().map(|t| (s.side_id.clone(), t.clone())))
+                        .collect()
+                };
                 for (_, team_id) in &team_ids {
                     rows.entry(team_id.clone())
                         .or_insert(TournamentStandingsRow {
                             entrant_id: team_id.clone(),
+                            display_name: guest_names.get(team_id).cloned(),
                             played: 0,
                             won: 0,
                             drawn: 0,
@@ -427,6 +478,38 @@ impl TournamentsApi {
             match page.next_cursor {
                 Some(c) => cursor = Some(c),
                 None => break,
+            }
+        }
+
+        // Everyone in a rotating tournament's pool is on the table, even
+        // before their first round.
+        if rotating {
+            let mut cursor: Option<String> = None;
+            loop {
+                let page = dao
+                    .list_tournament_entries(&tournament_id, cursor.as_deref(), 50)
+                    .await
+                    .map_err(dao_internal)?;
+                for e in page.items.iter().filter(|e| e.status == "accepted") {
+                    let row = rows
+                        .entry(e.entrant_id.clone())
+                        .or_insert(TournamentStandingsRow {
+                            entrant_id: e.entrant_id.clone(),
+                            display_name: None,
+                            played: 0,
+                            won: 0,
+                            drawn: 0,
+                            lost: 0,
+                            points: 0,
+                        });
+                    if e.display_name.is_some() {
+                        row.display_name = e.display_name.clone();
+                    }
+                }
+                match page.next_cursor {
+                    Some(c) => cursor = Some(c),
+                    None => break,
+                }
             }
         }
 
@@ -541,4 +624,107 @@ impl TournamentsApi {
             tournament_from_record(&tournament),
         )))
     }
+}
+
+/// Creates a rotating tournament: no entries and no generated fixtures. It
+/// starts `open`; once the organiser starts it (`POST /tournaments/{id}/start`)
+/// they add each round as a match (`POST /matches` with `tournament_id`),
+/// picking the sides each time.
+async fn create_rotating_tournament(
+    dao: &dao::Dao,
+    uid: String,
+    input: CreateTournamentInput,
+) -> Result<CreateTournamentResponse> {
+    let invalid = |msg: &str| {
+        Ok(CreateTournamentResponse::ValidationError(PlainText(
+            msg.into(),
+        )))
+    };
+    if let Some(fmt) = &input.match_format {
+        let tag = match_format_sport_tag(fmt);
+        if tag != match_type_tag(&input.match_type) {
+            return invalid(&format!(
+                "match_format is for `{tag}` but tournament is `{}`",
+                match_type_tag(&input.match_type)
+            ));
+        }
+    }
+    if input.entry_audience != TournamentEntryAudience::Players {
+        return invalid(
+            "a rotating tournament is between players, so entry_audience must be `players`",
+        );
+    }
+    if input.team_formation.is_some() || input.squad_size.is_some() || input.generation.is_some() {
+        return invalid(
+            "team_formation, squad_size and generation don't apply to a rotating tournament: it has no squads or fixtures",
+        );
+    }
+    let Ok(timezone) = input.timezone.parse::<chrono_tz::Tz>() else {
+        return invalid(&format!(
+            "timezone `{}` is not a recognised IANA timezone name",
+            input.timezone
+        ));
+    };
+    use chrono::Datelike;
+    let weekday = input
+        .first_round_starts_at
+        .with_timezone(&timezone)
+        .weekday()
+        .num_days_from_sunday() as u8;
+    if let Some(max) = input.max_teams
+        && max < 2
+    {
+        return Ok(CreateTournamentResponse::ValidationError(PlainText(
+            "a rotating tournament's maximum must be at least 2 players".to_string(),
+        )));
+    }
+    let open_join = match tournament_open_join_to_record(
+        dao::records::TournamentEntryAudienceRecord::Players,
+        input.open_join.as_ref(),
+    ) {
+        Ok(p) => p,
+        Err(msg) => return invalid(&msg),
+    };
+    let tournament = dao::records::TournamentRecord {
+        id: new_id(),
+        created_by_user_id: uid.clone(),
+        name: input.name,
+        description: input.description,
+        match_type: match_type_tag(&input.match_type).to_string(),
+        format: dao::records::TournamentFormatRecord::Rotating,
+        match_format: input.match_format.as_ref().map(match_format_to_record),
+        status: "open".to_string(),
+        entry_audience: dao::records::TournamentEntryAudienceRecord::Players,
+        team_formation: None,
+        squad_size: None,
+        min_teams: 2,
+        max_teams: input.max_teams,
+        location: input.location.as_ref().map(location_to_record),
+        frequency: "weekly".to_string(),
+        weekday,
+        first_round_starts_at: input
+            .first_round_starts_at
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        timezone: input.timezone,
+        points_win: 1,
+        points_draw: 0,
+        points_loss: 0,
+        seeding: dao::records::TournamentSeedingRecord::Random,
+        generation: dao::records::TournamentGenerationRecord::Manual,
+        entry_count: 0,
+        authority: std::collections::HashMap::from([(uid, dao::records::MatchPlayerRole::Owner)]),
+        squad_labels: std::collections::HashMap::new(),
+        open_join,
+        created_at: now_iso(),
+    };
+    match dao.create_tournament(&tournament).await {
+        Ok(()) => {}
+        Err(dao::DaoError::Conflict(msg)) => {
+            return Ok(CreateTournamentResponse::ValidationError(PlainText(msg)));
+        }
+        Err(e) => return Err(dao_internal(e)),
+    }
+    Ok(CreateTournamentResponse::Tournament(Json(
+        tournament_from_record(&tournament),
+    )))
 }

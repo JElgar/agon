@@ -599,9 +599,9 @@ impl TournamentJoiningApi {
             Ok(()) => Ok(JoinTournamentResponse::Entry(Json(
                 tournament_entry_from_record(&entry),
             ))),
-            Err(dao::DaoError::Conflict(_)) => Ok(JoinTournamentResponse::Conflict(PlainText(
-                "you're already in this tournament".into(),
-            ))),
+            Err(dao::DaoError::Conflict(msg)) => {
+                Ok(JoinTournamentResponse::Conflict(PlainText(msg)))
+            }
             Err(e) => Err(dao_internal(e)),
         }
     }
@@ -704,6 +704,9 @@ impl TournamentJoiningApi {
             .await
         {
             Ok(()) => {}
+            Err(dao::DaoError::Conflict(msg)) => {
+                return Ok(ApproveTournamentEntryResponse::Conflict(PlainText(msg)));
+            }
             Err(dao::DaoError::NotFound(_)) => {
                 return Ok(ApproveTournamentEntryResponse::NotFound(PlainText(
                     "no request to join from this player".into(),

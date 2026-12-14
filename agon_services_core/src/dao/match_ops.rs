@@ -222,6 +222,27 @@ impl Dao {
         match_: &MatchRecord,
         players: &[MatchPlayerRecord],
     ) -> DaoResult<()> {
+        let items = self.match_creation_items(match_, players)?;
+        let tx = self
+            .client
+            .transact_write_items()
+            .set_transact_items(Some(items));
+        match tx.send().await {
+            Ok(_) => Ok(()),
+            Err(e) if super::is_transaction_conditional_failure(&e) => Err(DaoError::Conflict(
+                format!("match {} already exists", match_.id),
+            )),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
+    }
+
+    /// Build the same match, roster and feed writes for standalone matches
+    /// and for rounds that also need to update the tournament atomically.
+    pub(super) fn match_creation_items(
+        &self,
+        match_: &MatchRecord,
+        players: &[MatchPlayerRecord],
+    ) -> DaoResult<Vec<TransactWriteItem>> {
         let mut match_ = match_.clone();
         for side in match_.sides.values_mut() {
             let (player_count, roster_preview) = side_roster(&side.side_id, players);
@@ -271,18 +292,14 @@ impl Dao {
             .build()
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
 
-        let mut tx = self
-            .client
-            .transact_write_items()
-            .transact_items(TransactWriteItem::builder().put(put_meta).build());
-
+        let mut items = vec![TransactWriteItem::builder().put(put_meta).build()];
         for player in players {
             let put = Put::builder()
                 .table_name(self.table())
                 .set_item(Some(self.match_player_item(&match_.id, player)?))
                 .build()
                 .map_err(|e| DaoError::Dynamo(e.to_string()))?;
-            tx = tx.transact_items(TransactWriteItem::builder().put(put).build());
+            items.push(TransactWriteItem::builder().put(put).build());
 
             // Write the participant's *own* feed row synchronously so a match
             // they're playing in shows on their feed the moment it's created.
@@ -309,17 +326,11 @@ impl Dao {
                     .set_item(Some(feed_item))
                     .build()
                     .map_err(|e| DaoError::Dynamo(e.to_string()))?;
-                tx = tx.transact_items(TransactWriteItem::builder().put(feed_put).build());
+                items.push(TransactWriteItem::builder().put(feed_put).build());
             }
         }
 
-        match tx.send().await {
-            Ok(_) => Ok(()),
-            Err(e) if super::is_transaction_conditional_failure(&e) => Err(DaoError::Conflict(
-                format!("match {} already exists", match_.id),
-            )),
-            Err(e) => Err(DaoError::Dynamo(e.to_string())),
-        }
+        Ok(items)
     }
 
     /// Fetch the match aggregate (meta + sides + players). `None` if the meta

@@ -71,6 +71,24 @@ pub(crate) fn describe_transact_error(err: &SdkError<TransactWriteItemsError>) -
     err.to_string()
 }
 
+/// Whether the transact-item at `index` (0-based, matching the order items
+/// were added via `transact_items`) failed its own `ConditionExpression`, for
+/// a cancelled `TransactWriteItems`. `false` for any other kind of failure
+/// (network, throttling, ...) — those should propagate as real errors, not
+/// get misread as "the condition failed".
+pub(super) fn item_condition_failed(err: &SdkError<TransactWriteItemsError>, index: usize) -> bool {
+    match err {
+        SdkError::ServiceError(se) => match se.err() {
+            TransactWriteItemsError::TransactionCanceledException(e) => {
+                e.cancellation_reasons().get(index).and_then(|r| r.code())
+                    == Some("ConditionalCheckFailed")
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// True if a `TransactWriteItems` failure was caused by a condition check (one
 /// of our `attribute_(not_)exists` guards) rather than a transient error.
 /// Shared by every op that runs a guarded transaction.

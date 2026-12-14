@@ -10,6 +10,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
+        with:
+          openapi: 'none'
       - run: cargo fmt -- --check
       - run: cargo clippy -- -D warnings
 
@@ -28,6 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
+        with:
+          openapi: 'none'
       - run: cargo build
 
     # TODO cargo run and then make tests work against localhost (without docker maybe? - or build docke rand use taht)

@@ -12,6 +12,9 @@ on:
         type: boolean
         default: false
     outputs:
+      build_ci:
+        description: 'Shared setup or build workflows changed'
+        value: ${{ jobs.changes.outputs.build_ci }}
       service:
         description: 'agon_service (or a shared agon_core/agon_services_core/workspace-manifest) changed'
         value: ${{ jobs.changes.outputs.service }}
@@ -32,6 +35,7 @@ jobs:
   changes:
     runs-on: ubuntu-latest
     outputs:
+      build_ci: ${{ steps.filter.outputs.build_ci }}
       service: ${{ steps.service.outputs.service || steps.filter.outputs.service }}
       worker: ${{ steps.worker.outputs.worker || steps.filter.outputs.worker }}
       ui: ${{ steps.ui.outputs.ui || steps.filter.outputs.ui }}

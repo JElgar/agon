@@ -11,23 +11,19 @@ jobs:
 
   build-service:
     needs: changes
-    if: needs.changes.outputs.service == 'true' || needs.changes.outputs.worker == 'true'
-    uses: JElgar/agon/.github/workflows/build-service.yml@main
+    if: needs.changes.outputs.service == 'true' || needs.changes.outputs.worker == 'true' || needs.changes.outputs.build_ci == 'true'
+    uses: ./.github/workflows/build-service.yml
     secrets: inherit
 
   build-ui:
     needs: changes
-    if: needs.changes.outputs.ui == 'true'
-    uses: JElgar/agon/.github/workflows/build-ui.yml@main
+    if: needs.changes.outputs.ui == 'true' || needs.changes.outputs.build_ci == 'true'
+    uses: ./.github/workflows/build-ui.yml
     secrets: inherit
 
   build-garmin:
     needs: changes
     if: needs.changes.outputs.garmin == 'true'
-    # Same-repo relative path (not `@main`, unlike build-service/build-ui
-    # above): the garmin filter also fires on edits to build-garmin.yml
-    # itself, and those only get tested here if the PR's own version of the
-    # file is what runs.
     uses: ./.github/workflows/build-garmin.yml
     secrets: inherit
 
@@ -37,6 +33,6 @@ jobs:
   # current schema; this just checks the tests build against it.
   compile-tests:
     needs: changes
-    if: needs.changes.outputs.tests == 'true'
+    if: needs.changes.outputs.tests == 'true' || needs.changes.outputs.build_ci == 'true'
     # Same-repo relative path so edits to the workflow are tested by the PR.
     uses: ./.github/workflows/compile-tests.yml

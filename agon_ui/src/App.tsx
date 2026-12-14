@@ -49,6 +49,7 @@ import { MatchRecordingPage } from '@/pages/MatchRecordingPage'
 import { YoutubeConnectionPage } from '@/pages/YoutubeConnectionPage'
 import { TeamsPage } from '@/pages/TeamsPage'
 import { TeamPage } from '@/pages/TeamPage'
+import { TeamInvitesPage } from '@/pages/TeamInvitesPage'
 import { useIsAdmin } from '@/hooks/useIsAdmin'
 import { currentUserQuery } from '@/hooks/useCurrentUser'
 import { CreatePage } from '@/pages/CreatePage'
@@ -201,6 +202,7 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/matches/:matchId/record" element={<MatchRecordingPage />} />
           <Route path="/teams" element={<TeamsPage />} />
           <Route path="/teams/:teamId" element={<TeamPage />} />
+          <Route path="/teams/:teamId/invites" element={<TeamInvitesPage />} />
           <Route path="/tournaments/new" element={<CreateTournamentPage />} />
           <Route path="/tournaments/:tournamentId" element={<TournamentPage />} />
           <Route path="/tournaments/:tournamentId/entries" element={<TournamentEntriesPage />} />

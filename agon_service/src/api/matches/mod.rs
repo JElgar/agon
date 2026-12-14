@@ -1,6 +1,7 @@
 //! List, read and write match routes. Keep all methods for each path in
 //! this one OpenAPI implementation so schema generation retains every verb.
 
+mod convert_to_tournament;
 mod create;
 mod update;
 
@@ -17,7 +18,7 @@ use crate::mapping::{
     match_type_tag, search_match_from_records,
 };
 use crate::media::{sign_match_headers, sign_search_match_headers};
-use crate::models::{CreateMatchInput, UpdateMatchInput};
+use crate::models::{ConvertMatchToTournamentInput, CreateMatchInput, UpdateMatchInput};
 use crate::models::{
     ErrorMessage, Match, MatchPage, MatchStatus, MatchType, SearchMatch, SortOrder,
 };
@@ -25,6 +26,7 @@ use crate::pagination::{opensearch_internal, page_limit, search_cursor, search_o
 use crate::permissions::{caller_is_participant, caller_match_authority_role};
 use crate::team::TeamMatchMode;
 use agon_services_core::dao;
+use convert_to_tournament::ConvertMatchToTournamentResponse;
 use create::CreateMatchResponse;
 use poem::Result;
 use poem::web::Data;
@@ -320,6 +322,30 @@ impl MatchesApi {
         input: Json<CreateMatchInput>,
     ) -> Result<CreateMatchResponse> {
         create::create_match(dao, device_touch, assets, jwt_data, input.0).await
+    }
+
+    /// Ends a match that's in progress as one round of a rotating
+    /// tournament and opens the next round with the new sides. The first
+    /// conversion creates the tournament (named after the match, with the match's
+    /// owner and admins as its organisers) and makes this match its first
+    /// round; converting a match that's already a round of a rotating
+    /// tournament adds another round to it. The new round copies this
+    /// match's details, sides and joined players, and starts out in
+    /// progress. Players who are still only invited stay on this match.
+    ///
+    /// Owner or admin only. Rejects a match that isn't in progress, or one
+    /// that belongs to a league or knockout tournament.
+    #[oai(path = "/matches/:match_id/convert-to-tournament", method = "post")]
+    async fn convert_match_to_tournament(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        Data(assets): Data<&Assets>,
+        AuthSchema(jwt_data): AuthSchema,
+        Path(match_id): Path<String>,
+        input: Json<ConvertMatchToTournamentInput>,
+    ) -> Result<ConvertMatchToTournamentResponse> {
+        convert_to_tournament::convert_match_to_tournament(dao, assets, jwt_data, match_id, input.0)
+            .await
     }
 
     #[oai(path = "/matches/:match_id", method = "patch")]

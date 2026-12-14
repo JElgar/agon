@@ -82,6 +82,9 @@ fn push_link(ui_base_url: &str, kind: &NotificationKindRecord) -> String {
         NotificationKindRecord::InvitationAccepted { context, .. } => match context {
             InvitationContextRecord::Match { match_id, .. } => format!("/matches/{match_id}"),
             InvitationContextRecord::Team { team_id, .. } => format!("/teams/{team_id}"),
+            InvitationContextRecord::Tournament { tournament_id, .. } => {
+                format!("/tournaments/{tournament_id}")
+            }
         },
         NotificationKindRecord::Follow { actor_user_id } => format!("/users/{actor_user_id}"),
         NotificationKindRecord::Like { match_id, .. } => format!("/matches/{match_id}"),

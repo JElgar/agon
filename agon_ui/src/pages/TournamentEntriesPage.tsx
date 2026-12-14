@@ -31,6 +31,11 @@ import { AutoAssignSheet } from '@/components/agon/AutoAssignSheet'
 import { TeamPicker } from '@/components/agon/TeamPicker'
 import { CARD, ColourSwatches, FormSection } from '@/components/agon/logmatch/parts'
 import { tournamentEntryAudienceLabel } from '@/lib/tournaments'
+import {
+  TournamentJoinLinks,
+  TournamentJoinRequests,
+  TournamentWhoCanJoin,
+} from '@/components/agon/TournamentJoinSettings'
 import { colourFromName, defaultSquadLabel, nameFromColour } from '@/lib/sideColours'
 
 type Tournament = components['schemas']['Tournament']
@@ -157,10 +162,18 @@ export function TournamentEntriesPage() {
     queryClient.invalidateQueries({ queryKey: ['tournament', tournamentId] })
 
   const addEntryMutation = useMutation({
-    mutationFn: async ({ entrant_id, seed }: { entrant_id: string; seed?: number }) => {
+    mutationFn: async ({
+      entrant_id,
+      seed,
+      guest_name,
+    }: {
+      entrant_id: string
+      seed?: number
+      guest_name?: string
+    }) => {
       const { error } = await fetchClient.POST('/tournaments/{tournament_id}/entries', {
         params: { path: { tournament_id: tournamentId! } },
-        body: { entrant_id, seed },
+        body: { entrant_id, seed, guest_name },
       })
       if (error) throw new Error('Could not add that entry')
     },
@@ -214,9 +227,14 @@ export function TournamentEntriesPage() {
   })
 
   const tournament = tournamentQuery.data
-  const entries = entriesQuery.data ?? []
+  const allEntries = entriesQuery.data ?? []
+  const entries = allEntries.filter((e) => e.status === 'accepted')
+  const requests = allEntries.filter((e) => e.status === 'requested')
+  const isRotating = tournament?.format === 'rotating'
+  const isPlayers = tournament?.entry_audience === 'players'
+  const isAdmin = tournament?.viewer_role != null
   const entrantDisplays = useEntrantDisplays(
-    entries.map((e) => e.entrant_id),
+    allEntries.filter((e) => !e.display_name).map((e) => e.entrant_id),
     tournament?.entry_audience,
   )
 
@@ -243,6 +261,19 @@ export function TournamentEntriesPage() {
 
       {tournament && (
         <>
+          {isAdmin && isPlayers && tournament.status === 'open' && (
+            <>
+              <TournamentJoinRequests
+                tournament={tournament}
+                requests={requests}
+                displays={entrantDisplays}
+              />
+              <FormSection title="Joining">
+                <TournamentWhoCanJoin tournament={tournament} />
+                <TournamentJoinLinks tournament={tournament} />
+              </FormSection>
+            </>
+          )}
           <FormSection
             title={`Add ${tournamentEntryAudienceLabel(tournament.entry_audience).toLowerCase()}`}
           >
@@ -252,17 +283,22 @@ export function TournamentEntriesPage() {
                 onAdd={(entrant_id, seed) => addEntryMutation.mutate({ entrant_id, seed })}
               />
             ) : (
-              <UserSearchRow
-                taken={entries.map((e) => e.entrant_id)}
-                onAdd={(user) => addEntryMutation.mutate({ entrant_id: user.id })}
-              />
+              <>
+                <UserSearchRow
+                  taken={allEntries.map((e) => e.entrant_id)}
+                  onAdd={(user) => addEntryMutation.mutate({ entrant_id: user.id })}
+                />
+                <AddGuestRow
+                  onAdd={(name) => addEntryMutation.mutate({ entrant_id: '', guest_name: name })}
+                />
+              </>
             )}
             {addEntryMutation.isError && (
               <p className="text-sm text-destructive">{addEntryMutation.error.message}</p>
             )}
           </FormSection>
 
-          {tournament.entry_audience === 'players' ? (
+          {tournament.entry_audience === 'players' && !isRotating ? (
             <SquadBoard
               tournament={tournament}
               onChanged={invalidate}
@@ -351,6 +387,32 @@ function AddTeamEntryRow({
   )
 }
 
+/** A name box for adding a guest with no account to a players tournament;
+ *  the server gives them one id they keep in every match they play. */
+function AddGuestRow({ onAdd }: { onAdd: (name: string) => void }) {
+  const [name, setName] = useState('')
+  return (
+    <div className="flex items-center gap-2">
+      <Input
+        className="h-10 flex-1"
+        placeholder="Add a guest by name…"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+      />
+      <Button
+        size="sm"
+        disabled={name.trim() === ''}
+        onClick={() => {
+          onAdd(name.trim())
+          setName('')
+        }}
+      >
+        Add guest
+      </Button>
+    </div>
+  )
+}
+
 function EntryRow({
   entry,
   display,
@@ -360,7 +422,7 @@ function EntryRow({
   display: EntrantDisplay | undefined
   onRemove: () => void
 }) {
-  const name = display?.name ?? entry.entrant_id
+  const name = entry.display_name ?? display?.name ?? entry.entrant_id
 
   return (
     <div className="flex items-center gap-2.5 border-b py-2.5 last:border-b-0">

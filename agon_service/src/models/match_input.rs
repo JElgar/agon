@@ -12,6 +12,10 @@ pub(crate) struct AddMatchPlayerInput {
     pub(crate) display_name: Option<String>,
     /// The side they played for. None to add them unassigned.
     pub(crate) side_id: Option<String>,
+    /// For a guest in a round of a rotating tournament: their entry's id, so
+    /// they keep one id across every round. Must name a guest entry of the
+    /// match's tournament.
+    pub(crate) player_id: Option<String>,
 }
 
 /// Reassign an existing player to a side (or correct who played for whom).
@@ -177,14 +181,16 @@ pub(crate) struct CreateMatchInput {
     /// anyone is seen doing it.
     pub(crate) ranked: Option<bool>,
     /// Adds this match to an existing tournament — manual-generation
-    /// leagues only (see `TournamentGenerationRecord`'s doc comment); a
-    /// knockout or auto-generated league tournament's matches are only ever
-    /// created by `start_tournament`. The tournament must be
-    /// `"in_progress"`, and the caller must be its owner/admin. Each side's
-    /// `team_id` (or `tournament_squad`, for a teamless tournament) must
-    /// reference one of the tournament's accepted entrants. The resulting
-    /// match carries no `tournament_round` — manually-added matches aren't
-    /// part of a round/bracket structure.
+    /// leagues, or a rotating tournament; a knockout or auto-generated
+    /// league tournament's matches are only ever created by
+    /// `start_tournament`. The tournament must be `"in_progress"`, and the
+    /// caller must be its owner/admin. In a league, each side's `team_id`
+    /// (or `tournament_squad`, for a teamless tournament) must reference one
+    /// of the tournament's accepted entrants, and the match carries no
+    /// `tournament_round` — manually-added matches aren't part of a
+    /// round/bracket structure. In a rotating tournament the sides are
+    /// ad-hoc (no team or squad) and the match becomes the next numbered
+    /// round.
     pub(crate) tournament_id: Option<String>,
 }
 
@@ -326,4 +332,20 @@ pub(crate) struct SetSideJoinSettingsInput {
     pub(crate) side_id: String,
     pub(crate) max_players: Option<u32>,
     pub(crate) team_join_enabled: bool,
+}
+
+/// Converts a match to a round of a rotating tournament (or extends one) by ending the current match
+/// as one round and opening the next with different sides.
+#[derive(Object)]
+pub(crate) struct ConvertMatchToTournamentInput {
+    /// Who plays on which side in the next round. Players not listed keep
+    /// the side they have now, so only the players who change teams need to
+    /// be sent. Side ids are this match's own; the next round's sides are
+    /// copies of them.
+    pub(crate) side_assignments: Vec<SetPlayerSideInput>,
+    /// The final score of the round being ended. Leave out for a live-scored
+    /// match: the server uses the score its live events add up to.
+    pub(crate) score: Option<Score>,
+    /// The winning side of the round being ended, if `score` doesn't say.
+    pub(crate) winner_side_id: Option<String>,
 }

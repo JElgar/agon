@@ -152,14 +152,27 @@ export function MatchSeriesPage() {
                 <button
                   key={occurrence.match_id}
                   type="button"
-                  onClick={() => navigate(`/matches/${occurrence.match_id}`)}
+                  onClick={() =>
+                    navigate(
+                      occurrence.tournament_id
+                        ? `/tournaments/${occurrence.tournament_id}`
+                        : `/matches/${occurrence.match_id}`,
+                    )
+                  }
                   className="flex items-center gap-3 rounded-2xl border bg-card p-3.5 text-left transition-colors hover:bg-accent/50"
                 >
                   <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-bold text-muted-foreground">
                     {occurrence.index + 1}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-                    {scheduledDateTime(occurrence.starts_at)}
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm font-semibold">
+                      {scheduledDateTime(occurrence.starts_at)}
+                    </span>
+                    {occurrence.tournament_name && (
+                      <span className="truncate text-xs text-muted-foreground">
+                        Tournament · {occurrence.tournament_name}
+                      </span>
+                    )}
                   </span>
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                 </button>

@@ -22,6 +22,7 @@ mod series;
 mod start_tournament;
 mod teams;
 mod tournament_entries;
+mod tournament_joining;
 mod tournaments;
 mod uploads;
 mod users;
@@ -40,6 +41,7 @@ pub(crate) fn routes() -> impl OpenApi {
         (
             tournaments::TournamentsApi,
             tournament_entries::TournamentEntriesApi,
+            tournament_joining::TournamentJoiningApi,
             start_tournament::StartTournamentApi,
         ),
         (

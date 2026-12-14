@@ -72,6 +72,12 @@ export function joinLink(token: string): string {
   return `${window.location.origin}/join/${encodeURIComponent(token)}`
 }
 
+/** Absolute URL for a tournament join link's token, matching the
+ *  `/join-tournament/:token` route. */
+export function tournamentJoinLink(token: string): string {
+  return `${window.location.origin}/join-tournament/${encodeURIComponent(token)}`
+}
+
 /**
  * Share `url` via the native share sheet where available, else copy it to
  * the clipboard, else fall back to a `prompt` so the user can copy it by

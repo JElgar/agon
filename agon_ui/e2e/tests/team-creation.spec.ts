@@ -53,16 +53,30 @@ test.describe('team creation — real user search', () => {
       page.getByTestId('tagged-player-name').filter({ hasText: targetName }),
     ).toBeVisible()
 
+    const created = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/teams'),
+    )
     await page
       .getByRole('dialog')
       .getByRole('button', { name: 'Create team', exact: true })
       .click()
+    const teamId = (await (await created).json()).id as string
     await expect(page.getByRole('dialog')).toHaveCount(0)
 
     // ...and the invite actually went out, not just the client-side tag.
-    await page.getByRole('button', { name: teamName }).click()
-    await expect(page).toHaveURL(/\/teams\/[^/]+$/)
+    // Open the team by id: the "my teams" list is paginated in id order, so
+    // a new team is not reliably on its first page once the account has
+    // accumulated more than a page of teams.
+    await page.goto(`/teams/${teamId}`)
     await expect(page.getByText(targetName).first()).toBeVisible()
     await expect(page.getByText('· invited')).toBeVisible()
+
+    // Delete the team so repeated runs don't pile teams up on the test account.
+    await page.getByRole('button', { name: 'Delete team', exact: true }).click()
+    await page
+      .getByRole('dialog')
+      .getByRole('button', { name: 'Delete team', exact: true })
+      .click()
+    await expect(page).toHaveURL(/\/teams$/)
   })
 })

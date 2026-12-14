@@ -190,9 +190,12 @@ async fn asking_to_join_waits_for_an_admin() {
     assert_eq!(pending.entry_count, 0);
 
     // Only an admin can approve.
-    let res =
-        tournaments_tournament_id_entries_entrant_id_approve_post(&b, &tournament.id, &a_user.profile.id)
-            .await;
+    let res = tournaments_tournament_id_entries_entrant_id_approve_post(
+        &b,
+        &tournament.id,
+        &a_user.profile.id,
+    )
+    .await;
     assert_status(res, reqwest::StatusCode::FORBIDDEN);
     let approved = tournaments_tournament_id_entries_entrant_id_approve_post(
         &owner,

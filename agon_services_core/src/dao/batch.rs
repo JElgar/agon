@@ -64,9 +64,22 @@ impl Dao {
         keys: Vec<Item>,
         projection: Option<&str>,
     ) -> DaoResult<Vec<Item>> {
+        self.batch_get_with_consistency(keys, projection, false)
+            .await
+    }
+
+    pub(super) async fn batch_get_with_consistency(
+        &self,
+        keys: Vec<Item>,
+        projection: Option<&str>,
+        consistent: bool,
+    ) -> DaoResult<Vec<Item>> {
         let mut out = Vec::with_capacity(keys.len());
         for chunk in keys.chunks(BATCH_GET_MAX) {
-            out.extend(self.batch_get_chunk(chunk.to_vec(), projection).await?);
+            out.extend(
+                self.batch_get_chunk(chunk.to_vec(), projection, consistent)
+                    .await?,
+            );
         }
         Ok(out)
     }
@@ -78,6 +91,7 @@ impl Dao {
         &self,
         keys: Vec<Item>,
         projection: Option<&str>,
+        consistent: bool,
     ) -> DaoResult<Vec<Item>> {
         debug_assert!(
             keys.len() <= BATCH_GET_MAX,
@@ -92,8 +106,9 @@ impl Dao {
             }
             backoff(attempt).await;
 
-            let mut builder =
-                KeysAndAttributes::builder().set_keys(Some(std::mem::take(&mut pending)));
+            let mut builder = KeysAndAttributes::builder()
+                .consistent_read(consistent)
+                .set_keys(Some(std::mem::take(&mut pending)));
             if let Some(projection) = projection {
                 builder = builder.projection_expression(projection);
             }

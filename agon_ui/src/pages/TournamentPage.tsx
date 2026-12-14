@@ -438,8 +438,6 @@ function AddRoundSection({
   }
   const playedReady = unscored.length === 0 || unscoredRostersQuery.isSuccess;
   const [startsAt, setStartsAt] = useState(() => toDateTimeLocal(new Date()));
-  const [sideA, setSideA] = useState("Blues");
-  const [sideB, setSideB] = useState("Reds");
   // Anyone the organiser hasn't picked a side for alternates between the
   // sides, in pool order.
   const [choices, setChoices] = useState<Record<string, RoundChoice>>({});
@@ -452,24 +450,40 @@ function AddRoundSection({
   const lastRoundId = [...rounds]
     .filter((r) => r.status !== "cancelled")
     .sort((x, y) => +new Date(y.starts_at) - +new Date(x.starts_at))[0]?.id;
+  // The last round's sides and roster size are the starting point for this
+  // one: the same side names and colours, the same number a side.
   const lastRoundQuery = useQuery({
-    queryKey: ["tournament", tournament.id, "last-round-size", lastRoundId],
-    enabled: !!lastRoundId && !tournament.squad_size,
+    queryKey: ["tournament", tournament.id, "last-round", lastRoundId],
+    enabled: !!lastRoundId,
     queryFn: async () => {
       const { data, error } = await fetchClient.GET("/matches/{match_id}", {
         params: { path: { match_id: lastRoundId! } },
       });
-      if (error || !data) return 0;
+      if (error || !data) throw new Error("Could not load the last round");
       const counts = new Map<string, number>();
       for (const p of data.players)
         if (p.side_id)
           counts.set(p.side_id, (counts.get(p.side_id) ?? 0) + 1);
-      return Math.max(0, ...counts.values());
+      return {
+        perSide: Math.max(0, ...counts.values()),
+        sides: data.sides.slice(0, 2).map((side) => ({
+          name: side.name ?? "",
+          colour: side.colour ?? undefined,
+        })),
+      };
     },
   });
-  // The tournament's own setting wins, else the size of the last round.
-  const defaultPerSide =
-    tournament.squad_size ?? (lastRoundQuery.data || undefined);
+  const last = lastRoundQuery.data;
+  const [sideAEdit, setSideA] = useState<string | null>(null);
+  const [sideBEdit, setSideB] = useState<string | null>(null);
+  const sideA = sideAEdit ?? (last?.sides[0]?.name || "Blues");
+  const sideB = sideBEdit ?? (last?.sides[1]?.name || "Reds");
+  const colourOf = (name: string, index: 0 | 1) =>
+    colourFromName(name) ??
+    (name === last?.sides[index]?.name ? last.sides[index].colour : undefined) ??
+    SIDE_COLOURS[index].hex;
+  // The last round's size wins, else the tournament's own setting.
+  const defaultPerSide = last?.perSide || tournament.squad_size || undefined;
   const [perSideEdit, setPerSide] = useState<string | null>(null);
   const perSide = perSideEdit ?? (defaultPerSide ? String(defaultPerSide) : "");
   const sittingOut = (): Set<string> => {
@@ -552,12 +566,12 @@ function AddRoundSection({
           {
             client_id: "a",
             name: sideA.trim(),
-            colour: colourFromName(sideA) ?? SIDE_COLOURS[0].hex,
+            colour: colourOf(sideA, 0),
           },
           {
             client_id: "b",
             name: sideB.trim(),
-            colour: colourFromName(sideB) ?? SIDE_COLOURS[1].hex,
+            colour: colourOf(sideB, 1),
           },
         ],
         invites: [],
@@ -756,12 +770,12 @@ function AddRoundSection({
                 {
                   id: "a",
                   name: sideA || "Side A",
-                  colour: colourFromName(sideA) ?? SIDE_COLOURS[0].hex,
+                  colour: colourOf(sideA, 0),
                 },
                 {
                   id: "b",
                   name: sideB || "Side B",
-                  colour: colourFromName(sideB) ?? SIDE_COLOURS[1].hex,
+                  colour: colourOf(sideB, 1),
                 },
               ],
               onChoose: (sideByMember) =>

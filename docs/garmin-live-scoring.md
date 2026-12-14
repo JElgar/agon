@@ -588,6 +588,15 @@ Still to do, roughly in order:
     (item 13) is also unchanged — this is the recording start/pause state
     only, not the FIT lap boundaries.
 
+## Finishing a match from the watch
+
+Full-time on the watch also finishes the match: it posts the full-time event
+and then `POST /matches/:id/finish`, which is `PATCH /matches/:id` with
+`status: completed` for a client that can't send a PATCH. A paired device may
+call it, and the update endpoint refuses a device any other change to the
+match. A device sends no score; the server uses the one the live events add up
+to (any other caller must still supply one).
+
 ## Tournaments
 
 A tournament's matches are ordinary matches whose `tournament` field names
@@ -628,8 +637,7 @@ tournament, which also picks up roster changes) and `MatchContext` takes the
 `tournament` field from it, which starts the follower.
 
 Ending a match in a tournament is Full-time. The watch then treats the match
-as over (the server keeps it in progress until someone finishes it from the
-app, a call a paired watch isn't allowed to make), pauses the activity and
-moves on as above. "End activity" (the menu's last item, "End match" outside a
+as over straight away (the finish request, below, may not have reached the
+search index yet), pauses the activity and moves on as above. "End activity" (the menu's last item, "End match" outside a
 tournament) is the Save/Discard flow that finishes the whole recording and
 exits.

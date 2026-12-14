@@ -133,9 +133,9 @@ class TournamentFollower {
         }
         var list = buildMatchList(items as Array);
         var openId = getApp().matchContext.matchId;
-        // Full-time ends the match for the wearer even though the server
-        // keeps it in progress until someone finishes it (that call isn't
-        // open to a watch), so it is never counted as still going.
+        // Full-time ends the match for the wearer right away, without
+        // waiting for the finish request to show up in the search index, so
+        // it is never counted as still going.
         var ended = waiting || getApp().score.period == FootballScore.PERIOD_FULL_TIME;
         if (!ended) {
             if (containsMatch(list, openId)) {

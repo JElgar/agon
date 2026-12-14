@@ -108,12 +108,14 @@ class LiveApiClient {
     //! uses `onQueuedResponse` as ITS callback, which then invokes this
     //! one and starts the next queued request.
     var _currentCallback as Method?;
+    //! Whether the `finishMatch` request in flight is the second attempt.
+    var _finishIsRetry as Boolean;
     //! The URL of the request in flight, so a response for the previous
     //! match of a tournament can be told apart — see `setMatch`.
     var _currentUrl as String?;
     //! The match this device just switched away from. Queued and in-flight
-    //! requests for it (but not its metric batches, which still belong to
-    //! it) are dropped rather than applied to the new match.
+    //! requests for it (but not its metric batches or finishing it, which
+    //! still belong to it) are dropped rather than applied to the new match.
     var _staleMatchId as String?;
 
     function initialize() {
@@ -127,6 +129,7 @@ class LiveApiClient {
         _pendingRequests = [];
         _requestInFlight = false;
         _currentCallback = null;
+        _finishIsRetry = false;
         _currentUrl = null;
         _staleMatchId = null;
     }
@@ -182,7 +185,7 @@ class LiveApiClient {
     //! Whether `url` is a request for the match switched away from, other
     //! than a metric batch.
     function isStale(url as String) as Boolean {
-        if (_staleMatchId == null || url.find("/metrics") != null) {
+        if (_staleMatchId == null || url.find("/metrics") != null || url.find("/finish") != null) {
             return false;
         }
         return url.find("/matches/" + (_staleMatchId as String)) != null;
@@ -258,6 +261,43 @@ class LiveApiClient {
         // then either succeeds (the match genuinely has no prior events)
         // or comes back Conflict, which onAppendResponse already treats
         // as "re-fetch and retry" rather than a fatal error.
+    }
+
+    //! Mark the match finished (`POST /matches/:id/finish`) once full-time is
+    //! recorded. The server works out the score from the live events.
+    //! Queued behind the full-time event, and sent once more if the
+    //! first attempt fails outright; there's no on-watch error state, the
+    //! match can still be finished from the app.
+    function finishMatch() as Void {
+        if (_matchId == null) {
+            return;
+        }
+        sendFinish(false);
+    }
+
+    function sendFinish(isRetry as Boolean) as Void {
+        _finishIsRetry = isRetry;
+        var url = API_BASE_URL + "/matches/" + (_matchId as String) + "/finish";
+        var options = {
+            :method => Communications.HTTP_REQUEST_METHOD_POST,
+            :headers => {
+                "Authorization" => "Bearer " + DeviceAuth.getAccessToken(),
+                "Content-Type" => Communications.REQUEST_CONTENT_TYPE_JSON
+            },
+            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+        };
+        enqueueRequest(url, {}, options, method(:onFinishResponse));
+    }
+
+    function onFinishResponse(responseCode as Number, data as Dictionary or String or Null) as Void {
+        System.println("[live-api] onFinishResponse responseCode=" + responseCode);
+        var failed = responseCode < 200 || responseCode >= 300;
+        // A real HTTP status below 500 means the server understood and
+        // refused; only network errors (negative codes) and 5xx are worth
+        // another go.
+        if (failed && !_finishIsRetry && (responseCode < 0 || responseCode >= 500)) {
+            sendFinish(true);
+        }
     }
 
     //! `scorer`/`assist` are player ids (`MatchContext`'s roster, resolved

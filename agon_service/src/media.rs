@@ -7,7 +7,6 @@ use agon_services_core::dao;
 use poem::Result;
 use tracing::error;
 
-/// The stored string tag for an upload purpose.
 pub(crate) fn upload_purpose_str(p: &UploadPurpose) -> &'static str {
     match p {
         UploadPurpose::ProfileImage => "profile_image",
@@ -16,7 +15,6 @@ pub(crate) fn upload_purpose_str(p: &UploadPurpose) -> &'static str {
     }
 }
 
-/// Map the API `AssetStatus` string tag stored on a record.
 fn asset_status_from_str(s: &str) -> AssetStatus {
     match s {
         "uploaded" => AssetStatus::Uploaded,
@@ -25,16 +23,8 @@ fn asset_status_from_str(s: &str) -> AssetStatus {
     }
 }
 
-/// Build the API `Asset` from a stored record. Pending assets get a freshly
-/// generated S3 presigned PUT (short-lived, so regenerated on each read — that is
-/// the upload-retry mechanism); uploaded assets carry their serving `url` and no
-/// target.
-///
-/// The stored `url` on an uploaded asset is the canonical CloudFront URL. For
-/// public purposes (profile/team) it is returned as-is; a match-header asset's
-/// url is signed here so the `Asset` view is directly usable. (Match headers are
-/// also signed when attached to a `Match`; signing both keeps `GET /assets/:id`
-/// consistent.)
+/// Refresh pending uploads with a new presigned PUT URL so clients can retry.
+/// Sign uploaded match headers on read. Other assets use their public URLs.
 pub(crate) async fn asset_from_record(
     assets: &Assets,
     record: &dao::records::AssetRecord,
@@ -78,11 +68,8 @@ pub(crate) async fn asset_from_record(
     }
 }
 
-/// Resolve a list of asset ids to their own id plus stored (canonical) URL, in
-/// order, enforcing that each is `Uploaded`, owned by `uid`, and of the
-/// expected `purpose`. Returns `Err` with a client-facing message on the first
-/// asset that fails a check, so the caller can surface a 400. An empty input
-/// yields an empty list.
+/// Resolve uploaded assets in input order. Return the first ownership, purpose
+/// or upload error as a client-facing message.
 pub(crate) async fn resolve_asset_urls(
     dao: &dao::Dao,
     uid: &str,
@@ -114,12 +101,8 @@ pub(crate) async fn resolve_asset_urls(
     Ok(Ok(resolved))
 }
 
-/// Sign a `Match`'s header-photo URLs for private serving. The mapping layer
-/// stores each photo's canonical (unsigned) CloudFront URL; match headers are a
-/// signed CloudFront behaviour, so we mint a short-lived signed URL at read time
-/// (and, in future, only after a per-match visibility check). A no-op in dev,
-/// where signing isn't configured. Call this on every `Match` returned to a
-/// client.
+/// Sign private match headers before returning them to clients. Development
+/// environments without signing configured keep the canonical URLs.
 pub(crate) fn sign_match_headers(assets: &Assets, m: &mut Match) {
     for photo in &mut m.header_photos {
         photo.image_url = assets.sign_get(&photo.image_url);

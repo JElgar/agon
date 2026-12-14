@@ -479,6 +479,8 @@ fn mock_team(id: String, name: String) -> Team {
         is_followed_by_me: false,
         colour: None,
         tournament_id: None,
+        sports: vec![MatchType::Football],
+        members_join_default: false,
     }
 }
 

@@ -17,6 +17,8 @@ async fn patch_team_updates_name() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -28,6 +30,8 @@ async fn patch_team_updates_name() {
         models::UpdateTeamInput {
             name: Some("After".to_string()),
             logo_asset_id: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -55,6 +59,8 @@ async fn team_admin_can_manage_but_member_cannot() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -91,6 +97,8 @@ async fn team_admin_can_manage_but_member_cannot() {
     let rename_input = || models::UpdateTeamInput {
         name: Some("Hijacked".to_string()),
         logo_asset_id: None,
+        sports: None,
+        members_join_default: None,
     };
     let no_invitees = || models::AddInvitationsInput {
         reserve_spot: None,
@@ -136,6 +144,8 @@ async fn team_admin_can_manage_but_member_cannot() {
         models::UpdateTeamInput {
             name: Some("Renamed by admin".to_string()),
             logo_asset_id: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -207,6 +217,8 @@ async fn team_owner_cannot_be_removed_or_have_their_role_changed() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -293,6 +305,8 @@ async fn only_owner_can_delete_team() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -347,6 +361,8 @@ async fn member_and_admin_can_leave_but_owner_must_transfer_first() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -446,6 +462,8 @@ async fn transfer_ownership_rejects_non_owner_self_and_pending_targets() {
             invited_user_ids: vec![invitee.profile.id.clone()],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -539,6 +557,8 @@ async fn leaving_a_team_youre_not_a_member_of_returns_not_found() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await

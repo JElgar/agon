@@ -82,6 +82,8 @@ async fn list_matches_filters_by_team() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -94,6 +96,8 @@ async fn list_matches_filters_by_team() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -106,6 +110,8 @@ async fn list_matches_filters_by_team() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await

@@ -366,6 +366,29 @@ pub(super) async fn create_match(
         ))));
     }
 
+    // A team side whose `team_join_enabled` was left out takes its team's
+    // `members_join_default`. Squad sides of a teamless tournament were
+    // already given an explicit `false` above, so they never reach this.
+    let default_join_team_ids: Vec<String> = input
+        .sides
+        .iter()
+        .filter(|s| s.team_join_enabled.is_none())
+        .filter_map(|s| s.team_id.clone())
+        .collect();
+    if !default_join_team_ids.is_empty() {
+        let metas = dao
+            .batch_get_team_metas(&default_join_team_ids)
+            .await
+            .map_err(dao_internal)?;
+        for side in input.sides.iter_mut() {
+            if side.team_join_enabled.is_none()
+                && let Some(team) = side.team_id.as_ref().and_then(|id| metas.get(id))
+            {
+                side.team_join_enabled = Some(team.members_join_default);
+            }
+        }
+    }
+
     let now = now_iso();
     let match_id = new_id();
 

@@ -60,6 +60,8 @@ async fn follow_and_unfollow_team() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -115,6 +117,8 @@ async fn team_followers_list_includes_the_follower() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await

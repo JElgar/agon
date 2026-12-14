@@ -2,12 +2,12 @@ use crate::access::{AuthSchema, require_uid};
 use crate::hydrate::{batch_team_metas, hydrate_team_members};
 use crate::invites::invite_to_team;
 use crate::mapping::{
-    assignable_team_role_str, dao_internal, team_from_records, team_list_item_from_record,
-    team_member_from_record,
+    assignable_team_role_str, dao_internal, match_type_tag, team_from_records,
+    team_list_item_from_record, team_member_from_record,
 };
 use crate::match_rules::tournament_team_refusal;
 use crate::media::resolve_asset_urls;
-use crate::models::{TeamMemberPage, TeamPage};
+use crate::models::{MatchType, TeamMemberPage, TeamPage};
 use crate::pagination::{opensearch_internal, page_limit, search_cursor, search_offset};
 use crate::permissions::{caller_can_manage_team, caller_is_team_owner, caller_team_membership};
 use crate::team;
@@ -192,6 +192,8 @@ fn team_page_preserves_search_order_and_skips_missing_and_squad_teams() {
             follower_count: 0,
             colour: None,
             tournament_id: (id == "squad").then(|| "t".into()),
+            sports: Vec::new(),
+            members_join_default: false,
         };
         (id.to_owned(), team)
     });
@@ -300,6 +302,11 @@ impl TeamsApi {
             None => None,
         };
 
+        let sports = match team_sport_tags(input.sports.as_deref().unwrap_or_default()) {
+            Ok(tags) => tags,
+            Err(msg) => return Ok(CreateTeamResponse::ValidationError(PlainText(msg))),
+        };
+
         let now = now_iso();
         let team = dao::records::TeamRecord {
             id: new_id(),
@@ -310,6 +317,8 @@ impl TeamsApi {
             created_at: now.clone(),
             colour: None,
             tournament_id: None,
+            sports,
+            members_join_default: input.members_join_default.unwrap_or(false),
         };
         // The creator becomes the first member with the Owner role (already
         // an Agon user, so no invitation to accept) — permanent, since
@@ -527,11 +536,20 @@ impl TeamsApi {
             None => None,
         };
 
+        // The given order first, then any sport the team already has that
+        // wasn't listed: a team's sports can be reordered, never dropped.
+        let sports = match input.sports.as_deref().map(team_sport_tags).transpose() {
+            Ok(tags) => tags.map(|given| keep_team_sports(given, &agg.team.sports)),
+            Err(msg) => return Ok(UpdateTeamResponse::ValidationError(PlainText(msg))),
+        };
+
         match dao
             .update_team(
                 &team_id,
                 input.name.as_deref(),
                 resolved_logo.as_ref().map(|o| o.as_deref()),
+                sports.as_deref(),
+                input.members_join_default,
             )
             .await
         {
@@ -796,5 +814,71 @@ impl TeamsApi {
             .await
             .map_err(dao_internal)?;
         Ok(TransferTeamOwnershipResponse::Ok)
+    }
+}
+
+/// Validate a team's sport list (`CreateTeamInput.sports` /
+/// `UpdateTeamInput.sports`) into stored sport tags, order kept. The enum
+/// already restricts each entry to a known sport; this refuses duplicates,
+/// since the list is an ordering (first = default) and a repeat makes that
+/// ambiguous.
+fn team_sport_tags(sports: &[MatchType]) -> std::result::Result<Vec<String>, String> {
+    let mut tags: Vec<String> = Vec::with_capacity(sports.len());
+    for sport in sports {
+        let tag = match_type_tag(sport);
+        if tags.iter().any(|t| t == tag) {
+            return Err(format!("sport `{tag}` is listed more than once"));
+        }
+        tags.push(tag.to_string());
+    }
+    Ok(tags)
+}
+
+/// A team's sport list after an edit: `given` in its order (its first is
+/// the new default), then every sport in `existing` that `given` left out,
+/// in their old order. Sports are added automatically as a team plays them,
+/// so an edit can reorder or add, never drop.
+fn keep_team_sports(given: Vec<String>, existing: &[String]) -> Vec<String> {
+    let mut out = given;
+    for tag in existing {
+        if !out.contains(tag) {
+            out.push(tag.clone());
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod team_settings_tests {
+    use super::*;
+
+    #[test]
+    fn team_sports_keep_order_and_refuse_repeats() {
+        assert_eq!(
+            team_sport_tags(&[MatchType::Cricket, MatchType::Football]).unwrap(),
+            vec!["cricket".to_string(), "football".to_string()]
+        );
+        assert!(team_sport_tags(&[]).unwrap().is_empty());
+        assert!(team_sport_tags(&[MatchType::Football, MatchType::Football]).is_err());
+    }
+
+    #[test]
+    fn team_sport_edits_reorder_but_never_drop() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        // New default first, the rest kept in their old order.
+        assert_eq!(
+            keep_team_sports(s(&["netball"]), &s(&["football", "netball", "cricket"])),
+            s(&["netball", "football", "cricket"])
+        );
+        // An empty edit changes nothing.
+        assert_eq!(
+            keep_team_sports(Vec::new(), &s(&["football", "cricket"])),
+            s(&["football", "cricket"])
+        );
+        // Adding a sport the team hasn't played yet.
+        assert_eq!(
+            keep_team_sports(s(&["football", "tennis"]), &s(&["football"])),
+            s(&["football", "tennis"])
+        );
     }
 }

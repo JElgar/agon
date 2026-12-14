@@ -400,6 +400,8 @@ async fn patch_match_rename_team_side_without_shared_team_is_rejected() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await

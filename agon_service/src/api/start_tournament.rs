@@ -212,6 +212,11 @@ impl StartTournamentApi {
                         created_at: now.clone(),
                         colour: Some(label.colour.clone()),
                         tournament_id: Some(tournament_id.clone()),
+                        // A squad's sides set team join explicitly, and
+                        // its sport is the tournament's — neither setting
+                        // is read for a tournament team.
+                        sports: Vec::new(),
+                        members_join_default: false,
                     };
                     squad_teams.push((team, members));
                 }

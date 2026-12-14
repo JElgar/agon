@@ -78,7 +78,8 @@ pub(crate) struct CreateMatchSideInput {
     pub(crate) max_players: Option<u32>,
     /// Whether an accepted member of `team_id` may join this side directly,
     /// with no invite or join link. Meaningless without a `team_id`. Omit
-    /// for the default (`false`).
+    /// for the default: the team's `Team.members_join_default` (`false` for
+    /// a side with no team).
     pub(crate) team_join_enabled: Option<bool>,
     /// This side's squad, when the match belongs to a teamless tournament
     /// (`CreateMatchInput.tournament_id` set, and that tournament's

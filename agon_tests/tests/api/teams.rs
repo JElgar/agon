@@ -17,6 +17,8 @@ async fn create_and_get_team() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -54,6 +56,8 @@ async fn team_appears_in_my_teams() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -78,6 +82,8 @@ async fn add_and_remove_team_member() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -123,6 +129,8 @@ async fn team_members_have_hydrated_names() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -174,6 +182,8 @@ async fn list_team_members_paginates() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -238,6 +248,8 @@ async fn removing_an_already_removed_team_member_returns_not_found() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -282,6 +294,8 @@ async fn team_created_with_initial_invite_can_be_accepted() {
             invited_user_ids: vec![invitee.profile.id.clone()],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -370,6 +384,8 @@ async fn initial_invitees_land_with_the_requested_role() {
             invited_user_ids: vec![invitee.profile.id.clone()],
             invited_external_names: vec!["Guest Coach".to_string()],
             invited_role: Some(models::AssignableTeamRole::Admin),
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -410,6 +426,8 @@ async fn invitations_endpoint_honors_requested_role() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -459,6 +477,8 @@ async fn stranger_can_view_team_and_members_read_only() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -494,6 +514,8 @@ async fn deleted_teams_matches_show_deleted_team() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await

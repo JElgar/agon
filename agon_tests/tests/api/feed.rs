@@ -260,6 +260,8 @@ async fn match_with_a_team_side_fans_out_to_team_followers() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await

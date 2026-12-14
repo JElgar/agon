@@ -23,6 +23,8 @@ async fn team_with_accepted_member(
             invited_user_ids: vec![member_id.to_string()],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await

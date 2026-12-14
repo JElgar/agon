@@ -205,6 +205,8 @@ async fn create_team_with_logo() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await
@@ -230,6 +232,8 @@ async fn create_team_rejects_wrong_purpose_asset() {
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
+            sports: None,
+            members_join_default: None,
         },
     )
     .await;

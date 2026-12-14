@@ -109,6 +109,78 @@ impl Dao {
         }
     }
 
+    /// Turns a scheduled match into an open rotating tournament with no
+    /// rounds. The joined roster becomes the pool and the match is
+    /// cancelled, all in one transaction.
+    pub async fn create_open_rotating_tournament_from_match(
+        &self,
+        mut tournament: TournamentRecord,
+        source: &MatchRecord,
+        players: &[MatchPlayerRecord],
+        added_by: &str,
+    ) -> DaoResult<()> {
+        if tournament.format != TournamentFormatRecord::Rotating || tournament.status != "open" {
+            return Err(DaoError::Conflict(
+                "expected an open rotating tournament".into(),
+            ));
+        }
+        let entries = self
+            .missing_entries(
+                &tournament.id,
+                players,
+                added_by,
+                &tournament.created_at,
+                true,
+            )
+            .await?;
+        tournament.entry_count = entries.len() as u64;
+        let mut writes = vec![self.cancel_scheduled_match(&source.id)?];
+        let put = Put::builder()
+            .table_name(self.table())
+            .set_item(Some(Self::tournament_item(&tournament)?))
+            .condition_expression("attribute_not_exists(PK)")
+            .build()
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+        writes.push(TransactWriteItem::builder().put(put).build());
+        for entry in &entries {
+            writes.push(self.entry_put(entry)?);
+        }
+        if writes.len() > 100 {
+            return Err(DaoError::Conflict(
+                "roster too large to convert atomically".into(),
+            ));
+        }
+        match self
+            .client
+            .transact_write_items()
+            .set_transact_items(Some(writes))
+            .send()
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(e) if is_transaction_conditional_failure(&e) || transaction_conflict(&e) => Err(
+                DaoError::Conflict("the match changed, refresh before retrying".into()),
+            ),
+            Err(e) => Err(DaoError::Dynamo(describe_transact_error(&e))),
+        }
+    }
+
+    fn cancel_scheduled_match(&self, match_id: &str) -> DaoResult<TransactWriteItem> {
+        let update = Update::builder()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Match(match_id.to_owned()).to_string()))
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .expression_attribute_names("#status", "status")
+            .expression_attribute_names("#tid", "tournament_id")
+            .expression_attribute_values(":cancelled", s("cancelled"))
+            .expression_attribute_values(":scheduled", s("scheduled"))
+            .condition_expression("#status = :scheduled AND attribute_not_exists(#tid)")
+            .update_expression("SET #status = :cancelled")
+            .build()
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+        Ok(TransactWriteItem::builder().update(update).build())
+    }
+
     /// DynamoDB permits one action per item. Reserve the number and
     /// increment the pool count together on the tournament metadata row.
     fn advance_round(

@@ -12,7 +12,7 @@ use poem_openapi::Object;
 /// way to distinguish or react to (see docs/garmin-live-scoring.md).
 /// Scoped to just the watch-facing endpoints for now — the same masking
 /// would apply to any other endpoint's `PlainText` error body too, but
-/// only these six are reachable with `device_scope` set (`check_scope`),
+/// only these are reachable with `device_scope` set (`check_scope`),
 /// and a broader switch is a bigger, separate change (also: `check_scope`
 /// itself, and any other generic `poem::Error` a handler propagates via
 /// `?` rather than a named response variant, still renders as

@@ -587,3 +587,12 @@ Still to do, roughly in order:
     unchanged, deliberately out of scope here. `markLap`'s own propagation
     (item 13) is also unchanged — this is the recording start/pause state
     only, not the FIT lap boundaries.
+
+## Finishing a match from the watch
+
+Full-time on the watch also finishes the match: it posts the full-time event
+and then `POST /matches/:id/finish`, which is `PATCH /matches/:id` with
+`status: completed` for a client that can't send a PATCH. A paired device may
+call it, and the update endpoint refuses a device any other change to the
+match. A device sends no score; the server uses the one the live events add up
+to (any other caller must still supply one).

@@ -165,6 +165,9 @@ class agonMenuDelegate extends WatchUi.Menu2InputDelegate {
             // picked next, or later).
             app.activityRecorder.markLap();
             app.score.setPeriod(FootballScore.PERIOD_FULL_TIME);
+            // Full-time is the end of the match: mark it finished too, so it
+            // doesn't stay in progress until someone does that from the app.
+            app.liveApiClient.finishMatch();
         } else if (item == :end_match) {
             if (app.activityRecorder.hasSession()) {
                 // Save/Discard choice, pushed on top of this menu (same

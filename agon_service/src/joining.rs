@@ -7,13 +7,8 @@ use crate::permissions::caller_team_membership;
 use agon_services_core::dao;
 use poem::Result;
 
-/// Side ids the caller may join directly by virtue of an accepted (any
-/// role) membership on that side's team — every side with
-/// `team_join_enabled` whose `team_id` the caller belongs to. Empty if none
-/// (including "no side on this match offers team self-join at all"). Does
-/// *not* check whether the caller is already a participant — callers that
-/// care (`join_match`) check that themselves first. Used by `join_match`'s
-/// no-token path, and to compute `Match.viewer_team_join_side_ids`.
+/// Sides open to the caller through accepted team membership.
+/// Existing participation is checked separately.
 pub(crate) async fn caller_team_join_sides(
     dao: &dao::Dao,
     agg: &dao::match_ops::MatchAggregate,
@@ -37,23 +32,14 @@ pub(crate) async fn caller_team_join_sides(
     Ok(eligible)
 }
 
-/// Which side(s) (if any) a joiner may pick, and whether landing unassigned
-/// is allowed — the shared question a join-link's `scope` and team
-/// self-join (`caller_team_join_sides`) both resolve to before
-/// `resolve_join_target` picks the final side and `Dao::join_match_tx`
-/// enforces capacity. `allowed_side_ids: None` = any of the match's sides;
-/// `Some([])` = none (the unassigned-only case); `Some([...])` with 2+
-/// entries — e.g. team self-join on an intra-squad match where both sides
-/// are the same team — lets the joiner pick between just those, or
-/// unassigned too if `allow_unassigned`.
+/// `allowed_side_ids` permits any side when `None` and no sides when empty.
+/// `allow_unassigned` independently controls joining without a side.
 pub(crate) struct JoinScope {
     pub(crate) allowed_side_ids: Option<Vec<String>>,
     pub(crate) allow_unassigned: bool,
 }
 
-/// A join link's own scope, capped by the match's own `allow_unassigned` —
-/// see `JoinLinkScopeRecord`'s doc comment: a link can only ever be *more*
-/// restrictive than the match, never less.
+/// A link can restrict unassigned joins but cannot override a match prohibition.
 pub(crate) fn join_scope_from_link(
     link: &dao::records::JoinLinkRecord,
     match_allow_unassigned: bool,
@@ -64,10 +50,7 @@ pub(crate) fn join_scope_from_link(
     }
 }
 
-/// Resolve the final target side (`Ok(Some(side_id))`) or unassigned
-/// (`Ok(None)`) for a join, validating the caller's `requested` side (if
-/// any) against `scope` and the match's actual sides. `Err` carries a
-/// user-facing validation message.
+/// Validate the requested side against the scope and match. `Ok(None)` means unassigned.
 pub(crate) fn resolve_join_target(
     scope: &JoinScope,
     requested: Option<&str>,
@@ -106,16 +89,7 @@ pub(crate) fn resolve_join_target(
     }
 }
 
-/// Whether `agg` has room for one more occupying player targeting
-/// `target_side_id`, and if not, which cap it hit and the message to report.
-/// Checks the match's own derived overall cap first, then the target side's —
-/// the order `join_match`'s capacity check has always used, so a match
-/// already at its derived cap reports `MatchFull` even for a side that
-/// happens to have room of its own. `None` means there's room.
-///
-/// Shared by `join_match`'s pre-check, its atomic race-guard fallback, and
-/// `respond_to_invitation`/`respond_to_invitation_by_token`'s pre-accept
-/// check — one rule for what "full" means everywhere a roster spot is taken.
+/// Report the match cap before the side cap. `None` means there is room.
 pub(crate) fn full_reason(
     agg: &dao::match_ops::MatchAggregate,
     target_side_id: Option<&str>,
@@ -135,13 +109,7 @@ pub(crate) fn full_reason(
     None
 }
 
-/// The open-join analogue of `full_reason`: everything `full_reason` checks,
-/// plus the open-specific caps (`max_open_spots`, only meaningful under
-/// `OpenJoinScopeRecord::MatchWide` — `None` under `PerSide`, which has no
-/// match-wide cap — and the target side's own `max_open_spots`) that only
-/// apply to an arrival via the open-join path. Checked in the same order as
-/// `take_open_slot_update` guards them, so the two never disagree about
-/// what's full.
+/// Check roster and open-join limits in the same order as `take_open_slot_update`.
 pub(crate) fn open_full_reason(
     agg: &dao::match_ops::MatchAggregate,
     target_side_id: Option<&str>,
@@ -165,8 +133,7 @@ pub(crate) fn open_full_reason(
     None
 }
 
-/// `OpenJoinScopeRecord::MatchWide`'s cap, or `None` under `PerSide` (which
-/// has no match-wide cap to enforce — see `open_full_reason`).
+/// Per-side policies have no match-wide open slot limit.
 pub(crate) fn open_join_max_open_spots(scope: &dao::records::OpenJoinScopeRecord) -> Option<u32> {
     match scope {
         dao::records::OpenJoinScopeRecord::MatchWide(policy) => policy.max_open_spots,
@@ -174,11 +141,8 @@ pub(crate) fn open_join_max_open_spots(scope: &dao::records::OpenJoinScopeRecord
     }
 }
 
-/// The eligibility rules and approval requirement that apply to a given
-/// open-join target (`target_side_id: None` means unassigned, only ever
-/// reachable under `MatchWide`) — the match-wide policy under `MatchWide`,
-/// or that specific side's own policy under `PerSide`. `None` if the match
-/// has no open-join scope, or (under `PerSide`) the target side has none set.
+/// Use the match-wide policy or the target side’s policy, if present.
+/// Only match-wide policies allow unassigned joins.
 pub(crate) struct OpenJoinEffectivePolicy<'a> {
     pub(crate) rules: &'a [dao::records::EligibilityRuleRecord],
     pub(crate) requires_approval: bool,
@@ -205,22 +169,9 @@ pub(crate) fn open_join_effective_policy<'a>(
     }
 }
 
-/// Which side(s) (if any) an individual may join directly through a match's
-/// open-join scope, and whether landing unassigned is an option:
-/// - `MatchWide`: a side with `open_join_enabled` set, or unassigned if the
-///   match allows it — `None` if the policy's audience is `Teams`-only.
-/// - `PerSide`: every side carrying its own policy whose audience isn't
-///   `Teams`-only. Never offers unassigned — there's no single policy to
-///   apply to a landing with no side (see `OpenJoinScopeRecord::PerSide`'s
-///   doc comment).
-///
-/// `None` if the match has no open-join scope, or there are no candidate
-/// sides and no unassigned option either way. Mirrors `JoinScope`/
-/// `caller_team_join_sides`, but doesn't check eligibility rules — the
-/// caller (`join_match`, `create_join_request`) does that separately via
-/// `open_join_effective_policy`/`caller_meets_eligibility_rules`, once the
-/// actual target side is known, since under `PerSide` each candidate side
-/// may carry different rules.
+/// Candidate targets for individual joins, excluding team-only policies.
+/// Only match-wide policies allow unassigned joins. Check eligibility after
+/// choosing a target because each side can have different rules.
 pub(crate) fn open_join_individual_scope(
     agg: &dao::match_ops::MatchAggregate,
 ) -> Option<JoinScope> {
@@ -269,11 +220,7 @@ pub(crate) fn open_join_individual_scope(
     }
 }
 
-/// Checks `rules` against `uid` for an open-join candidate, returning
-/// `Some(message)` for the first rule they fail (a user-facing validation
-/// message) or `None` if they meet every rule. Evaluated fresh on each
-/// attempt — eligibility is never stored or baked into a query (see
-/// `open_join.rs`'s module doc comment).
+/// Reevaluate eligibility on every attempt and return the first failure.
 pub(crate) async fn caller_meets_eligibility_rules(
     dao: &dao::Dao,
     rules: &[dao::records::EligibilityRuleRecord],
@@ -314,11 +261,8 @@ pub(crate) async fn caller_meets_eligibility_rules(
     Ok(None)
 }
 
-/// A waitlist entry's 1-based place in the queue: how many entries waiting
-/// for the same target (`side_id`, or the whole match if unassigned) have an
-/// equal-or-earlier `waitlisted_at`. `all` must already be `Dao::list_waitlist`'s
-/// own oldest-first order. Informational only — moving someone in is always
-/// a manual admin pick, never automatic promotion by position.
+/// One-based position among entries for the same target, including equal timestamps.
+/// Pass the oldest-first waitlist. Admins choose whom to admit regardless of position.
 pub(crate) fn waitlist_position(
     entry: &dao::records::MatchWaitlistEntryRecord,
     all: &[dao::records::MatchWaitlistEntryRecord],
@@ -329,10 +273,7 @@ pub(crate) fn waitlist_position(
         .count() as u32
 }
 
-/// Build the API `WaitlistEntry` for one entry, hydrating name/avatar from
-/// an already fetched `users` batch (see `roster_preview_player` for the same
-/// pattern on the roster side — a waitlist entry has no external-member case
-/// to branch on, so this is simpler).
+/// Use the prefetched users to populate the waitlist entry.
 pub(crate) fn waitlist_entry_response(
     entry: &dao::records::MatchWaitlistEntryRecord,
     position: u32,

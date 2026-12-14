@@ -14,17 +14,8 @@ use agon_services_core::dao;
 use poem::Result;
 use std::collections::HashMap;
 
-/// Resolve live name/avatar for every player id referenced anywhere in a
-/// cricket or football score (`CricketScore.players`/
-/// `FootballScore.players`) — striker/non-striker/bowler, batting/
-/// bowling cards, goal scorers/assists, cards, substitutions, and so on
-/// (see [`score_player_ids`]). One targeted `BatchGetItem` for exactly
-/// those ids (`Dao::batch_get_match_players`) — not the full roster
-/// `Query` `Match.players` needs — plus `batch_get_users` for whichever
-/// are linked accounts, same "live name/avatar over stored" rule
-/// `feed_roster_preview` uses. No-op for `Score::Simple`/`Score::Sets`
-/// (neither references players by id) or once a score references no
-/// players at all.
+/// Fetch current names and avatars only for players referenced by the score.
+/// Scores without player references need no reads.
 pub(crate) async fn hydrate_score_players(
     dao: &dao::Dao,
     match_id: &str,
@@ -58,16 +49,7 @@ pub(crate) async fn hydrate_score_players(
     Ok(())
 }
 
-/// Resolve `players` on every match's `confirmed_score`/`pending_score`
-/// across a whole feed/search page in one shot — the completed/disputed-
-/// result counterpart to [`hydrate_score_players`] (which handles
-/// a single match's *live* score, `GET /matches/:id/score`). Doing this
-/// per match here would reintroduce the exact per-page-size cost this
-/// whole endpoint was rewritten to avoid (see `batch_get_match_summaries`'s
-/// doc comment), so instead every match's referenced player ids
-/// (`score_player_ids`, paired with that match's own id) go into one
-/// cross-match `BatchGetItem` (`Dao::batch_get_players_across_matches`)
-/// regardless of how many distinct matches are on the page.
+/// Batch confirmed and pending score lookups across the page to avoid a query per match.
 pub(crate) async fn hydrate_confirmed_pending_score_players(
     dao: &dao::Dao,
     matches: &mut [(&str, &mut Option<ConfirmedScore>, &mut Option<PendingScore>)],
@@ -114,12 +96,7 @@ pub(crate) async fn hydrate_confirmed_pending_score_players(
     Ok(())
 }
 
-/// Hydrate a list of user ids into `UserProfile`s via two batched
-/// exact-key reads across the whole page: the profile items, and — for a
-/// signed-in viewer — which of them the viewer follows. Missing users are
-/// skipped. `is_followed_by_me` is left false when there's no viewer (a
-/// follow-list view rarely needs it per-row); compute it if a screen
-/// requires it.
+/// Preserve input order and skip missing profiles. Without a viewer, follow flags are false.
 pub(crate) async fn hydrate_user_profiles(
     dao: &dao::Dao,
     ids: &[String],
@@ -145,19 +122,11 @@ pub(crate) async fn hydrate_user_profiles(
     Ok(profiles)
 }
 
-/// Hydrate a single match — see `hydrate_matches`, which does the actual
-/// work; this just wraps/unwraps the one-match case.
 pub(crate) async fn hydrate_match(dao: &dao::Dao, m: Match) -> Result<Match> {
     Ok(hydrate_matches(dao, vec![m]).await?.remove(0))
 }
 
-/// Hydrate every match in `matches` for one response: fill in each `User`
-/// player's `name`/`avatar_url` from their account, and each side's
-/// roster preview and team name/logo (see `hydrate_sides`). Resolved
-/// per-request rather than stored, so none of it can go stale. Player and
-/// team lookups are each batched exactly once across every match passed
-/// in, however many that is — a feed/list page hands over the whole page
-/// at once rather than calling this per match.
+/// Batch account and team lookups across all matches so names and images stay current.
 async fn hydrate_matches(dao: &dao::Dao, mut matches: Vec<Match>) -> Result<Vec<Match>> {
     let user_ids: Vec<String> = matches.iter().flat_map(player_user_ids).collect();
     let user_records = dao.batch_get_users(&user_ids).await.map_err(dao_internal)?;
@@ -175,8 +144,7 @@ async fn hydrate_matches(dao: &dao::Dao, mut matches: Vec<Match>) -> Result<Vec<
     Ok(matches)
 }
 
-/// Every `User` match player's account id (external players carry their
-/// name inline already, so aren't included).
+/// External players already carry their display names.
 fn player_user_ids(m: &Match) -> Vec<String> {
     m.players
         .iter()
@@ -187,11 +155,7 @@ fn player_user_ids(m: &Match) -> Vec<String> {
         .collect()
 }
 
-/// Fill in each `User` team member's `name`/`avatar_url` from their
-/// account — the team-side counterpart of `hydrate_matches`/
-/// `apply_player_profiles`. `team_member_from_record` (a pure DAO->API
-/// mapping, no DB access) can't do this itself, so `list_team_members`
-/// routes its page through here first.
+/// Resolve current names and avatars for linked accounts across a roster page.
 pub(crate) async fn hydrate_team_members(
     dao: &dao::Dao,
     mut members: Vec<TeamMember>,
@@ -215,8 +179,6 @@ pub(crate) async fn hydrate_team_members(
     Ok(members)
 }
 
-/// Fill in each `User` match player's `name`/`avatar_url` from `records`
-/// (keyed by user id, as returned by `batch_get_users`). Pure/sync.
 fn apply_player_profiles(
     m: &mut Match,
     records: &std::collections::HashMap<String, dao::records::UserRecord>,
@@ -231,10 +193,7 @@ fn apply_player_profiles(
     }
 }
 
-/// Batch-fetch team meta (name + logo) for the given ids (deduped,
-/// missing ids simply absent from the result), keyed by team id — the
-/// side-name *and* side-logo fallback chains both read off this one
-/// batch.
+/// Fetch each team once. Missing teams are omitted.
 pub(crate) async fn batch_team_metas(
     dao: &dao::Dao,
     team_ids: &[String],
@@ -247,15 +206,8 @@ pub(crate) async fn batch_team_metas(
         .map_err(dao_internal)
 }
 
-/// Fill in one match's per-side facts that aren't stored on the side
-/// itself: `player_count` and `roster_preview` from the live roster, and
-/// `team_name`/`team_logo` from `team_metas` (already resolved by the
-/// caller). Pure/sync — no DAO calls — so it's cheap to run per match
-/// after a shared batch team-meta lookup (see `hydrate_matches`).
-///
-/// `name` is left as the creator's custom name (blank becomes `None`):
-/// clients work out the display name from it, `team_name` and
-/// `roster_preview` (see `MatchSide::name`).
+/// Derive counts and previews from the roster. Keep custom names separate
+/// so clients can fall back to the team name or roster preview.
 fn hydrate_sides(
     m: &mut Match,
     team_metas: &std::collections::HashMap<String, dao::records::TeamRecord>,
@@ -294,9 +246,7 @@ fn hydrate_sides(
     }
 }
 
-/// [`hydrate_sides`]'s team half, for a `FeedMatch` or
-/// `SearchMatch` — which never have the full player list, but already
-/// carry `player_count`/`roster_preview` from the denormalized cache.
+/// Feed and search results already carry cached counts and roster previews.
 pub(crate) fn hydrate_sides_from_cache(
     sides: &mut [MatchSide],
     team_metas: &std::collections::HashMap<String, dao::records::TeamRecord>,
@@ -306,10 +256,7 @@ pub(crate) fn hydrate_sides_from_cache(
     }
 }
 
-/// `team_name`/`team_logo` for a side whose `team_id` points at a team
-/// that still exists (`None` for an ad-hoc side or a deleted team — the
-/// side's `team_id` snapshot outlives a `DELETE /teams/{team_id}`), and
-/// a blank custom `name` normalized to `None`.
+/// A deleted team can leave its ID on the side. Treat missing metadata and blank names as absent.
 pub(crate) fn hydrate_side_team(
     side: &mut MatchSide,
     team_metas: &std::collections::HashMap<String, dao::records::TeamRecord>,
@@ -332,8 +279,6 @@ pub(crate) fn hydrate_side_team(
         .filter(|n| !n.is_empty());
 }
 
-/// Fetch a single user's public profile, or `None` if absent. Used to embed
-/// an author/actor inline. (N+1 in list contexts — batch later.)
 pub(crate) async fn try_user_profile(dao: &dao::Dao, user_id: &str) -> Result<Option<UserProfile>> {
     match dao.get_user(user_id).await.map_err(dao_internal)? {
         Some(record) => Ok(Some(user_profile_from_record(&record, false))),
@@ -341,8 +286,7 @@ pub(crate) async fn try_user_profile(dao: &dao::Dao, user_id: &str) -> Result<Op
     }
 }
 
-/// Map comment records to API `Comment`s, hydrating each author profile
-/// (tombstoned comments have no author). N+1; batch later.
+/// Each non-deleted comment requires a separate author lookup.
 pub(crate) async fn hydrate_comments(
     dao: &dao::Dao,
     records: Vec<dao::records::CommentRecord>,
@@ -358,11 +302,7 @@ pub(crate) async fn hydrate_comments(
     Ok(out)
 }
 
-/// Look up `score`'s own referenced player ids (`score_player_ids`) in a
-/// cross-match batch result (keyed by `(match_id, player_id)`) and set
-/// `score`'s resolved-players map from whichever of them belong to
-/// `match_id`. Shared by [`hydrate_confirmed_pending_score_players`]'s
-/// `confirmed_score`/`pending_score` handling.
+/// Player IDs are scoped to a match in the shared batch.
 fn resolve_score_players_for_match(
     score: &mut Score,
     match_id: &str,
@@ -386,21 +326,8 @@ fn resolve_score_players_for_match(
     set_score_players(score, resolved);
 }
 
-/// What this match did to the caller's own rating, or `None` when there is
-/// nothing they may be shown — see [`Match::viewer_rating_delta`] for the
-/// four reasons that collapse into that one answer.
-///
-/// Two point reads, and only on a ranked match: the caller's
-/// `RATINGCONTRIB#` item on this match (one `GetItem` on the match's own
-/// partition — the movement is stored there precisely so it can be found
-/// without walking the player's history), then their current rating to see
-/// whether it is published yet.
-///
-/// The published check is gated on the ladder the contribution *counted
-/// under* rather than the match's ladder today. They are normally the same,
-/// and when a match's sport has been edited they are not: the contribution
-/// records which ladder it was applied to so that it can be backed out of
-/// the right one, and the same is true of deciding whether it may be shown.
+/// Check publication on the ladder that received the contribution.
+/// Editing the match sport can change its current ladder.
 pub(crate) async fn viewer_rating_delta(
     dao: &dao::Dao,
     rec: &dao::records::MatchRecord,
@@ -424,11 +351,7 @@ pub(crate) async fn viewer_rating_delta(
     Ok(published.then_some(contribution.movement.display_delta))
 }
 
-/// Batch-fetch the tournaments a page of matches were generated by, keyed by
-/// tournament id — feeds `match_from_records`/`feed_match_from_records`/
-/// `search_match_from_records`'s `tournaments` param. Matches with no
-/// `tournament_id` contribute nothing, so an all-non-tournament page costs no
-/// extra round trip.
+/// Batch tournament lookups across the page. Skip the read when no match has a tournament.
 pub(crate) async fn tournaments_for_matches(
     dao: &dao::Dao,
     records: impl IntoIterator<Item = &dao::records::MatchRecord>,

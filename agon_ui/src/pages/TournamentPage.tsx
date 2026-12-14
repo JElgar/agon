@@ -14,7 +14,11 @@ import {
   type PoolMember,
 } from "@/components/agon/AutoAssignSheet";
 import { CARD, FormSection } from "@/components/agon/logmatch/parts";
-import { MAX_START_HOURS_IN_PAST, isTooFarInPast } from "@/lib/datetime";
+import {
+  MAX_START_HOURS_IN_PAST,
+  isTooFarInPast,
+  toDateTimeLocal,
+} from "@/lib/datetime";
 import { sideDisplayName } from "@/lib/members";
 import { SIDE_COLOURS, colourFromName } from "@/lib/sideColours";
 import { sportLabel } from "@/lib/sports";
@@ -392,7 +396,7 @@ function AddRoundSection({
   const roundCount = rounds.length;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   // Standings only count scored rounds. A round that's still to be played
   // or scored has already taken its players' turns, so its roster counts
   // towards rounds played too.
@@ -433,7 +437,7 @@ function AddRoundSection({
     for (const id of roster) played.set(id, (played.get(id) ?? 0) + 1);
   }
   const playedReady = unscored.length === 0 || unscoredRostersQuery.isSuccess;
-  const [startsAt, setStartsAt] = useState("");
+  const [startsAt, setStartsAt] = useState(() => toDateTimeLocal(new Date()));
   const [sideA, setSideA] = useState("Blues");
   const [sideB, setSideB] = useState("Reds");
   // Anyone the organiser hasn't picked a side for alternates between the
@@ -445,22 +449,33 @@ function AddRoundSection({
   );
   const nameOf = (e: TournamentEntry) =>
     e.display_name ?? displays.get(e.entrant_id)?.name ?? e.entrant_id;
-  const choiceOf = (e: TournamentEntry, i: number): RoundChoice =>
-    choices[e.entrant_id] ?? (i % 2 === 0 ? "a" : "b");
-  const [autoOpen, setAutoOpen] = useState(false);
-  const [perSide, setPerSide] = useState("");
-  const [autoMembers, setAutoMembers] = useState<PoolMember[]>([]);
-
-  // With a cap per side and more people than fit, those who have played
-  // the most rounds sit out, so games played never differ by more than one
-  // between people who've been in since the start. Someone who joins late
-  // starts on 0 and plays every round until they've caught up. Ties sit out
-  // the latest to join first.
-  // Whoever's left is split into balanced sides in the sheet.
-  const startAutoPick = () => {
+  const lastRoundId = [...rounds]
+    .filter((r) => r.status !== "cancelled")
+    .sort((x, y) => +new Date(y.starts_at) - +new Date(x.starts_at))[0]?.id;
+  const lastRoundQuery = useQuery({
+    queryKey: ["tournament", tournament.id, "last-round-size", lastRoundId],
+    enabled: !!lastRoundId && !tournament.squad_size,
+    queryFn: async () => {
+      const { data, error } = await fetchClient.GET("/matches/{match_id}", {
+        params: { path: { match_id: lastRoundId! } },
+      });
+      if (error || !data) return 0;
+      const counts = new Map<string, number>();
+      for (const p of data.players)
+        if (p.side_id)
+          counts.set(p.side_id, (counts.get(p.side_id) ?? 0) + 1);
+      return Math.max(0, ...counts.values());
+    },
+  });
+  // The tournament's own setting wins, else the size of the last round.
+  const defaultPerSide =
+    tournament.squad_size ?? (lastRoundQuery.data || undefined);
+  const [perSideEdit, setPerSide] = useState<string | null>(null);
+  const perSide = perSideEdit ?? (defaultPerSide ? String(defaultPerSide) : "");
+  const sittingOut = (): Set<string> => {
     const cap = Number(perSide);
     const seats = cap > 0 ? cap * 2 : pool.length;
-    const sitting = new Set(
+    return new Set(
       pool.length > seats
         ? pool
             .map((e, i) => ({ e, i }))
@@ -473,6 +488,27 @@ function AddRoundSection({
             .map(({ e }) => e.entrant_id)
         : [],
     );
+  };
+  // Until the organiser picks, whoever is due a rest sits out and the rest
+  // alternate between the sides, so a round is one click away.
+  const defaultSitting = playedReady ? sittingOut() : new Set<string>();
+  const defaultChoices = new Map<string, RoundChoice>();
+  pool
+    .filter((e) => !defaultSitting.has(e.entrant_id))
+    .forEach((e, n) => defaultChoices.set(e.entrant_id, n % 2 === 0 ? "a" : "b"));
+  const choiceOf = (e: TournamentEntry): RoundChoice =>
+    choices[e.entrant_id] ?? defaultChoices.get(e.entrant_id) ?? "out";
+  const [autoOpen, setAutoOpen] = useState(false);
+  const [autoMembers, setAutoMembers] = useState<PoolMember[]>([]);
+
+  // With a cap per side and more people than fit, those who have played
+  // the most rounds sit out, so games played never differ by more than one
+  // between people who've been in since the start. Someone who joins late
+  // starts on 0 and plays every round until they've caught up. Ties sit out
+  // the latest to join first.
+  // Whoever's left is split into balanced sides in the sheet.
+  const startAutoPick = () => {
+    const sitting = sittingOut();
     setChoices((prev) => {
       const next = { ...prev };
       for (const e of pool)
@@ -544,8 +580,8 @@ function AddRoundSection({
       );
       const added: components["schemas"]["AddMatchPlayerInput"][] = [];
       const moved: components["schemas"]["SetPlayerSideInput"][] = [];
-      pool.forEach((e, i) => {
-        const choice = choiceOf(e, i);
+      pool.forEach((e) => {
+        const choice = choiceOf(e);
         if (choice === "out") return;
         const side_id = sideIds[choice];
         const existing = onRoster.get(e.entrant_id);
@@ -653,7 +689,7 @@ function AddRoundSection({
             <p className="text-xs text-destructive">{unscoredRostersQuery.error.message}</p>
           )}
           <div className="flex flex-col">
-            {pool.map((e, i) => (
+            {pool.map((e) => (
               <div
                 key={e.entrant_id}
                 className="flex items-center gap-2 border-b py-2 last:border-b-0"
@@ -673,7 +709,7 @@ function AddRoundSection({
                     key={c}
                     type="button"
                     size="sm"
-                    variant={choiceOf(e, i) === c ? "default" : "outline"}
+                    variant={choiceOf(e) === c ? "default" : "outline"}
                     onClick={() =>
                       setChoices((prev) => ({ ...prev, [e.entrant_id]: c }))
                     }

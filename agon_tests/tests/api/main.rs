@@ -35,5 +35,6 @@ mod support;
 mod team_join;
 mod team_roles;
 mod teams;
+mod tournament_joining;
 mod users;
 mod waitlist;

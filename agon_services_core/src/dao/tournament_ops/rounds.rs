@@ -200,6 +200,7 @@ impl Dao {
                     .is_none()
                     .then(|| p.display_name.clone().unwrap_or_default()),
                 added_by_user_id: added_by.into(),
+                joined_via: None,
                 created_at: now.into(),
             })
             .collect())

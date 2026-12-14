@@ -192,3 +192,48 @@ async fn stale_conversion_cannot_overfill_the_pool_or_consume_a_round() {
         Err(DaoError::Conflict(_))
     ));
 }
+
+#[tokio::test]
+async fn pending_request_does_not_reserve_a_place_and_late_approval_cannot_overfill() {
+    let Some(TestEnv { dao, .. }) = local_env().await else {
+        return;
+    };
+    let mut t = tournament();
+    t.max_teams = Some(2);
+    dao.create_tournament(&t).await.unwrap();
+    let request = serde_json::from_value(json!({
+        "tournament_id": t.id, "entrant_id": "waiting", "status": "requested",
+        "added_by_user_id": "waiting", "created_at": t.created_at
+    }))
+    .unwrap();
+    dao.create_tournament_entry(&request).await.unwrap();
+    let mut source = fresh_match();
+    let players = [guest("one"), guest("two")];
+    dao.create_rotating_round(t.clone(), &mut source, &players, None)
+        .await
+        .unwrap();
+    let current = dao.get_tournament(&t.id).await.unwrap().unwrap();
+    assert_eq!(current.entry_count, 0);
+    dao.create_rotating_round(
+        current,
+        &mut fresh_match(),
+        &players,
+        Some(conversion(&source)),
+    )
+    .await
+    .unwrap();
+
+    // Simulate approval reaching the transaction after conversion took the last place.
+    assert!(matches!(
+        dao.approve_tournament_entry(&t.id, "waiting").await,
+        Err(DaoError::Conflict(_))
+    ));
+    let pending = dao
+        .get_tournament_entry(&t.id, "waiting")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pending.status, "requested");
+    let saved = dao.get_tournament(&t.id).await.unwrap().unwrap();
+    assert_eq!((saved.entry_count, saved.next_round), (2, 2));
+}

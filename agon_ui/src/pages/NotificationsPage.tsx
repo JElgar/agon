@@ -482,7 +482,9 @@ function describe(kind: Kind): NotificationView {
       const href =
         context.type === 'Match'
           ? `/matches/${context.match_id}`
-          : `/teams/${context.team_id}`
+          : context.type === 'Tournament'
+            ? `/tournaments/${context.tournament_id}`
+            : `/teams/${context.team_id}`
       return {
         actorName: kind.accepted_by.name,
         actorImage: kind.accepted_by.profile_image?.image_url,

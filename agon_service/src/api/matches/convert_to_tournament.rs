@@ -193,6 +193,7 @@ pub(super) async fn convert_match_to_tournament(
                 entry_count: 0,
                 authority,
                 squad_labels: std::collections::HashMap::new(),
+                open_join: None,
                 created_at: now.clone(),
             }
         }

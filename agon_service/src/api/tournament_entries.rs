@@ -141,9 +141,9 @@ impl TournamentEntriesApi {
         )))
     }
 
-    /// The organiser directly adds an entrant (v1 has no request/approve
-    /// flow — see `AddTournamentEntryInput`'s doc comment). Only while the
-    /// tournament is still `"open"`.
+    /// An admin adds an entrant directly: a team, a player, or (players
+    /// tournaments) a guest by name. Only while the tournament is still
+    /// `"open"`, or for a rotating tournament's pool, while it runs.
     #[oai(path = "/tournaments/:tournament_id/entries", method = "post")]
     async fn add_tournament_entry(
         &self,
@@ -189,9 +189,11 @@ impl TournamentEntriesApi {
             .map(str::trim)
             .filter(|n| !n.is_empty())
             .map(str::to_string);
-        if input.guest_name.is_some() && (!rotating || guest_name.is_none()) {
+        let players =
+            tournament.entry_audience == dao::records::TournamentEntryAudienceRecord::Players;
+        if input.guest_name.is_some() && (!players || guest_name.is_none()) {
             return Ok(AddTournamentEntryResponse::ValidationError(PlainText(
-                "guests can only be added, with a name, to a rotating tournament".into(),
+                "guests can only be added, with a name, to a players tournament".into(),
             )));
         }
         let entrant_id = match &guest_name {
@@ -248,6 +250,7 @@ impl TournamentEntriesApi {
             squad: None,
             display_name: guest_name,
             added_by_user_id: uid,
+            joined_via: None,
             created_at: now_iso(),
         };
         match dao.create_tournament_entry(&entry).await {
@@ -411,8 +414,9 @@ impl TournamentEntriesApi {
         )))
     }
 
-    /// Withdraw an entry (organiser-only in v1). Only while the tournament
-    /// is still `"open"` — once `start` has generated matches, an entrant's
+    /// Withdraw an entry, or decline a request to join. Admin only (a player
+    /// leaves with `POST /tournaments/:id/leave`). Only while the tournament
+    /// is still `"open"`: once `start` has generated matches, an entrant's
     /// place in the bracket/fixture list can't be pulled back out.
     #[oai(
         path = "/tournaments/:tournament_id/entries/:entrant_id",
@@ -447,19 +451,21 @@ impl TournamentEntriesApi {
                 format!("tournament is `{}`, not `open`", tournament.status),
             )));
         }
-        if dao
+        let Some(entry) = dao
             .get_tournament_entry(&tournament_id, &entrant_id)
             .await
             .map_err(dao_internal)?
-            .is_none()
-        {
+        else {
             return Ok(WithdrawTournamentEntryResponse::NotFound(PlainText(
                 "entry not found".into(),
             )));
+        };
+        match dao.delete_tournament_entry(&entry).await {
+            Ok(()) => Ok(WithdrawTournamentEntryResponse::Ok),
+            Err(dao::DaoError::Conflict(msg)) => Ok(
+                WithdrawTournamentEntryResponse::ValidationError(PlainText(msg)),
+            ),
+            Err(e) => Err(dao_internal(e)),
         }
-        dao.delete_tournament_entry(&tournament_id, &entrant_id)
-            .await
-            .map_err(dao_internal)?;
-        Ok(WithdrawTournamentEntryResponse::Ok)
     }
 }

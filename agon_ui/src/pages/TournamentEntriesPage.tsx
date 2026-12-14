@@ -31,6 +31,11 @@ import { AutoAssignSheet } from '@/components/agon/AutoAssignSheet'
 import { TeamPicker } from '@/components/agon/TeamPicker'
 import { CARD, ColourSwatches, FormSection } from '@/components/agon/logmatch/parts'
 import { tournamentEntryAudienceLabel } from '@/lib/tournaments'
+import {
+  TournamentJoinLinks,
+  TournamentJoinRequests,
+  TournamentWhoCanJoin,
+} from '@/components/agon/TournamentJoinSettings'
 import { colourFromName, defaultSquadLabel, nameFromColour } from '@/lib/sideColours'
 
 type Tournament = components['schemas']['Tournament']
@@ -222,10 +227,14 @@ export function TournamentEntriesPage() {
   })
 
   const tournament = tournamentQuery.data
-  const entries = entriesQuery.data ?? []
+  const allEntries = entriesQuery.data ?? []
+  const entries = allEntries.filter((e) => e.status === 'accepted')
+  const requests = allEntries.filter((e) => e.status === 'requested')
   const isRotating = tournament?.format === 'rotating'
+  const isPlayers = tournament?.entry_audience === 'players'
+  const isAdmin = tournament?.viewer_role != null
   const entrantDisplays = useEntrantDisplays(
-    entries.filter((e) => !e.display_name).map((e) => e.entrant_id),
+    allEntries.filter((e) => !e.display_name).map((e) => e.entrant_id),
     tournament?.entry_audience,
   )
 
@@ -252,6 +261,19 @@ export function TournamentEntriesPage() {
 
       {tournament && (
         <>
+          {isAdmin && isPlayers && tournament.status === 'open' && (
+            <>
+              <TournamentJoinRequests
+                tournament={tournament}
+                requests={requests}
+                displays={entrantDisplays}
+              />
+              <FormSection title="Joining">
+                <TournamentWhoCanJoin tournament={tournament} />
+                <TournamentJoinLinks tournament={tournament} />
+              </FormSection>
+            </>
+          )}
           <FormSection
             title={`Add ${tournamentEntryAudienceLabel(tournament.entry_audience).toLowerCase()}`}
           >
@@ -263,14 +285,12 @@ export function TournamentEntriesPage() {
             ) : (
               <>
                 <UserSearchRow
-                  taken={entries.map((e) => e.entrant_id)}
+                  taken={allEntries.map((e) => e.entrant_id)}
                   onAdd={(user) => addEntryMutation.mutate({ entrant_id: user.id })}
                 />
-                {isRotating && (
-                  <AddGuestRow
-                    onAdd={(name) => addEntryMutation.mutate({ entrant_id: '', guest_name: name })}
-                  />
-                )}
+                <AddGuestRow
+                  onAdd={(name) => addEntryMutation.mutate({ entrant_id: '', guest_name: name })}
+                />
               </>
             )}
             {addEntryMutation.isError && (
@@ -367,8 +387,8 @@ function AddTeamEntryRow({
   )
 }
 
-/** A name box for adding a guest with no account to a rotating tournament's
- *  pool; the server gives them one id they keep in every round. */
+/** A name box for adding a guest with no account to a players tournament;
+ *  the server gives them one id they keep in every match they play. */
 function AddGuestRow({ onAdd }: { onAdd: (name: string) => void }) {
   const [name, setName] = useState('')
   return (

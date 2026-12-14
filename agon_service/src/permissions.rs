@@ -18,23 +18,18 @@ pub(crate) fn caller_is_participant(
     })
 }
 
-/// A pending roster entry can already say `admin`. Only direct additions and
-/// accepted invitations confer team permissions.
+/// Only direct additions and accepted invitations confer team permissions.
 pub(crate) fn caller_team_membership<'a>(
     agg: &'a dao::team::TeamAggregate,
     uid: &str,
 ) -> Option<&'a dao::records::TeamMemberRecord> {
-    agg.members.iter().find(|m| {
-        m.user_id.as_deref() == Some(uid)
-            && match &m.invitation {
-                None => true,
-                Some(inv) => inv.status == "accepted",
-            }
-    })
+    agg.members
+        .iter()
+        .find(|m| m.user_id.as_deref() == Some(uid) && m.is_accepted())
 }
 
 fn caller_team_role<'a>(agg: &'a dao::team::TeamAggregate, uid: &str) -> Option<&'a str> {
-    caller_team_membership(agg, uid).map(|m| m.role.as_str())
+    caller_team_membership(agg, uid).and_then(|m| m.role.as_deref())
 }
 
 /// Only the owner can delete the team or transfer ownership.

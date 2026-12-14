@@ -192,7 +192,9 @@ async fn invite_card(
             description: format!("You're invited to enter {tournament_name} on Agon."),
             image_url: None,
         }),
-        InvitationContextRecord::Team { team_id, team_name } => {
+        InvitationContextRecord::Team {
+            team_id, team_name, ..
+        } => {
             let logo = dao
                 .get_team(team_id)
                 .await

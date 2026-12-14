@@ -415,6 +415,7 @@ mod tests {
         InvitationContextRecord::Team {
             team_id: "t1".into(),
             team_name: "Aces".into(),
+            proposed_role: "member".into(),
         }
     }
 

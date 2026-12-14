@@ -75,7 +75,7 @@ enum UpdateTeamMemberRoleResponse {
     Ok,
 
     /// The caller is neither the team's owner nor an admin, or the target is
-    /// the team's owner (role is permanent — see the endpoint's doc comment).
+    /// the team's owner or an invitee who hasn't accepted.
     #[oai(status = 403)]
     Forbidden(PlainText<String>),
 
@@ -319,7 +319,7 @@ impl TeamsApi {
             membership_id: new_id(),
             user_id: Some(uid.clone()),
             display_name: None,
-            role: String::from("owner"),
+            role: Some("owner".into()),
             invitation: None,
             created_at: now,
         };
@@ -469,7 +469,7 @@ impl TeamsApi {
                 membership_id: new_id(),
                 user_id: Some(user_id.clone()),
                 display_name: None,
-                role: String::from("member"),
+                role: Some("member".into()),
                 invitation: None,
                 created_at: now.clone(),
             };
@@ -588,7 +588,7 @@ impl TeamsApi {
         if agg
             .members
             .iter()
-            .any(|m| m.membership_id == member_id && m.role == "owner")
+            .any(|m| m.membership_id == member_id && m.role.as_deref() == Some("owner"))
         {
             return Ok(RemoveTeamMemberResponse::Forbidden(PlainText(
                 "the team's owner can't be removed".into(),
@@ -609,12 +609,8 @@ impl TeamsApi {
         ))))
     }
 
-    /// Change a team member's role.
-    ///
-    /// Change a member's role between `admin` and `member` — never `owner`,
-    /// which is permanent (see `AssignableTeamRole`'s doc comment). Owner or
-    /// admin may call this; the target can't be the team's owner (their role
-    /// can't be changed by anyone, including themselves).
+    /// Owners and admins can change an accepted member's role between admin and member.
+    /// Use ownership transfer to change the owner.
     #[oai(path = "/teams/:team_id/members/:member_id", method = "patch")]
     async fn update_team_member_role(
         &self,
@@ -645,7 +641,12 @@ impl TeamsApi {
                 "member not found".into(),
             )));
         };
-        if target.role == "owner" {
+        if !target.is_accepted() {
+            return Ok(UpdateTeamMemberRoleResponse::Forbidden(PlainText(
+                "cannot change the role of an unaccepted invitee".into(),
+            )));
+        }
+        if target.role.as_deref() == Some("owner") {
             return Ok(UpdateTeamMemberRoleResponse::Forbidden(PlainText(
                 "the team's owner's role can't be changed".into(),
             )));
@@ -721,7 +722,7 @@ impl TeamsApi {
                 "you're not a member of this team".into(),
             )));
         };
-        if membership.role == "owner" {
+        if membership.role.as_deref() == Some("owner") {
             return Ok(LeaveTeamResponse::ValidationError(PlainText(
                 "transfer ownership to someone else before leaving".into(),
             )));
@@ -781,12 +782,7 @@ impl TeamsApi {
                 "already the owner".into(),
             )));
         }
-        let to_is_accepted = to.user_id.is_some()
-            && to
-                .invitation
-                .as_ref()
-                .is_none_or(|inv| inv.status == "accepted");
-        if !to_is_accepted {
+        if !to.is_accepted() {
             return Ok(TransferTeamOwnershipResponse::ValidationError(PlainText(
                 "ownership can only go to an accepted member".into(),
             )));

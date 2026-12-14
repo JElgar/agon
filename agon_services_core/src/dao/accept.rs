@@ -1,20 +1,5 @@
-//! Invitation-acceptance linking: flip the roster entry (match player / team
-//! member) that carries an invitation from pending → accepted, linking the
-//! accepting Agon user when the entry was an unlinked external.
-//!
-//! Two entry points:
-//! - [`Dao::accept_invitation_tx`] — the **synchronous** accept path. In one
-//!   `TransactWriteItems` it binds the accepter to the standalone invitation
-//!   (status + `invited_user_id` + inbox projection), links the roster entry,
-//!   and — for a match invite — writes the accepter's *own* feed row so the game
-//!   shows on their feed immediately. Follower fan-out stays async (the stream
-//!   event this transaction produces starts the fan-out saga).
-//! - [`Dao::link_accepted_invitation`] — the **saga** re-link (external → user)
-//!   used by the async accept workflow. Kept for at-least-once replay; it is a
-//!   fixed-point re-write of the same accepted state as the transaction above.
-//!
-//! Idempotent: re-running either against an already-accepted entry re-writes the
-//! same accepted state, so the at-least-once accept workflow can replay safely.
+//! Accept invitations and link roster entries in one transaction.
+//! The asynchronous workflow only needs to replay match links.
 
 use aws_sdk_dynamodb::types::{Delete, Put, TransactWriteItem};
 
@@ -27,28 +12,8 @@ use super::match_ops::take_slot_update;
 use super::records::{InvitationContextRecord, MatchPlayerRecord};
 
 impl Dao {
-    /// Accept an invitation synchronously and atomically, into a real roster
-    /// spot (never onto the waitlist — see `Dao::accept_invitation_onto_waitlist_tx`
-    /// for that). In one transaction:
-    /// 1. rewrite the standalone invitation (`status=accepted`, `responded_at`,
-    ///    `invited_user_id=accepting_user_id`, inbox GSI1 projection) — this also
-    ///    resolves a bare-token invite to the accepting account;
-    /// 2. link the roster entry embedding the invitation to the accepting user
-    ///    and mark its embedded invitation accepted;
-    /// 3. for a match invite, write the accepter's own feed row, and — the
-    ///    cap-guarded last-moment race check, same split as `Dao::join_match_tx`
-    ///    — bump `total_player_count`/the target side's `player_count`.
-    ///
-    /// Returns the match id when the invite is to a match (so the caller can
-    /// kick off async follower fan-out), or `None` for a team invite.
-    ///
-    /// `NotFound` if the invitation is gone at the initial read. `Conflict` if
-    /// the transaction's own conditions fail instead — the invitation was
-    /// revoked concurrently, *or* (match invite only) the cap guard tripped.
-    /// The two aren't distinguished here; a caller that needs to (the
-    /// `respond_to_invitation` handlers, to return the right typed error)
-    /// re-reads to classify which, the same way `join_match`'s own handler
-    /// re-classifies its atomic guard's failure.
+    /// Accept and link a roster spot atomically. Returns the match ID for feed fan-out.
+    /// A conflict can mean a revoked invite, a changed team slot or a full match.
     #[tracing::instrument(skip(self))]
     pub async fn accept_invitation_tx(
         &self,
@@ -205,10 +170,15 @@ impl Dao {
                     )
                 }
             }
-            InvitationContextRecord::Team { team_id, .. } => {
+            InvitationContextRecord::Team {
+                team_id,
+                proposed_role,
+                ..
+            } => {
                 let item = self
                     .linked_team_member_item(
                         team_id,
+                        proposed_role,
                         invitation_id,
                         accepting_user_id,
                         responded_at,
@@ -216,6 +186,10 @@ impl Dao {
                     .await?;
                 let put_roster = Put::builder()
                     .table_name(self.table())
+                    .condition_expression("#invite.#status = :pending")
+                    .expression_attribute_names("#invite", "invitation")
+                    .expression_attribute_names("#status", "status")
+                    .expression_attribute_values(":pending", s("pending"))
                     .set_item(Some(item))
                     .build()
                     .map_err(|e| DaoError::Dynamo(e.to_string()))?;
@@ -373,6 +347,7 @@ impl Dao {
     async fn linked_team_member_item(
         &self,
         team_id: &str,
+        proposed_role: &str,
         invitation_id: &str,
         accepting_user_id: &str,
         responded_at: &str,
@@ -393,6 +368,7 @@ impl Dao {
 
         member.user_id = Some(accepting_user_id.to_string());
         member.display_name = None;
+        member.role = Some(proposed_role.to_owned());
         if let Some(inv) = member.invitation.as_mut() {
             inv.status = "accepted".to_string();
             inv.responded_at = Some(responded_at.to_string());
@@ -401,25 +377,8 @@ impl Dao {
         self.team_member_item(team_id, &member)
     }
 
-    /// Link the roster entry that embeds `invitation_id` to the accepting user
-    /// and mark its embedded invitation accepted. `accepting_user_id` is the
-    /// Agon user who accepted (used to link an external entry to an account).
-    ///
-    /// Used by the async accept saga as an idempotent re-link (the synchronous
-    /// [`Self::accept_invitation_tx`] has usually already done this); a fixed-
-    /// point re-write, so a replay is harmless. The saga fires off the
-    /// invitation's own `pending` → `accepted` stream transition, so it runs
-    /// the same regardless of whether the sync accept landed in a real spot or
-    /// onto the waitlist (`Dao::accept_invitation_onto_waitlist_tx`) — for the
-    /// latter, the sync transaction already *deleted* the roster row and
-    /// created a `MatchWaitlistEntryRecord` instead, so the fixed point this
-    /// replay converges on is "no roster row, a live waitlist entry" rather
-    /// than a linked one. Checking for that entry first and no-op'ing is what
-    /// makes this still idempotent in that case rather than failing `NotFound`
-    /// against a row that was deleted on purpose.
-    ///
-    /// Returns `NotFound` if the invitation or (a real accept only) its target
-    /// entry is gone.
+    /// Replay match links unless acceptance moved the player to the waitlist.
+    /// Team roles may have changed since acceptance.
     #[tracing::instrument(skip(self))]
     pub async fn link_accepted_invitation(
         &self,
@@ -455,17 +414,8 @@ impl Dao {
                 let item = self.match_player_item(match_id, &player)?;
                 self.put_item(item).await
             }
-            InvitationContextRecord::Team { team_id, .. } => {
-                let item = self
-                    .linked_team_member_item(
-                        team_id,
-                        invitation_id,
-                        accepting_user_id,
-                        responded_at,
-                    )
-                    .await?;
-                self.put_item(item).await
-            }
+            // Replaying the proposed role could undo a later promotion or demotion.
+            InvitationContextRecord::Team { .. } => Ok(()),
         }
     }
 

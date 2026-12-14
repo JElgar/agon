@@ -808,9 +808,6 @@ function MemberRow({
   const [promoteToOwnerOpen, setPromoteToOwnerOpen] = useState(false)
   const isYou = member.member.type === 'User' && member.member.user_id === currentUserId
   const pending = member.member.invitation?.status === 'pending'
-  // The owner's role is permanent — the server rejects changing or removing
-  // it regardless of caller, so there's nothing for these controls to do on
-  // that row even for another owner-equivalent caller (there's only ever one).
   const isOwnerRow = member.role === 'owner'
   const name = memberName(member.member)
 
@@ -839,9 +836,8 @@ function MemberRow({
   })
 
   const busy = roleMutation.isPending || removeMutation.isPending
-  // Ownership can only transfer to someone who has actually accepted — the
-  // server rejects a pending invitee (see `transfer_team_ownership`).
-  const canPromoteToOwner = viewerIsOwner && !pending
+  const canEditRole = member.role != null && !pending
+  const canPromoteToOwner = viewerIsOwner && canEditRole
 
   return (
     <div className="flex items-center gap-3 px-4 py-3">
@@ -857,8 +853,7 @@ function MemberRow({
           {isYou && <span className="text-muted-foreground"> (you)</span>}
         </div>
         <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          <span className="capitalize">{member.role}</span>
-          {pending && <span>· invited</span>}
+          <span className="capitalize">{member.role ?? member.member.invitation?.status}</span>
         </div>
       </div>
 
@@ -876,7 +871,7 @@ function MemberRow({
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent>
-            {member.role === 'admin' ? (
+            {canEditRole && (member.role === 'admin' ? (
               <DropdownMenuItem
                 disabled={busy}
                 onSelect={() => roleMutation.mutate('member')}
@@ -892,7 +887,7 @@ function MemberRow({
                 <ShieldPlus />
                 Promote to admin
               </DropdownMenuItem>
-            )}
+            ))}
             {canPromoteToOwner && (
               <DropdownMenuItem
                 disabled={busy}
@@ -902,7 +897,7 @@ function MemberRow({
                 Promote to owner
               </DropdownMenuItem>
             )}
-            <DropdownMenuSeparator />
+            {canEditRole && <DropdownMenuSeparator />}
             <DropdownMenuItem
               className="text-destructive focus:bg-destructive/10 focus:text-destructive"
               disabled={busy}

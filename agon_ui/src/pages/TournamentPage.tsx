@@ -28,6 +28,8 @@ import {
   type TournamentEntry,
 } from "@/lib/tournaments";
 import { useEntrantDisplays } from "@/pages/TournamentEntriesPage";
+import { TournamentJoinBar } from "@/components/agon/TournamentJoinBar";
+import { TournamentWhoCanJoin } from "@/components/agon/TournamentJoinSettings";
 
 type Tournament = components["schemas"]["Tournament"];
 type TournamentMatchSummary = components["schemas"]["TournamentMatchSummary"];
@@ -147,11 +149,13 @@ export function TournamentPage() {
   const entries = entriesQuery.data ?? [];
   const matches = matchesQuery.data ?? [];
   const isRotating = tournament.format === "rotating";
-  const entryCount = started ? tournament.entry_count : entries.length;
+  const entryCount = tournament.entry_count;
   const canStart = !started && entryCount >= tournament.min_teams;
+  const isAdmin = tournament.viewer_role != null;
+  const requestCount = entries.filter((e) => e.status === "requested").length;
 
   return (
-    <div className="mx-auto flex w-full max-w-xl flex-col gap-5 md:max-w-2xl">
+    <div className="mx-auto -mb-28 flex min-h-[calc(100dvh_-_6rem)] w-full max-w-xl flex-col gap-5 md:mb-0 md:min-h-0 md:max-w-2xl">
       <div className="flex items-center gap-1">
         <Button
           variant="ghost"
@@ -200,19 +204,30 @@ export function TournamentPage() {
             <p className="text-xs text-muted-foreground">
               Needs at least {tournament.min_teams} to start.
             </p>
+            {isAdmin && requestCount > 0 && (
+              <Link
+                to={`/tournaments/${tournament.id}/entries`}
+                className="mt-1 block text-xs font-semibold text-primary underline"
+              >
+                {requestCount} {requestCount === 1 ? 'request' : 'requests'} to join
+              </Link>
+            )}
           </div>
+          {tournament.entry_audience === 'players' && <TournamentWhoCanJoin tournament={tournament} />}
           {startMutation.isError && (
             <p className="text-sm text-destructive">
               {startMutation.error.message}
             </p>
           )}
-          <Button
-            size="lg"
-            disabled={!canStart || startMutation.isPending}
-            onClick={() => startMutation.mutate()}
-          >
-            {startMutation.isPending ? "Starting…" : "Start tournament"}
-          </Button>
+          {isAdmin && (
+            <Button
+              size="lg"
+              disabled={!canStart || startMutation.isPending}
+              onClick={() => startMutation.mutate()}
+            >
+              {startMutation.isPending ? "Starting…" : "Start tournament"}
+            </Button>
+          )}
         </FormSection>
       )}
 
@@ -292,6 +307,8 @@ export function TournamentPage() {
             entries={entriesQuery.data ?? []}
           />
         )}
+
+      <TournamentJoinBar tournament={tournament} />
     </div>
   );
 }

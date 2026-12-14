@@ -343,7 +343,8 @@ fn workflow_for(event: &ChangeEvent) -> Vec<WorkflowStart> {
             // impact.
             let match_id = match &new_inv.context {
                 InvitationContextRecord::Match { match_id, .. } => Some(match_id.clone()),
-                InvitationContextRecord::Team { .. } => None,
+                InvitationContextRecord::Team { .. }
+                | InvitationContextRecord::Tournament { .. } => None,
             };
             vec![WorkflowStart::Accept(
                 crate::temporal::workflows::AcceptInvitationInput {

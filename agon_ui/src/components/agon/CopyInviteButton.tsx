@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Link2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { inviteLink, joinLink, shareOrCopyLink } from '@/lib/members'
+import { inviteLink, joinLink, shareOrCopyLink, tournamentJoinLink } from '@/lib/members'
 import { cn } from '@/lib/utils'
 
 /**
@@ -9,7 +9,8 @@ import { cn } from '@/lib/utils'
  * fallback on devices that support it), showing a transient "Copied!"
  * confirmation. Rendered next to an external, not-yet-accepted player's
  * single-use invite token (`kind: 'invite'`, the default, `/invite/:token`),
- * or a many-use `JoinLink`'s token (`kind: 'join'`, `/join/:token`).
+ * a many-use `JoinLink`'s token (`kind: 'join'`, `/join/:token`), or a
+ * `TournamentJoinLink`'s (`kind: 'join-tournament'`, `/join-tournament/:token`).
  */
 export function CopyInviteButton({
   token,
@@ -17,7 +18,7 @@ export function CopyInviteButton({
   className,
 }: {
   token: string
-  kind?: 'invite' | 'join'
+  kind?: 'invite' | 'join' | 'join-tournament'
   className?: string
 }) {
   const [copied, setCopied] = useState(false)
@@ -30,7 +31,12 @@ export function CopyInviteButton({
   }, [copied])
 
   const share = async () => {
-    const url = kind === 'join' ? joinLink(token) : inviteLink(token)
+    const url =
+      kind === 'join'
+        ? joinLink(token)
+        : kind === 'join-tournament'
+          ? tournamentJoinLink(token)
+          : inviteLink(token)
     if (await shareOrCopyLink(url)) setCopied(true)
   }
 

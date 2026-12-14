@@ -41,9 +41,7 @@ pub(super) async fn create_match(
     info!("Creating match {}", input.name);
     let uid = require_uid(dao, &jwt_data).await?;
 
-    // Adding this match to an existing tournament (manual-generation
-    // league only — see `CreateMatchInput::tournament_id`'s doc
-    // comment). Resolves each side's `team_id`/`tournament_squad`
+    // For a manual league, resolve each side's `team_id`/`tournament_squad`
     // against the tournament's accepted entrants up front, so every
     // ordinary validation below (name/colour/team_shared, roster
     // checks, …) runs against the same fully-resolved `input.sides` an
@@ -60,7 +58,7 @@ pub(super) async fn create_match(
     let mut tournament_squad_members: std::collections::HashMap<u32, Vec<String>> =
         Default::default();
     // Set when the match is a round of a rotating tournament.
-    let mut rotating_round: Option<u32> = None;
+    let mut rotating_tournament = None;
     if let Some(tournament_id) = input.tournament_id.clone() {
         let Some(tournament) = dao
             .get_tournament(&tournament_id)
@@ -85,7 +83,7 @@ pub(super) async fn create_match(
         let rotating = tournament.format == dao::records::TournamentFormatRecord::Rotating;
         if rotating {
             // A round of a rotating tournament is an ordinary match with
-            // ad-hoc sides: there are no entrants or squads to pick from.
+            // ad-hoc sides. Pool members have no fixed squads.
             if input
                 .sides
                 .iter()
@@ -103,21 +101,16 @@ pub(super) async fn create_match(
                     match_type_tag(&input.match_type)
                 ))));
             }
-            rotating_round = Some(
-                dao.next_tournament_round(&tournament_id)
-                    .await
-                    .map_err(dao_internal)?,
-            );
-        } else if tournament.format != dao::records::TournamentFormatRecord::League
-            || tournament.generation != dao::records::TournamentGenerationRecord::Manual
-        {
-            return Ok(CreateMatchResponse::ValidationError(PlainText(
-                "matches can only be added one at a time to a manual-generation league tournament"
-                    .into(),
-            )));
-        }
-
-        if !rotating {
+            rotating_tournament = Some(tournament);
+        } else {
+            if tournament.format != dao::records::TournamentFormatRecord::League
+                || tournament.generation != dao::records::TournamentGenerationRecord::Manual
+            {
+                return Ok(CreateMatchResponse::ValidationError(PlainText(
+                    "matches can only be added one at a time to a manual-generation league tournament"
+                        .into(),
+                )));
+            }
             // Accepted entries, bucketed by squad for a teamless
             // tournament — same source `start_tournament` reads, just on
             // demand rather than once at `start`.
@@ -642,7 +635,7 @@ pub(super) async fn create_match(
         None => (None, None),
     };
 
-    let match_record = dao::records::MatchRecord {
+    let mut match_record = dao::records::MatchRecord {
         id: match_id.clone(),
         created_by_user_id: uid.clone(),
         name: input.name,
@@ -660,11 +653,8 @@ pub(super) async fn create_match(
         location: input.location.as_ref().map(location_to_record),
         series_id: None,
         tournament_id: input.tournament_id.clone(),
-        // A manually-added league match isn't part of a round/bracket
-        // structure — see `CreateMatchInput::tournament_id`'s doc comment.
-        // A rotating tournament's matches are numbered rounds.
-        tournament_round: rotating_round
-            .map(|round| dao::records::TournamentRoundInfo { round, slot: 0 }),
+        // Rotating rounds are numbered by the transaction below.
+        tournament_round: None,
         header_photos,
         sides,
         confirmed_score: None,
@@ -710,7 +700,14 @@ pub(super) async fn create_match(
     // ranked match" check here: creation can only invite people, never add
     // them directly. (`update_match`'s `added_players` can, and is checked.)
 
-    match dao.create_match(&match_record, &player_records).await {
+    let result = match rotating_tournament {
+        Some(tournament) => {
+            dao.create_rotating_round(tournament, &mut match_record, &player_records, None)
+                .await
+        }
+        None => dao.create_match(&match_record, &player_records).await,
+    };
+    match result {
         Ok(()) => {}
         Err(dao::DaoError::Conflict(msg)) => {
             return Ok(CreateMatchResponse::ValidationError(PlainText(msg)));

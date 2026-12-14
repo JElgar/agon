@@ -109,7 +109,7 @@ pub(crate) async fn caller_can_manage_side(
 }
 
 /// An explicit role takes precedence over the creator fallback.
-fn caller_tournament_authority_role(
+pub(crate) fn caller_tournament_authority_role(
     tournament: &dao::records::TournamentRecord,
     uid: &str,
 ) -> Option<dao::records::MatchPlayerRole> {

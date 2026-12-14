@@ -7,9 +7,9 @@ use crate::mapping::{
 };
 use crate::match_rules::MAX_SCHEDULED_START_IN_PAST;
 use crate::models::{
-    CreateTournamentInput, Tournament, TournamentEntryAudience, TournamentFormat,
-    TournamentGenerationInput, TournamentMatchPage, TournamentSeeding, TournamentStandings,
-    SetTournamentMaxEntriesInput, TournamentStandingsRow,
+    CreateTournamentInput, SetTournamentMaxEntriesInput, Tournament, TournamentEntryAudience,
+    TournamentFormat, TournamentGenerationInput, TournamentMatchPage, TournamentSeeding,
+    TournamentStandings, TournamentStandingsRow,
 };
 use crate::pagination::page_limit;
 use crate::permissions::{caller_is_tournament_admin, caller_tournament_authority_role};

@@ -110,7 +110,7 @@ export function TournamentPage() {
         "/tournaments/{tournament_id}/max-entries",
         {
           params: { path: { tournament_id: tournamentId! } },
-          body: { max_entries },
+          body: { max_entries: max_entries ?? undefined },
         },
       );
       if (error)

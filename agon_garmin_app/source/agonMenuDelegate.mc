@@ -62,6 +62,15 @@ function buildMainMenu() as WatchUi.Menu2 {
     // alongside the score.
     menu.addItem(new WatchUi.MenuItem("Refresh players", null, :refresh_roster, {}));
 
+    // A tournament's matches: move to another one by hand, and choose
+    // whether the activity pauses while waiting for the next. See
+    // TournamentFollower.
+    if (getApp().tournamentFollower.isActive()) {
+        menu.addItem(new WatchUi.MenuItem("Switch match", null, :switch_match, {}));
+        var pauseLabel = getApp().tournamentFollower.pausesBetweenMatches() ? "On" : "Off";
+        menu.addItem(new WatchUi.MenuItem("Pause between matches", pauseLabel, :toggle_pause_between, {}));
+    }
+
     // Only offered once LiveApiClient actually has a real seq to send —
     // see its own canUndo()/doc comment. Absent rather than disabled
     // while that's still being derived (e.g. right after picking this
@@ -182,6 +191,13 @@ class agonMenuDelegate extends WatchUi.Menu2InputDelegate {
             // LiveApiClient.undoLast's own doc comment on why this has
             // no confirmation step and no retry on failure.
             app.liveApiClient.undoLast();
+        } else if (item == :switch_match) {
+            WatchUi.popView(WatchUi.SLIDE_DOWN);
+            app.tournamentFollower.openChooser(false);
+            return;
+        } else if (item == :toggle_pause_between) {
+            var follower = app.tournamentFollower;
+            follower.setPausesBetweenMatches(!follower.pausesBetweenMatches());
         } else if (item == :refresh_roster) {
             // Fire-and-forget too — a buzz on success (LiveApiClient.
             // onRoster) is the only feedback; there's no on-watch error

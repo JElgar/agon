@@ -58,6 +58,9 @@ class agonView extends WatchUi.View {
             // doc comment.
             getApp().liveApiClient.refreshSeq();
         }
+        if (_tickCount % TournamentFollower.FOLLOW_EVERY_TICKS == 0) {
+            getApp().tournamentFollower.onTick();
+        }
         // Ticks the current-half clock below even on ticks that don't hit
         // the network.
         WatchUi.requestUpdate();
@@ -94,6 +97,12 @@ class agonView extends WatchUi.View {
         );
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
 
+        var follower = getApp().tournamentFollower;
+        if (follower.waiting) {
+            drawWaiting(dc, centerX, centerY);
+            return;
+        }
+
         dc.drawText(
             centerX, scoreY, Graphics.FONT_NUMBER_MEDIUM,
             score.homeGoals.toString() + " - " + score.awayGoals.toString(),
@@ -121,6 +130,44 @@ class agonView extends WatchUi.View {
             );
         }
 
+        drawFooter(dc, centerX);
+    }
+
+    //! Between tournament matches: the last match is over and the next
+    //! has not opened. Switching by hand is in the menu.
+    function drawWaiting(dc as Dc, centerX as Number, centerY as Number) as Void {
+        dc.drawText(
+            centerX, centerY - 20, Graphics.FONT_SMALL,
+            "Match ended",
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+        );
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(
+            centerX, centerY + 15, Graphics.FONT_XTINY,
+            "Waiting for next match",
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+        );
+        drawFooter(dc, centerX);
+    }
+
+    //! "Menu to score", with the tournament and round above it while one
+    //! is being followed.
+    function drawFooter(dc as Dc, centerX as Number) as Void {
+        var context = getApp().matchContext;
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        if (context.tournamentName != null) {
+            var label = context.tournamentName as String;
+            if (context.tournamentRound != null) {
+                label = "R" + ((context.tournamentRound as Number) + 1) + " · " + label;
+            }
+            dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(
+                centerX, dc.getHeight() - 42, Graphics.FONT_XTINY,
+                label,
+                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+            );
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        }
         dc.drawText(
             centerX, dc.getHeight() - 20, Graphics.FONT_XTINY,
             "Menu to score",

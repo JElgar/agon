@@ -108,6 +108,13 @@ class LiveApiClient {
     //! uses `onQueuedResponse` as ITS callback, which then invokes this
     //! one and starts the next queued request.
     var _currentCallback as Method?;
+    //! The URL of the request in flight, so a response for the previous
+    //! match of a tournament can be told apart — see `setMatch`.
+    var _currentUrl as String?;
+    //! The match this device just switched away from. Queued and in-flight
+    //! requests for it (but not its metric batches, which still belong to
+    //! it) are dropped rather than applied to the new match.
+    var _staleMatchId as String?;
 
     function initialize() {
         _matchId = null;
@@ -120,6 +127,8 @@ class LiveApiClient {
         _pendingRequests = [];
         _requestInFlight = false;
         _currentCallback = null;
+        _currentUrl = null;
+        _staleMatchId = null;
     }
 
     //! Queue a web request instead of calling `Communications.
@@ -146,6 +155,7 @@ class LiveApiClient {
         _pendingRequests = _pendingRequests.slice(1, null);
         _requestInFlight = true;
         _currentCallback = next.get("callback") as Method;
+        _currentUrl = next.get("url") as String;
         Communications.makeWebRequest(
             next.get("url") as String,
             next.get("params") as Dictionary or Null,
@@ -156,9 +166,11 @@ class LiveApiClient {
 
     function onQueuedResponse(responseCode as Number, data as Dictionary or String or Null) as Void {
         var callback = _currentCallback;
+        var url = _currentUrl;
         _requestInFlight = false;
         _currentCallback = null;
-        if (callback != null) {
+        _currentUrl = null;
+        if (callback != null && !(url != null && isStale(url as String))) {
             callback.invoke(responseCode, data);
         }
         // In case the callback above didn't itself enqueue anything (so
@@ -167,9 +179,33 @@ class LiveApiClient {
         pumpQueue();
     }
 
+    //! Whether `url` is a request for the match switched away from, other
+    //! than a metric batch.
+    function isStale(url as String) as Boolean {
+        if (_staleMatchId == null || url.find("/metrics") != null) {
+            return false;
+        }
+        return url.find("/matches/" + (_staleMatchId as String)) != null;
+    }
+
+    function dropStaleRequests() as Void {
+        var kept = [];
+        var i = 0;
+        while (i < _pendingRequests.size()) {
+            var request = _pendingRequests[i] as Dictionary;
+            if (!isStale(request.get("url") as String)) {
+                kept = kept.add(request);
+            }
+            i += 1;
+        }
+        _pendingRequests = kept;
+    }
+
     //! Start scoring `matchId` — called once, from MatchPickerView, right
     //! after `MatchContext` is populated for the same match.
     function setMatch(matchId as String) as Void {
+        _staleMatchId = _matchId;
+        dropStaleRequests();
         _matchId = matchId;
         _lastSeq = 0;
         _undoTargetSeq = null;
@@ -631,6 +667,11 @@ class LiveApiClient {
         var periodWire = rawPeriodWire(score);
         var currentHalfStartedAt = currentHalfStartMoment(score, period);
         var action = getApp().score.applyServerState(homeGoals, awayGoals, period, periodWire, currentHalfStartedAt);
+        if (getApp().tournamentFollower.takeResumeOnScore() && action == null) {
+            // Joined a tournament match whose half is already running while
+            // the activity was paused between matches: pick it back up.
+            action = recordingActionForPeriodWire(periodWire);
+        }
         if (action == :start) {
             // Another watch (or this one, on its own next poll after a
             // local tap) started a half while this device had the match

@@ -316,3 +316,10 @@ pub(crate) struct TournamentMatchPage {
     pub(crate) items: Vec<TournamentMatchSummary>,
     pub(crate) next_cursor: Option<String>,
 }
+
+/// Body of `PUT /tournaments/{id}/max-entries`.
+#[derive(Object, Debug)]
+pub(crate) struct SetTournamentMaxEntriesInput {
+    /// The new cap; `null` removes it.
+    pub(crate) max_entries: Option<u32>,
+}

@@ -336,6 +336,37 @@ impl Dao {
         counter.build().map_err(|e| DaoError::Dynamo(e.to_string()))
     }
 
+    /// Set (or, with `None`, remove) the tournament's entry cap. The caller
+    /// checks it isn't below the current entry count.
+    #[tracing::instrument(skip(self))]
+    pub async fn set_tournament_max_teams(
+        &self,
+        tournament_id: &str,
+        max: Option<u32>,
+    ) -> DaoResult<()> {
+        let mut req = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Tournament(tournament_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .condition_expression("attribute_exists(#pk)")
+            .expression_attribute_names("#pk", ATTR_PK);
+        req = match max {
+            Some(m) => req
+                .update_expression("SET max_teams = :m")
+                .expression_attribute_values(":m", AttributeValue::N(m.to_string())),
+            None => req.update_expression("REMOVE max_teams"),
+        };
+        match req.send().await {
+            Ok(_) => Ok(()),
+            Err(e) if is_update_conditional_failure(&e) => {
+                Err(DaoError::NotFound(format!("tournament {tournament_id}")))
+            }
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
+    }
+
     /// Fetch one entrant's entry. `None` if absent.
     #[tracing::instrument(skip(self))]
     pub async fn get_tournament_entry(

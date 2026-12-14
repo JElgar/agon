@@ -24,6 +24,9 @@ on:
       garmin:
         description: 'agon_garmin_app changed'
         value: ${{ jobs.changes.outputs.garmin }}
+      tests:
+        description: 'agon_tests, or anything the generated OpenAPI client is built from, changed'
+        value: ${{ jobs.changes.outputs.tests }}
 
 jobs:
   changes:
@@ -33,6 +36,7 @@ jobs:
       worker: ${{ steps.worker.outputs.worker || steps.filter.outputs.worker }}
       ui: ${{ steps.ui.outputs.ui || steps.filter.outputs.ui }}
       garmin: ${{ steps.filter.outputs.garmin }}
+      tests: ${{ steps.filter.outputs.tests }}
     steps:
       - uses: actions/checkout@v4
         with:

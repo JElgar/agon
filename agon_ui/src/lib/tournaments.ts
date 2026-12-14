@@ -6,7 +6,9 @@ export type TournamentEntry = components['schemas']['TournamentEntry']
 export type TournamentMatchSummary = components['schemas']['TournamentMatchSummary']
 
 export function tournamentFormatLabel(format: Tournament['format']): string {
-  return format === 'knockout' ? 'Knockout' : 'League'
+  if (format === 'knockout') return 'Knockout'
+  if (format === 'rotating') return 'Rotating teams'
+  return 'League'
 }
 
 export function tournamentStatusLabel(status: string): string {
@@ -22,6 +24,17 @@ export function tournamentStatusLabel(status: string): string {
     default:
       return status
   }
+}
+
+/** One line on who can join a tournament without an admin adding them. */
+export function tournamentJoinSummary(tournament: Tournament): string {
+  const policy = tournament.open_join
+  if (!policy) return 'Private: players join with a link, or an admin adds them'
+  const min =
+    policy.min_matches_played != null ? ` · at least ${policy.min_matches_played} matches played` : ''
+  return policy.requires_approval
+    ? `Anyone can ask to join, and an admin approves${min}`
+    : `Anyone can join${min}`
 }
 
 export function tournamentEntryAudienceLabel(audience: Tournament['entry_audience']): string {

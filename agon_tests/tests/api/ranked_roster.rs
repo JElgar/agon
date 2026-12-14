@@ -144,6 +144,7 @@ async fn a_ranked_match_only_takes_added_players_with_an_account() {
                     user_id,
                     display_name,
                     side_id: Some(side_b.clone()),
+                    player_id: None,
                 }]),
                 ..Default::default()
             },
@@ -191,6 +192,7 @@ async fn added_players_are_judged_against_the_ranked_flag_the_request_leaves() {
                     user_id: None,
                     display_name: Some("Ringer".to_string()),
                     side_id: Some(side_b.clone()),
+                    player_id: None,
                 }]),
                 ..Default::default()
             },
@@ -254,6 +256,7 @@ async fn switching_to_ranked_needs_everyone_in_a_spot_to_have_an_account() {
                 user_id: None,
                 display_name: Some("Ringer".to_string()),
                 side_id: Some(side_b),
+                player_id: None,
             }]),
             ..Default::default()
         },

@@ -30,3 +30,13 @@ jobs:
     # file is what runs.
     uses: ./.github/workflows/build-garmin.yml
     secrets: inherit
+
+  # The integration tests only run after deploy (against staging), so a
+  # compile error or drift from the generated openapi_client would otherwise
+  # surface only after merge. The setup action regenerates the client from the
+  # current schema; this just checks the tests build against it.
+  compile-tests:
+    needs: changes
+    if: needs.changes.outputs.tests == 'true'
+    # Same-repo relative path so edits to the workflow are tested by the PR.
+    uses: ./.github/workflows/compile-tests.yml

@@ -228,6 +228,11 @@ pub(crate) struct MatchSeriesOccurrence {
     /// The occurrence's own, independently-fetchable match (`GET
     /// /matches/:id`).
     pub(crate) match_id: String,
+    /// Set when the occurrence was converted to a tournament (players changed
+    /// teams mid-match): the tournament is shown in the series in place of
+    /// the match, since its later rounds aren't occurrences of the series.
+    pub(crate) tournament_id: Option<String>,
+    pub(crate) tournament_name: Option<String>,
 }
 
 /// One page of a series' occurrences (`GET /match-series/{series_id}/occurrences`).

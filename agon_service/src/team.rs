@@ -30,17 +30,12 @@ pub struct Team {
     /// tournament: it can't be searched, followed, joined or managed through
     /// the team endpoints (rename it as a squad on the tournament instead).
     pub tournament_id: Option<String>,
-    /// The sports this team plays, as its managers set them, in their order:
-    /// the first is the team's default sport (`GET /teams/{team_id}/summary`
-    /// uses it when no `sport` is asked for).
-    ///
-    /// Empty means *not set*, not "plays nothing": teams made before this
-    /// field existed weren't backfilled. This response deliberately doesn't
-    /// fill the gap from match history (that would put an OpenSearch read
-    /// behind opening a team — see `TeamSummary.sports`), so when it's empty
-    /// a client that wants to show the team's sports should fall back to
-    /// `TeamSummary.sports` (every sport the team has played, most-played
-    /// first).
+    /// Every sport this team plays, in the team's order: the first is its
+    /// default sport (`GET /teams/{team_id}/summary` uses it when no `sport`
+    /// is asked for). A sport is added automatically the first time one of
+    /// the team's matches is in it, so show every entry (e.g. as the team's
+    /// sport pills); managers only choose the order, and can add a sport
+    /// before playing it.
     pub sports: Vec<MatchType>,
     /// Whether a match side created from this team lets the team's accepted
     /// members join it directly by default — the value
@@ -114,7 +109,8 @@ pub struct CreateTeamInput {
     /// to this whole batch, never `Owner` (see `AssignableTeamRole`).
     pub invited_role: Option<AssignableTeamRole>,
     /// The sports the team plays, first = its default sport (see
-    /// `Team.sports`). No duplicates. Omit for none.
+    /// `Team.sports`). No duplicates. Omit for none: sports are added
+    /// automatically as the team plays them.
     pub sports: Option<Vec<MatchType>>,
     /// See `Team.members_join_default`. Omit for `false`.
     pub members_join_default: Option<bool>,
@@ -127,9 +123,11 @@ pub struct UpdateTeamInput {
     /// Same as `CreateTeamInput::logo_asset_id`. None leaves the current logo
     /// unchanged.
     pub logo_asset_id: Option<String>,
-    /// Replaces the team's whole sport list (first = default sport; see
-    /// `Team.sports`). No duplicates. An empty list clears it; omit to leave
-    /// it unchanged.
+    /// The team's sports in the order to show them, first = default sport
+    /// (see `Team.sports`). No duplicates. Sports the team already has but
+    /// you leave out are kept, after the ones listed, so this can reorder,
+    /// pick the default or add a sport, but never drop one the team plays.
+    /// Omit to leave the list unchanged.
     pub sports: Option<Vec<MatchType>>,
     /// See `Team.members_join_default`. Omit to leave it unchanged. Applies
     /// to sides created from now on, never to existing matches.

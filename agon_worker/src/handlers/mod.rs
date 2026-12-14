@@ -14,6 +14,7 @@ pub mod opensearch;
 pub mod push;
 pub mod rating;
 pub mod stats;
+pub mod team_sports;
 pub mod tournament;
 
 use agon_services_core::dao::Dao;
@@ -51,6 +52,7 @@ pub async fn route(
     push::handle(dao, push, ui_base_url, ev).await?;
     stats::handle(dao, ev).await?;
     tournament::handle(dao, ev).await?;
+    team_sports::handle(dao, ev).await?;
     rating::handle(dao, ev, now).await?;
     // Shadow write: never fails the message (see the handler's docs).
     opensearch::handle(dao, opensearch, ev, now).await?;

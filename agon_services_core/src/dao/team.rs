@@ -217,6 +217,39 @@ impl Dao {
         }
     }
 
+    /// Add `sport` (a sport tag, as `MatchRecord::match_type`) to the end of
+    /// a team's `sports` if it isn't there yet. Called by the worker whenever
+    /// one of the team's matches is written, so every sport a team plays is
+    /// on its list without anyone setting it. Returns whether it was added:
+    /// `false` when the team already had it or doesn't exist (a deleted team
+    /// still named on an old match side). One conditional `UpdateItem`, so
+    /// it's safe to repeat.
+    #[tracing::instrument(skip(self))]
+    pub async fn add_team_sport(&self, team_id: &str, sport: &str) -> DaoResult<bool> {
+        let result = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Team(team_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .update_expression("SET #sports = list_append(if_not_exists(#sports, :empty), :one)")
+            .condition_expression(
+                "attribute_exists(#pk) AND (attribute_not_exists(#sports) OR NOT contains(#sports, :sport))",
+            )
+            .expression_attribute_names("#pk", ATTR_PK)
+            .expression_attribute_names("#sports", "sports")
+            .expression_attribute_values(":empty", AttributeValue::L(Vec::new()))
+            .expression_attribute_values(":one", AttributeValue::L(vec![s(sport)]))
+            .expression_attribute_values(":sport", s(sport))
+            .send()
+            .await;
+        match result {
+            Ok(_) => Ok(true),
+            Err(e) if is_update_conditional_failure(&e) => Ok(false),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
+    }
+
     /// Fetch a team's meta only (no members).
     #[tracing::instrument(skip(self))]
     pub async fn get_team_meta(&self, team_id: &str) -> DaoResult<Option<TeamRecord>> {

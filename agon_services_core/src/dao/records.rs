@@ -169,6 +169,10 @@ pub enum InvitationContextRecord {
         team_id: String,
         team_name: String,
     },
+    Tournament {
+        tournament_id: String,
+        tournament_name: String,
+    },
 }
 
 /// The invitation state embedded on a membership (team member / match player).
@@ -907,9 +911,9 @@ pub struct TournamentRecord {
     /// which always auto-generates its bracket at `start`.
     #[serde(default = "default_tournament_generation")]
     pub generation: TournamentGenerationRecord,
-    /// Denormalized, same pattern as `TeamRecord::follower_count`. Maintained
-    /// via atomic `ADD` (`Dao::bump_tournament_entry_count`), never
-    /// recomputed from a scan.
+    /// Accepted entries only. Denormalized, same pattern as
+    /// `TeamRecord::follower_count`, and kept in step with the entry rows in
+    /// the same transaction that writes them, never recomputed from a scan.
     #[serde(default)]
     pub entry_count: u64,
     /// Who holds `Owner`/`Admin` authority over this tournament, same type
@@ -927,6 +931,12 @@ pub struct TournamentRecord {
     /// soon as an entrant lands in it. Read via [`TournamentRecord::squad_label`].
     #[serde(default)]
     pub squad_labels: HashMap<String, SquadLabelRecord>,
+    /// Who may enter without an invite or a join link, same policy type as
+    /// a match's match-wide open join. `None` is private: entries come from
+    /// an admin, or a join link. Only players tournaments take
+    /// `Individuals`; `max_open_spots` is unused, `max_teams` caps entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_join: Option<OpenJoinPolicyRecord>,
     pub created_at: String,
 }
 
@@ -961,8 +971,9 @@ fn default_points_win() -> u32 {
 pub struct TournamentEntryRecord {
     pub tournament_id: String,
     pub entrant_id: String,
-    /// `"requested"` (awaiting organiser approval, under an open join
-    /// policy) | `"accepted"`.
+    /// `"requested"` (awaiting admin approval, under an open-join policy
+    /// that requires it) | `"accepted"`. Only accepted entries count toward
+    /// `TournamentRecord::entry_count`.
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<u32>,
@@ -979,6 +990,10 @@ pub struct TournamentEntryRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     pub added_by_user_id: String,
+    /// How the entrant came in when they added themselves: a join link or
+    /// the open-join policy. `None` when an admin added them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub joined_via: Option<JoinSourceRecord>,
     pub created_at: String,
 }
 

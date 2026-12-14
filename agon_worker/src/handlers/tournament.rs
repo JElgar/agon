@@ -83,8 +83,12 @@ pub async fn handle(dao: &Dao, ev: &ChangeEvent) -> WorkerResult<()> {
                 if player.side_id.as_deref() != Some(winner_side_id.as_str()) {
                     continue;
                 }
+                // A guest keeps their player id, which is their entry id.
                 let copied = agon_services_core::dao::records::MatchPlayerRecord {
-                    player_id: agon_services_core::id::new_id(),
+                    player_id: match player.user_id {
+                        Some(_) => agon_services_core::id::new_id(),
+                        None => player.player_id.clone(),
+                    },
                     user_id: player.user_id.clone(),
                     display_name: player.display_name.clone(),
                     side_id: Some(into_side_id.clone()),

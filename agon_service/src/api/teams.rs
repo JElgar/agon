@@ -3,7 +3,7 @@ use crate::hydrate::{batch_team_metas, hydrate_team_members};
 use crate::invites::invite_to_team;
 use crate::mapping::{
     assignable_team_role_str, dao_internal, match_type_tag, team_from_records,
-    team_list_item_from_record, team_member_from_record,
+    team_list_item_from_record, team_member_from_record, team_role_from_str,
 };
 use crate::match_rules::tournament_team_refusal;
 use crate::media::resolve_asset_urls;
@@ -209,10 +209,14 @@ pub(super) struct TeamsApi;
 
 #[OpenApi]
 impl TeamsApi {
+    /// The teams the caller is a member of, paginated, each with the
+    /// caller's `role`, the team's `form` and its `next_match` (those two
+    /// from the stats store; left out when it's unavailable).
     #[oai(path = "/users/me/teams", method = "get")]
     async fn list_my_teams(
         &self,
         Data(dao): Data<&dao::Dao>,
+        Data(stats): Data<&crate::team_stats::StatsStore>,
         AuthSchema(jwt_data): AuthSchema,
         /// Opaque cursor from the previous page's `next_cursor`.
         Query(cursor): Query<Option<String>>,
@@ -226,9 +230,58 @@ impl TeamsApi {
             .await
             .map_err(dao_internal)?;
 
-        let ids: Vec<_> = page.items.into_iter().map(|m| m.team_id).collect();
+        // Hydrate the page's team metas in one batch read and, alongside
+        // it, every team's form and next match (one OpenSearch request for
+        // the page, then one batch read — see `team_stats::list_overviews`;
+        // `None` when the stats store fails, which leaves those fields out).
+        let ids: Vec<_> = page.items.iter().map(|m| m.team_id.clone()).collect();
+        let (teams, mut overviews) = tokio::try_join!(
+            batch_team_metas(dao, &ids),
+            crate::team_stats::list_overviews(dao, stats, &uid, &ids),
+        )?;
+        let roles: HashMap<&str, &str> = page
+            .items
+            .iter()
+            .map(|m| (m.team_id.as_str(), m.role.as_str()))
+            .collect();
+        let mut items = ordered_team_items(&ids, &teams);
+        for item in &mut items {
+            item.role = roles.get(item.id.as_str()).map(|r| team_role_from_str(r));
+            if let Some(o) = overviews.as_mut().and_then(|o| o.remove(&item.id)) {
+                item.form = Some(o.form);
+                item.next_match = o.next_match;
+            }
+        }
+        Ok(ListTeamsResponse::Teams(Json(TeamPage {
+            items,
+            next_cursor: page.next_cursor,
+        })))
+    }
+
+    /// The teams the caller follows, paginated. Tournament squad teams are
+    /// left out (they can't be followed through the team endpoints).
+    #[oai(path = "/users/me/followed-teams", method = "get")]
+    async fn list_my_followed_teams(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(jwt_data): AuthSchema,
+        /// Opaque cursor from the previous page's `next_cursor`.
+        Query(cursor): Query<Option<String>>,
+        /// Maximum number of items to return (defaults to 20, capped at 50).
+        Query(limit): Query<Option<u32>>,
+    ) -> Result<ListTeamsResponse> {
+        let uid = require_uid(dao, &jwt_data).await?;
+        let page = dao
+            .list_followed_teams(&uid, cursor.as_deref(), page_limit(limit))
+            .await
+            .map_err(dao_internal)?;
+        let ids: Vec<String> = page.items.iter().map(|f| f.team_id.clone()).collect();
         let teams = batch_team_metas(dao, &ids).await?;
-        let items = ordered_team_items(&ids, &teams);
+        // Follow-edge order (whatever GSI3 returns), not the batch read's.
+        let mut items = ordered_team_items(&ids, &teams);
+        for item in &mut items {
+            item.is_followed_by_me = true;
+        }
         Ok(ListTeamsResponse::Teams(Json(TeamPage {
             items,
             next_cursor: page.next_cursor,

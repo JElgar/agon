@@ -465,6 +465,9 @@ fn mock_team_list_item(id: String, name: String) -> TeamListItem {
         logo: None,
         follower_count: 128,
         is_followed_by_me: false,
+        role: None,
+        form: None,
+        next_match: None,
     }
 }
 

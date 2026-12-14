@@ -1,6 +1,6 @@
 use poem_openapi::{Enum, Object};
 
-#[derive(Object)]
+#[derive(Object, Debug, Clone, PartialEq, Eq)]
 pub struct Photo {
     /// The image, re-encoded as WebP with all metadata stripped. For images
     /// uploaded since resizing shipped it ends in `/2048.webp` (fits within

@@ -4,6 +4,9 @@ import Toybox.Lang;
 import Toybox.System;
 import Toybox.WatchUi;
 
+//! `agonView` ticks once a second, so this is every 10 seconds.
+const FOLLOW_EVERY_TICKS = 10;
+
 //! Follows a tournament from match to match with one continuous activity.
 //!
 //! A tournament's matches are ordinary matches that carry a `tournament`
@@ -26,12 +29,9 @@ import Toybox.WatchUi;
 //! switches by hand ("Switch match").
 //!
 //! Between matches the activity is paused by default, like half-time, and
-//! resumes when the next match's half is running. The "Pause between
-//! matches" menu item turns that off for one continuous timer.
+//! resumes when the next match's half is running. The "Auto-pause"
+//! menu item turns that off for one continuous timer.
 class TournamentFollower {
-
-    //! `agonView` ticks once a second, so this is every 10 seconds.
-    const FOLLOW_EVERY_TICKS = 10;
 
     const PAUSE_BETWEEN_MATCHES_KEY = "pauseBetweenMatches";
 
@@ -281,12 +281,12 @@ class TournamentFollower {
         var i = 0;
         while (i < sorted.size()) {
             var match = sorted[i] as Dictionary;
-            var label = matchSubLabel(match);
-            if (containsMatch(_chooserMine, match.get("id") as String)) {
-                label = "You · " + label;
-            }
+            // Short enough for the row: the round is in the name.
+            var label = matchTimeLabel(match);
             if ((match.get("id") as String).equals(openId)) {
                 label = "Open · " + label;
+            } else if (containsMatch(_chooserMine, match.get("id") as String)) {
+                label = "You · " + label;
             }
             menu.addItem(new WatchUi.MenuItem(match.get("name") as String, label, match.get("id") as String, {}));
             i += 1;

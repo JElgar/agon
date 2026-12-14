@@ -58,7 +58,7 @@ class agonView extends WatchUi.View {
             // doc comment.
             getApp().liveApiClient.refreshSeq();
         }
-        if (_tickCount % TournamentFollower.FOLLOW_EVERY_TICKS == 0) {
+        if (_tickCount % FOLLOW_EVERY_TICKS == 0) {
             getApp().tournamentFollower.onTick();
         }
         // Ticks the current-half clock below even on ticks that don't hit

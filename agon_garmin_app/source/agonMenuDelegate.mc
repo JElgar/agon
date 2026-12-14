@@ -68,7 +68,7 @@ function buildMainMenu() as WatchUi.Menu2 {
     if (getApp().tournamentFollower.isActive()) {
         menu.addItem(new WatchUi.MenuItem("Switch match", null, :switch_match, {}));
         var pauseLabel = getApp().tournamentFollower.pausesBetweenMatches() ? "On" : "Off";
-        menu.addItem(new WatchUi.MenuItem("Pause between matches", pauseLabel, :toggle_pause_between, {}));
+        menu.addItem(new WatchUi.MenuItem("Auto-pause", "In between: " + pauseLabel, :toggle_pause_between, {}));
     }
 
     // Only offered once LiveApiClient actually has a real seq to send —

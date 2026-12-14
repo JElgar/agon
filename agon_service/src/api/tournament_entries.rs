@@ -253,7 +253,10 @@ impl TournamentEntriesApi {
             joined_via: None,
             created_at: now_iso(),
         };
-        match dao.create_tournament_entry(&entry).await {
+        match dao
+            .create_tournament_entry(&entry, tournament.entry_audience)
+            .await
+        {
             Ok(()) => {}
             Err(dao::DaoError::Conflict(msg)) => {
                 return Ok(AddTournamentEntryResponse::Conflict(PlainText(msg)));

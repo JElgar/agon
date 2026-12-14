@@ -4,7 +4,8 @@ mod common;
 use agon_services_core::dao::{
     DaoError,
     records::{
-        ConfirmedScoreRecord, MatchPlayerRecord, MatchRecord, ScoreRecord, TournamentRecord,
+        ConfirmedScoreRecord, MatchPlayerRecord, MatchRecord, ScoreRecord,
+        TournamentEntryAudienceRecord, TournamentRecord,
     },
     tournament_ops::RoundConversion,
 };
@@ -160,7 +161,9 @@ async fn stale_conversion_cannot_overfill_the_pool_or_consume_a_round() {
         }))
         .unwrap()
     };
-    dao.create_tournament_entry(&entry("other")).await.unwrap();
+    dao.create_tournament_entry(&entry("other"), TournamentEntryAudienceRecord::Players)
+        .await
+        .unwrap();
     let mut next = fresh_match();
     let result = dao
         .create_rotating_round(stale, &mut next, &players, Some(conversion(&source)))
@@ -186,9 +189,12 @@ async fn stale_conversion_cannot_overfill_the_pool_or_consume_a_round() {
             .len(),
         1
     );
-    dao.create_tournament_entry(&entry("last")).await.unwrap();
+    dao.create_tournament_entry(&entry("last"), TournamentEntryAudienceRecord::Players)
+        .await
+        .unwrap();
     assert!(matches!(
-        dao.create_tournament_entry(&entry("overflow")).await,
+        dao.create_tournament_entry(&entry("overflow"), TournamentEntryAudienceRecord::Players)
+            .await,
         Err(DaoError::Conflict(_))
     ));
 }
@@ -206,7 +212,9 @@ async fn pending_request_does_not_reserve_a_place_and_late_approval_cannot_overf
         "added_by_user_id": "waiting", "created_at": t.created_at
     }))
     .unwrap();
-    dao.create_tournament_entry(&request).await.unwrap();
+    dao.create_tournament_entry(&request, TournamentEntryAudienceRecord::Players)
+        .await
+        .unwrap();
     let mut source = fresh_match();
     let players = [guest("one"), guest("two")];
     dao.create_rotating_round(t.clone(), &mut source, &players, None)

@@ -68,6 +68,7 @@ pub(crate) fn routes() -> impl OpenApi {
         crate::youtube::YoutubeApi,
         crate::team_stats::TeamStatsApi,
         crate::user_stats::UserStatsApi,
+        crate::competitions::TeamCompetitionsApi,
     )
 }
 

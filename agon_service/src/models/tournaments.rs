@@ -286,7 +286,8 @@ pub(crate) struct TournamentStandingsRow {
     pub(crate) points: u32,
 }
 
-/// `GET /tournaments/{id}/standings` — ordered by `points` descending.
+/// `GET /tournaments/{id}/standings` — ordered by `points` descending, ties
+/// by `entrant_id` (see `agon_services_core::standings`).
 #[derive(Object)]
 pub(crate) struct TournamentStandings {
     pub(crate) rows: Vec<TournamentStandingsRow>,

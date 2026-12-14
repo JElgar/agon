@@ -595,7 +595,10 @@ impl TournamentJoiningApi {
             joined_via: Some(joined_via),
             created_at: now_iso(),
         };
-        match dao.create_tournament_entry(&entry).await {
+        match dao
+            .create_tournament_entry(&entry, tournament.entry_audience)
+            .await
+        {
             Ok(()) => Ok(JoinTournamentResponse::Entry(Json(
                 tournament_entry_from_record(&entry),
             ))),

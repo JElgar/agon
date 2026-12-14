@@ -64,7 +64,7 @@ impl Dao {
                 .await?;
             added = entries.len() as u64;
             for entry in entries {
-                writes.push(self.entry_put(&entry)?);
+                writes.push(self.entry_put(&entry, tournament.entry_audience)?);
             }
         }
         if first {

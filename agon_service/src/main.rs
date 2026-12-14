@@ -10,6 +10,7 @@ mod admin;
 mod api;
 mod assets;
 mod auth;
+mod competitions;
 mod hydrate;
 mod invites;
 mod joining;

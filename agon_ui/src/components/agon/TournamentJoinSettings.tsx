@@ -12,7 +12,7 @@ import { tournamentJoinSummary } from '@/lib/tournaments'
 
 type Tournament = components['schemas']['Tournament']
 type TournamentEntry = components['schemas']['TournamentEntry']
-type TournamentJoinLink = components['schemas']['TournamentJoinLink']
+type JoinLink = components['schemas']['JoinLink']
 
 /** Who may enter without an admin adding them, as the editor offers it. */
 type JoinMode = 'private' | 'open' | 'approval'
@@ -153,7 +153,7 @@ export function TournamentJoinLinks({ tournament }: { tournament: Tournament }) 
 
   const links = useQuery({
     queryKey,
-    queryFn: async (): Promise<TournamentJoinLink[]> => {
+    queryFn: async (): Promise<JoinLink[]> => {
       const { data, error } = await fetchClient.GET('/tournaments/{tournament_id}/join-links', {
         params: { path: { tournament_id: tournament.id } },
       })

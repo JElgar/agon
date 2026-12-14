@@ -184,15 +184,16 @@ impl JoinLinksApi {
                 match_id: match_id.clone(),
                 match_name: agg.match_.name.clone(),
             },
-            scope: join_link_scope_to_record(&input.scope),
+            scope: Some(join_link_scope_to_record(&input.scope)),
             created_by_user_id: uid,
             created_at: now,
             revoked_at: None,
         };
         dao.create_join_link(&link).await.map_err(dao_internal)?;
 
+        let matches = std::collections::HashMap::from([(match_id.clone(), agg.match_.clone())]);
         Ok(CreateJoinLinkResponse::JoinLink(Json(
-            join_link_from_record(&link),
+            join_link_from_record(&link, &matches),
         )))
     }
 
@@ -227,8 +228,12 @@ impl JoinLinksApi {
             .list_match_join_links(&match_id, None, 100)
             .await
             .map_err(dao_internal)?;
+        let matches = std::collections::HashMap::from([(match_id.clone(), agg.match_)]);
         Ok(ListJoinLinksResponse::JoinLinks(Json(
-            page.items.iter().map(join_link_from_record).collect(),
+            page.items
+                .iter()
+                .map(|link| join_link_from_record(link, &matches))
+                .collect(),
         )))
     }
 
@@ -331,7 +336,7 @@ impl JoinLinksApi {
             match_id: match_id.clone(),
             match_name: match_name.clone(),
             starts_at: mapping::parse_ts(&agg.match_.starts_at),
-            scope: join_link_scope_from_record(&link.scope),
+            scope: join_link_scope_from_record(&link.match_scope()),
             total_player_count: agg.match_.total_player_count as u32,
             max_players: agg.effective_max_players(),
             ranked: agg.match_.ranked,

@@ -9,8 +9,8 @@ import { cn } from '@/lib/utils'
  * fallback on devices that support it), showing a transient "Copied!"
  * confirmation. Rendered next to an external, not-yet-accepted player's
  * single-use invite token (`kind: 'invite'`, the default, `/invite/:token`),
- * a many-use `JoinLink`'s token (`kind: 'join'`, `/join/:token`), or a
- * `TournamentJoinLink`'s (`kind: 'join-tournament'`, `/join-tournament/:token`).
+ * a match `JoinLink`'s token (`kind: 'join'`, `/join/:token`), or
+ * a tournament `JoinLink`'s (`kind: 'join-tournament'`, `/join-tournament/:token`).
  */
 export function CopyInviteButton({
   token,

@@ -43,7 +43,8 @@ function scopeInputFor(form: ScopeForm): JoinLinkScope {
 }
 
 /** Human summary of an existing link's scope, for the list. */
-function scopeSummary(scope: JoinLinkScope, match: Match): string {
+function scopeSummary(scope: JoinLinkScope | undefined, match: Match): string {
+  if (!scope) return 'Any side'
   const ids = scope.side_ids
   // `!= null` (not `!== undefined`): the server serializes a Rust
   // `Option::None` here as JSON `null`, not an absent key (see

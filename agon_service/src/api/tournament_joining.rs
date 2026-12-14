@@ -5,13 +5,11 @@
 use crate::access::{AuthSchema, require_uid};
 use crate::mapping;
 use crate::mapping::{
-    dao_internal, matches_played_for_sport, tournament_entry_from_record, tournament_from_record,
-    tournament_join_link_from_record,
+    dao_internal, join_link_from_record, matches_played_for_sport, tournament_entry_from_record,
+    tournament_from_record,
 };
-use crate::membership::{OpenJoinAudience, OpenJoinPolicyInput};
-use crate::models::{
-    JoinTournamentInput, Tournament, TournamentEntry, TournamentJoinLink, TournamentJoinLinkPreview,
-};
+use crate::membership::{JoinLink, OpenJoinAudience, OpenJoinPolicyInput};
+use crate::models::{JoinTournamentInput, Tournament, TournamentEntry, TournamentJoinLinkPreview};
 use crate::permissions::caller_is_tournament_admin;
 use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
@@ -118,7 +116,7 @@ enum SetTournamentOpenJoinResponse {
 #[derive(ApiResponse)]
 enum CreateTournamentJoinLinkResponse {
     #[oai(status = 200)]
-    JoinLink(Json<TournamentJoinLink>),
+    JoinLink(Json<JoinLink>),
 
     #[oai(status = 400)]
     ValidationError(PlainText<String>),
@@ -134,7 +132,7 @@ enum CreateTournamentJoinLinkResponse {
 #[derive(ApiResponse)]
 enum ListTournamentJoinLinksResponse {
     #[oai(status = 200)]
-    JoinLinks(Json<Vec<TournamentJoinLink>>),
+    JoinLinks(Json<Vec<JoinLink>>),
 
     /// The caller isn't the tournament's owner/admin.
     #[oai(status = 403)]
@@ -354,14 +352,14 @@ impl TournamentJoiningApi {
                 tournament_id: tournament_id.clone(),
                 tournament_name: tournament.name.clone(),
             },
-            scope: Default::default(),
+            scope: None,
             created_by_user_id: uid,
             created_at: now_iso(),
             revoked_at: None,
         };
         dao.create_join_link(&link).await.map_err(dao_internal)?;
         Ok(CreateTournamentJoinLinkResponse::JoinLink(Json(
-            tournament_join_link_from_record(&link),
+            join_link_from_record(&link, &Default::default()),
         )))
     }
 
@@ -396,7 +394,7 @@ impl TournamentJoiningApi {
         Ok(ListTournamentJoinLinksResponse::JoinLinks(Json(
             page.items
                 .iter()
-                .map(tournament_join_link_from_record)
+                .map(|link| join_link_from_record(link, &Default::default()))
                 .collect(),
         )))
     }

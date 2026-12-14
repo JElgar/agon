@@ -225,7 +225,7 @@ export function TournamentPage() {
           tournament={tournament}
           roundCount={matches.length}
           pool={entries.filter((e) => e.status === 'accepted')}
-          played={new Map((standingsQuery.data ?? []).map((r) => [r.entrant_id, r.played]))}
+          standings={standingsQuery.data ?? []}
         />
       )}
 
@@ -287,14 +287,16 @@ function AddRoundSection({
   tournament,
   roundCount,
   pool,
-  played,
+  standings,
 }: {
   tournament: Tournament
   roundCount: number
   pool: TournamentEntry[]
-  /** Rounds each entrant has played so far, for deciding who sits out. */
-  played: Map<string, number>
+  /** Each entrant's record so far: rounds played decide who sits out, and
+   *  wins per round played balance the sides. */
+  standings: TournamentStandingsRow[]
 }) {
+  const played = new Map(standings.map((r) => [r.entrant_id, r.played]))
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
@@ -483,6 +485,12 @@ function AddRoundSection({
               sport: tournament.match_type,
               subtitle: `Round ${roundCount + 1}`,
               members: autoMembers,
+              tournamentRecords: new Map(
+                standings.map((r) => [
+                  r.entrant_id,
+                  { played: r.played, wins: r.won, draws: r.drawn, losses: r.lost },
+                ]),
+              ),
               sides: [
                 { id: 'a', name: sideA || 'Side A', colour: colourFromName(sideA) ?? SIDE_COLOURS[0].hex },
                 { id: 'b', name: sideB || 'Side B', colour: colourFromName(sideB) ?? SIDE_COLOURS[1].hex },

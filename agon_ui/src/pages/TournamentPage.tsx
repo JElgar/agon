@@ -104,6 +104,25 @@ export function TournamentPage() {
     },
   });
 
+  const maxMutation = useMutation({
+    mutationFn: async (max_entries: number | null) => {
+      const { error } = await fetchClient.PUT(
+        "/tournaments/{tournament_id}/max-entries",
+        {
+          params: { path: { tournament_id: tournamentId! } },
+          body: { max_entries },
+        },
+      );
+      if (error)
+        throw new Error(
+          typeof error === "string" && error ? error : "Could not change the maximum",
+        );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["tournament", tournamentId] });
+    },
+  });
+
   const startMutation = useMutation({
     mutationFn: async () => {
       const { data, error } = await fetchClient.POST(
@@ -204,6 +223,15 @@ export function TournamentPage() {
             <p className="text-xs text-muted-foreground">
               Needs at least {tournament.min_teams} to start.
             </p>
+            {isAdmin && ["open", "in_progress"].includes(tournament.status) && (
+              <MaxEntriesEditor
+                key={tournament.max_teams ?? "none"}
+                current={tournament.max_teams ?? null}
+                pending={maxMutation.isPending}
+                error={maxMutation.isError ? maxMutation.error.message : null}
+                onSave={(max) => maxMutation.mutate(max)}
+              />
+            )}
             {isAdmin && requestCount > 0 && (
               <Link
                 to={`/tournaments/${tournament.id}/entries`}
@@ -1073,6 +1101,46 @@ function StandingsTable({
             ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function MaxEntriesEditor({
+  current,
+  pending,
+  error,
+  onSave,
+}: {
+  current: number | null;
+  pending: boolean;
+  error: string | null;
+  onSave: (max: number | null) => void;
+}) {
+  const [value, setValue] = useState(current?.toString() ?? "");
+  const next = value.trim() === "" ? null : Number(value);
+  const valid = next === null || (Number.isInteger(next) && next >= 2);
+  return (
+    <div className="mt-2 flex flex-col gap-1">
+      <Label htmlFor="max-entries" className="text-xs">
+        Maximum (leave blank for no limit)
+      </Label>
+      <div className="flex gap-2">
+        <Input
+          id="max-entries"
+          type="number"
+          min={2}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        <Button
+          size="sm"
+          disabled={!valid || next === current || pending}
+          onClick={() => onSave(next)}
+        >
+          Save
+        </Button>
+      </div>
+      {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
 }

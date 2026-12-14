@@ -1,4 +1,5 @@
 use crate::access::require_uid;
+use crate::api::team_invites::new_team_invite;
 use crate::assets::Assets;
 use crate::auth::JwtClaims;
 use crate::hydrate::{hydrate_match, tournaments_for_matches};
@@ -14,7 +15,9 @@ use crate::match_rules::{
 };
 use crate::media::{resolve_asset_urls, sign_match_headers};
 use crate::models::{CreateMatchInput, CreateMatchSideInput, Match};
-use crate::permissions::{caller_is_tournament_admin, caller_match_authority_role};
+use crate::permissions::{
+    caller_can_manage_team, caller_is_tournament_admin, caller_match_authority_role,
+};
 use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
 use poem::Result;
@@ -22,6 +25,10 @@ use poem::Result;
 use poem_openapi::ApiResponse;
 use poem_openapi::payload::{Json, PlainText};
 use tracing::info;
+
+/// The colour of a side waiting on an invited team that has no colour of its
+/// own and wasn't given one.
+const INVITED_TEAM_SIDE_COLOUR: &str = "#64748B";
 
 #[derive(ApiResponse)]
 pub(super) enum CreateMatchResponse {
@@ -212,6 +219,29 @@ pub(super) async fn create_match(
         return Ok(CreateMatchResponse::ValidationError(PlainText(msg)));
     }
 
+    // Outside a tournament, a team the creator doesn't own or admin isn't
+    // linked straight away: the side starts as an ad-hoc one named after the
+    // team, and the team's admins get an invite to take it.
+    let mut invited_teams: std::collections::HashMap<String, dao::records::TeamRecord> =
+        Default::default();
+    if input.tournament_id.is_none() {
+        let team_ids: std::collections::BTreeSet<String> = input
+            .sides
+            .iter()
+            .filter_map(|s| s.team_id.clone())
+            .collect();
+        for team_id in team_ids {
+            let Some(team) = dao.get_team(&team_id).await.map_err(dao_internal)? else {
+                return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
+                    "team `{team_id}` not found"
+                ))));
+            };
+            if !caller_can_manage_team(&team, &uid) {
+                invited_teams.insert(team_id, team.team);
+            }
+        }
+    }
+
     // Resolve any header images to asset id + stored URL (must be
     // uploaded, owned by the caller, and of `match_header` purpose).
     let header_asset_ids = input.header_photo_asset_ids.clone().unwrap_or_default();
@@ -383,22 +413,60 @@ pub(super) async fn create_match(
     let mut side_ids: std::collections::HashMap<String, String> = Default::default();
     let mut sides: std::collections::HashMap<String, dao::records::MatchSideRecord> =
         Default::default();
+    let mut team_invites: Vec<dao::records::TeamInviteRecord> = Vec::new();
     for side in &input.sides {
         let side_id = new_id();
         side_ids.insert(side.client_id.clone(), side_id.clone());
+        let invited = side
+            .team_id
+            .as_ref()
+            .and_then(|team_id| invited_teams.get(team_id));
+        let (team_id, invited_team_id, name, colour) = match invited {
+            // Until the team accepts, the side carries the team's name and
+            // colour itself (or the side's own, for a derby).
+            Some(team) => {
+                team_invites.push(new_team_invite(
+                    team,
+                    dao::records::TeamInviteTargetRecord::MatchSide {
+                        match_id: match_id.clone(),
+                        match_name: input.name.clone(),
+                        side_id: side_id.clone(),
+                    },
+                    &uid,
+                ));
+                (
+                    None,
+                    Some(team.id.clone()),
+                    Some(side.name.clone().unwrap_or_else(|| team.name.clone())),
+                    Some(
+                        side.colour
+                            .clone()
+                            .or_else(|| team.colour.clone())
+                            .unwrap_or_else(|| INVITED_TEAM_SIDE_COLOUR.to_string()),
+                    ),
+                )
+            }
+            None => (
+                side.team_id.clone(),
+                None,
+                side.name.clone(),
+                side.colour.clone(),
+            ),
+        };
         sides.insert(
             side_id.clone(),
             dao::records::MatchSideRecord {
                 side_id,
-                team_id: side.team_id.clone(),
+                invited_team_id,
+                team_id,
                 // Validated above: a name is only allowed here without a
                 // team, or alongside a team shared with another side (to
                 // tell the two apart) — never a lone team-assigned side.
-                name: side.name.clone(),
+                name,
                 // Validated above: set exactly when there's no `team_id`.
-                colour: side.colour.clone(),
+                colour,
                 max_players: side.max_players,
-                team_join_enabled: side.team_join_enabled.unwrap_or(false),
+                team_join_enabled: side.team_join_enabled.unwrap_or(false) && invited.is_none(),
                 // Ringers aren't configurable at creation — an organiser
                 // opens a side to them afterwards, via the open-join
                 // settings endpoint.
@@ -716,6 +784,12 @@ pub(super) async fn create_match(
             return Ok(CreateMatchResponse::ValidationError(PlainText(msg)));
         }
         Err(e) => return Err(dao_internal(e)),
+    }
+
+    for invite in &team_invites {
+        dao.create_team_invite(invite, false)
+            .await
+            .map_err(dao_internal)?;
     }
 
     // Persist the standalone invitation entities (best-effort; the match is

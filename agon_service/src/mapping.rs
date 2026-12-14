@@ -35,7 +35,7 @@ use crate::notification::{
     CommentNotification, FollowNotification, InvitationAcceptedNotification, LikeNotification,
     MatchInvitationNotification, MatchReminderNotification, Notification, NotificationKind,
     ReplyNotification, ScoreConfirmedNotification, ScoreSubmittedNotification,
-    TeamInvitationNotification, TeamMatchJoinableNotification,
+    TeamEntryInvitationNotification, TeamInvitationNotification, TeamMatchJoinableNotification,
 };
 use crate::team::{AssignableTeamRole, Team, TeamListItem, TeamMember, TeamRole};
 use agon_services_core::dao::error::DaoError;
@@ -1445,6 +1445,7 @@ pub fn match_side_from_record(rec: &MatchSideRecord) -> MatchSide {
     MatchSide {
         id: rec.side_id.clone(),
         team_id: rec.team_id.clone(),
+        invited_team_id: rec.invited_team_id.clone(),
         name: rec.name.clone(),
         colour: rec.colour.clone(),
         max_players: rec.max_players,
@@ -2190,6 +2191,7 @@ pub fn notification_actor_id(kind: &NotificationKindRecord) -> &str {
         NotificationKindRecord::ScoreConfirmed { actor_user_id, .. } => actor_user_id,
         NotificationKindRecord::TeamMatchJoinable { actor_user_id, .. } => actor_user_id,
         NotificationKindRecord::MatchReminder { actor_user_id, .. } => actor_user_id,
+        NotificationKindRecord::TeamEntryInvitation { actor_user_id, .. } => actor_user_id,
     }
 }
 
@@ -2348,6 +2350,19 @@ pub fn notification_from_record(
             match_name: match_name.clone(),
             starts_at: parse_ts(starts_at),
         }),
+        NotificationKindRecord::TeamEntryInvitation {
+            team_invite_id,
+            team_id,
+            team_name,
+            target,
+            ..
+        } => NotificationKind::TeamEntryInvitation(TeamEntryInvitationNotification {
+            inviter: actor,
+            team_invite_id: team_invite_id.clone(),
+            team_id: team_id.clone(),
+            team_name: team_name.clone(),
+            target: team_invite_target_from_record(target),
+        }),
     };
     Notification {
         id: rec.id.clone(),
@@ -2359,3 +2374,56 @@ pub fn notification_from_record(
 
 #[cfg(test)]
 mod tests;
+
+// ===========================================================================
+// Team invites
+// ===========================================================================
+
+pub fn team_invite_target_from_record(
+    rec: &agon_services_core::dao::records::TeamInviteTargetRecord,
+) -> crate::models::TeamInviteTarget {
+    use crate::models::{TeamInviteMatchSide, TeamInviteTarget, TeamInviteTournament};
+    use agon_services_core::dao::records::TeamInviteTargetRecord as R;
+    match rec {
+        R::MatchSide {
+            match_id,
+            match_name,
+            side_id,
+        } => TeamInviteTarget::MatchSide(TeamInviteMatchSide {
+            match_id: match_id.clone(),
+            match_name: match_name.clone(),
+            side_id: side_id.clone(),
+        }),
+        R::Tournament {
+            tournament_id,
+            tournament_name,
+            seed,
+        } => TeamInviteTarget::Tournament(TeamInviteTournament {
+            tournament_id: tournament_id.clone(),
+            tournament_name: tournament_name.clone(),
+            seed: *seed,
+        }),
+    }
+}
+
+pub fn team_invite_from_record(
+    rec: &agon_services_core::dao::records::TeamInviteRecord,
+) -> crate::models::TeamInvite {
+    use crate::models::TeamInviteStatus;
+    crate::models::TeamInvite {
+        id: rec.id.clone(),
+        team_id: rec.team_id.clone(),
+        team_name: rec.team_name.clone(),
+        target: team_invite_target_from_record(&rec.target),
+        status: match rec.status.as_str() {
+            "accepted" => TeamInviteStatus::Accepted,
+            "declined" => TeamInviteStatus::Declined,
+            "cancelled" => TeamInviteStatus::Cancelled,
+            _ => TeamInviteStatus::Pending,
+        },
+        invited_by_user_id: rec.invited_by_user_id.clone(),
+        invited_at: parse_ts(&rec.invited_at),
+        responded_by_user_id: rec.responded_by_user_id.clone(),
+        responded_at: parse_ts_opt(&rec.responded_at),
+    }
+}

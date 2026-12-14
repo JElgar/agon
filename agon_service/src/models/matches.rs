@@ -15,6 +15,10 @@ pub(crate) struct MatchSide {
     /// Optional link to a persistent Team (drives "Kent vs Surrey" labelling and
     /// the pick-from-squad UI). None = ad-hoc side with manually picked players.
     pub(crate) team_id: Option<String>,
+    /// A team invited to play as this side that hasn't answered yet. Until it
+    /// accepts, the side is an ad-hoc one named after the team; accepting
+    /// moves this into `team_id`. See `GET /matches/{id}/team-invites`.
+    pub(crate) invited_team_id: Option<String>,
     /// The custom name the creator gave this side, or `None`. Clients work
     /// out the display name: this name, else `team_name` (or "Deleted team"
     /// when `team_id` is set without one), else — for a side whose

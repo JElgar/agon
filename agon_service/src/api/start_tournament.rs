@@ -268,6 +268,7 @@ impl StartTournamentApi {
         let team_side = |team_id: &str| -> dao::records::MatchSideRecord {
             dao::records::MatchSideRecord {
                 side_id: new_id(),
+                invited_team_id: None,
                 team_id: Some(team_id.to_string()),
                 name: None,
                 colour: None,
@@ -284,6 +285,7 @@ impl StartTournamentApi {
         let tbd_side = || -> dao::records::MatchSideRecord {
             dao::records::MatchSideRecord {
                 side_id: new_id(),
+                invited_team_id: None,
                 team_id: None,
                 name: Some("TBD".to_string()),
                 colour: None,
@@ -320,6 +322,7 @@ impl StartTournamentApi {
                     // roster is the squad's members, added below.
                     let side = dao::records::MatchSideRecord {
                         side_id: new_id(),
+                        invited_team_id: None,
                         team_id: Some(entrant_id.to_string()),
                         name: None,
                         colour: None,

@@ -867,6 +867,7 @@ mod tests {
             side_id.to_string(),
             MatchSideRecord {
                 side_id: side_id.to_string(),
+                invited_team_id: None,
                 team_id: None,
                 name: None,
                 colour: None,

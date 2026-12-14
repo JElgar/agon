@@ -1576,6 +1576,7 @@ mod tests {
     fn side(max_players: Option<u32>) -> MatchSideRecord {
         MatchSideRecord {
             side_id: "s".into(),
+            invited_team_id: None,
             team_id: None,
             name: None,
             colour: None,

@@ -60,7 +60,15 @@ pub(crate) fn caller_is_team_owner(agg: &dao::team::TeamAggregate, uid: &str) ->
 /// admin. Not delete-the-team, which is owner-only (see
 /// `caller_is_team_owner`) — the one action admins can't also do.
 pub(crate) fn caller_can_manage_team(agg: &dao::team::TeamAggregate, uid: &str) -> bool {
-    matches!(caller_team_role(agg, uid), Some("owner") | Some("admin"))
+    // Any of the caller's accepted rows counts: an owner who also accepted an
+    // invite to their own team has two.
+    agg.members.iter().any(|m| {
+        m.user_id.as_deref() == Some(uid)
+            && m.invitation
+                .as_ref()
+                .is_none_or(|inv| inv.status == "accepted")
+            && matches!(m.role.as_str(), "owner" | "admin")
+    })
 }
 
 /// The caller's own roster row on the match, if they're an accepted player —

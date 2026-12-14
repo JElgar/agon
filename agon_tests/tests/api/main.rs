@@ -34,6 +34,7 @@ mod convert_to_tournament;
 mod support;
 mod team_join;
 mod tournament_joining;
+mod team_invites;
 mod team_roles;
 mod teams;
 mod users;

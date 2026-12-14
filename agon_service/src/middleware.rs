@@ -6,9 +6,6 @@ use poem::http::{StatusCode, Uri};
 use poem::{Endpoint, Error, IntoResponse, Request, Response, Result};
 use tracing::info;
 
-/// Request bodies longer than this are truncated before logging, so one
-/// oversized payload can't blow up a log line (the field still names the
-/// original length).
 const MAX_LOGGED_BODY_CHARS: usize = 2048;
 
 fn log_request(
@@ -33,13 +30,8 @@ fn log_request(
     );
 }
 
-/// Request metrics recorded on the global OTel meter (exported via OTLP; see
-/// agon_services_core::telemetry). Built once and reused so the instruments are stable.
-///
-/// Metric attributes are deliberately restricted to `http.request.method` and
-/// `http.response.status_code` — low, bounded cardinality. The concrete request
-/// path (which embeds IDs) is attached to the span instead, not the metrics, so
-/// we don't blow up the Prometheus series count.
+/// Keep paths with embedded IDs on spans. Metric labels use only method and status
+/// to bound the number of time series.
 struct RequestMetrics {
     /// Total requests handled, by method + status.
     count: opentelemetry::metrics::Counter<u64>,
@@ -68,12 +60,8 @@ impl RequestMetrics {
     }
 }
 
-/// Gatekeeps every `/admin/...` route in one place, so `AdminApi`'s handlers
-/// don't each call `admin::require_admin` themselves. Verifies the bearer
-/// token and checks `is_admin` here, before the request ever reaches
-/// poem-openapi's routing; anything outside `/admin` passes straight
-/// through. Must sit inside (run after) the `.data(dao)`/`.data(verifier)`
-/// layers in the `Route` chain below, since it reads both from request data.
+/// Authenticate admins before routing any `/admin` request.
+/// Run after the DAO and verifier have been added to request data.
 pub(crate) async fn admin_auth_middleware<E: Endpoint>(next: E, req: Request) -> Result<Response> {
     if !req.uri().path().starts_with("/admin") {
         return next.call(req).await.map(IntoResponse::into_response);

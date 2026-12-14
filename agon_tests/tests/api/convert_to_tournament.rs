@@ -937,3 +937,86 @@ async fn a_rotating_tournament_can_cap_its_pool() {
     .await;
     assert!(third.is_err(), "the pool is full");
 }
+
+/// An existing pool has two entries. Only the new guest needs a place.
+async fn convert_with_guest(capacity: i32) {
+    let (owner, user) = new_user().await;
+    let (opponent, other) = new_user().await;
+    let mut input = models::CreateTournamentInput::new(
+        models::MatchType::Netball,
+        "Pool".into(),
+        String::new(),
+        models::TournamentFormat::Rotating,
+        models::TournamentEntryAudience::Players,
+        2,
+        crate::support::matches::iso_offset_hours(24),
+        "Europe/London".into(),
+        models::TournamentSeeding::Random,
+    );
+    input.max_teams = Some(capacity);
+    let id = tournaments_post(&owner, input).await.unwrap().id;
+    add_to_pool(&owner, &id, &[&user.profile.id, &other.profile.id]).await;
+    tournaments_tournament_id_start_post(&owner, &id)
+        .await
+        .unwrap();
+    let mut input = match_between("Round", &[&user.profile.id], &[&other.profile.id]);
+    input.tournament_id = Some(id.clone());
+    input.match_type = models::MatchType::Netball;
+    let original = matches_post(&owner, input).await.unwrap();
+    accept_match_invitation(&opponent, &original.id).await;
+    let side = side_id_for_user(&original, &user.profile.id);
+    let mut guest = models::AddMatchPlayerInput::new();
+    guest.display_name = Some("Sam".into());
+    guest.side_id = Some(side.clone());
+    let mut patch = models::UpdateMatchInput::new();
+    patch.added_players = Some(vec![guest]);
+    matches_match_id_patch(&owner, &original.id, patch)
+        .await
+        .unwrap();
+    score_goals(&owner, &original.id, 0, &[(&side, 1)]).await;
+    let result = matches_match_id_convert_to_tournament_post(
+        &owner,
+        &original.id,
+        models::ConvertMatchToTournamentInput::new(vec![]),
+    )
+    .await;
+    let rounds = tournaments_tournament_id_matches_get(&owner, &id, None, None)
+        .await
+        .unwrap()
+        .items;
+    let entries = tournaments_tournament_id_entries_get(&owner, &id, None, None)
+        .await
+        .unwrap()
+        .items;
+    let saved = tournaments_tournament_id_get(&owner, &id).await.unwrap();
+    if capacity == 2 {
+        assert_status(result, reqwest::StatusCode::CONFLICT);
+        assert_eq!(
+            get(&owner, &original.id).await.status,
+            models::MatchStatus::InProgress
+        );
+        assert_eq!(rounds.len(), 1);
+        assert_eq!(entries.len(), 2);
+    } else {
+        let next = result.expect("two existing entrants must not consume new places");
+        assert_eq!(next.tournament.as_ref().unwrap().round, 1);
+        assert_eq!(rounds.len(), 2);
+        assert_eq!(entries.len(), 3);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.entrant_id == guest_player_id(&next, "Sam"))
+        );
+    }
+    assert_eq!(saved.entry_count, entries.len() as i32);
+}
+
+#[tokio::test]
+async fn full_pool_rejects_conversion_without_starting_or_ending_a_round() {
+    convert_with_guest(2).await;
+}
+
+#[tokio::test]
+async fn conversion_only_adds_missing_players_to_the_pool() {
+    convert_with_guest(3).await;
+}

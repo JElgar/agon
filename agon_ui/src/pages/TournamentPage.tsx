@@ -26,6 +26,7 @@ import {
 import { CARD, FormSection } from "@/components/agon/logmatch/parts";
 import { MAX_START_HOURS_IN_PAST, isTooFarInPast } from "@/lib/datetime";
 import { sideDisplayName } from "@/lib/members";
+import { cn } from "@/lib/utils";
 import {
   SIDE_COLOURS,
   colourFromName,
@@ -341,7 +342,7 @@ export function TournamentPage() {
               {tournament.format === "league" && (
                 <StandingsTable
                   rows={standingsQuery.data ?? []}
-                  names={entrantNames(matches)}
+                  entrants={standingsEntrants(matches, entrantDisplays)}
                 />
               )}
               {isRotating && (
@@ -1324,46 +1325,64 @@ function TournamentMatchRow({ match }: { match: TournamentMatchSummary }) {
  *  a real team's id, or a teamless tournament's squad team (see
  *  `Team.tournament_id`) — so its display name comes off those sides (the
  *  server fills in `team_name`), the same way `TournamentMatchRow` names them. */
-function entrantNames(matches: TournamentMatchSummary[]): Map<string, string> {
-  const names = new Map<string, string>();
+/** Each team's name and crest for the league table: its entry's display
+ *  when it has one, else the name it carries on its matches (a teamless
+ *  tournament's squads have no team to look up). */
+function standingsEntrants(
+  matches: TournamentMatchSummary[],
+  displays: Map<string, EntrantDisplay>,
+): Map<string, EntrantDisplay> {
+  const entrants = new Map(displays);
   for (const match of matches) {
     for (const side of match.sides) {
       const name = sideDisplayName(side);
-      if (side.team_id && name && !names.has(side.team_id))
-        names.set(side.team_id, name);
+      if (side.team_id && name && !entrants.has(side.team_id))
+        entrants.set(side.team_id, {
+          name,
+          imageUrl: side.team_logo?.image_url,
+        });
     }
   }
-  return names;
+  return entrants;
 }
 
 /** A rotating tournament's table: one row per player, since the sides
  *  change every round. Ranked by wins. */
 function PlayerStandings({ rows }: { rows: TournamentStandingsRow[] }) {
   // A guest has no account to look up: the server sends their name.
-  const names = useEntrantDisplays(
+  const displays = useEntrantDisplays(
     rows.filter((r) => !r.display_name).map((r) => r.entrant_id),
     "players",
   );
-  const ranked = rows.map((r) => ({
-    ...r,
-    name: r.display_name ?? names.get(r.entrant_id)?.name ?? r.entrant_id,
-  }));
+  const entrants = new Map<string, EntrantDisplay>(
+    rows.map((r) => {
+      const display = displays.get(r.entrant_id);
+      return [
+        r.entrant_id,
+        {
+          name: r.display_name ?? display?.name ?? r.entrant_id,
+          imageUrl: display?.imageUrl,
+        },
+      ];
+    }),
+  );
   return (
     <StandingsTable
-      rows={ranked}
-      names={new Map(ranked.map((r) => [r.entrant_id, r.name]))}
+      rows={rows}
+      entrants={entrants}
       entrantHeading="Player"
     />
   );
 }
 
+/** Standings with each entrant's crest or profile picture beside its name. */
 function StandingsTable({
   rows,
-  names,
-  entrantHeading = "Entrant",
+  entrants,
+  entrantHeading = "Team",
 }: {
   rows: TournamentStandingsRow[];
-  names: Map<string, string>;
+  entrants: Map<string, EntrantDisplay>;
   entrantHeading?: string;
 }) {
   if (rows.length === 0) {
@@ -1375,35 +1394,47 @@ function StandingsTable({
       </div>
     );
   }
+  const numeric = "px-1 py-2 text-center";
   return (
     <div className={CARD}>
       <table className="w-full text-sm">
         <thead>
-          <tr className="text-left text-xs text-muted-foreground">
-            <th className="pb-1.5">{entrantHeading}</th>
-            <th className="pb-1.5 text-center">P</th>
-            <th className="pb-1.5 text-center">W</th>
-            <th className="pb-1.5 text-center">D</th>
-            <th className="pb-1.5 text-center">L</th>
-            <th className="pb-1.5 text-right">Pts</th>
+          <tr className="text-xs font-bold uppercase text-muted-foreground">
+            <th className="px-1 py-2 text-left">{entrantHeading}</th>
+            <th className={numeric}>P</th>
+            <th className={numeric}>W</th>
+            <th className={numeric}>D</th>
+            <th className={numeric}>L</th>
+            <th className={numeric}>Pts</th>
           </tr>
         </thead>
         <tbody>
           {rows
             .slice()
             .sort((a, b) => b.points - a.points)
-            .map((row) => (
-              <tr key={row.entrant_id} className="border-t">
-                <td className="truncate py-1.5 font-semibold">
-                  {names.get(row.entrant_id) ?? row.entrant_id}
-                </td>
-                <td className="text-center">{row.played}</td>
-                <td className="text-center">{row.won}</td>
-                <td className="text-center">{row.drawn}</td>
-                <td className="text-center">{row.lost}</td>
-                <td className="text-right font-bold">{row.points}</td>
-              </tr>
-            ))}
+            .map((row) => {
+              const entrant = entrants.get(row.entrant_id);
+              const name = entrant?.name ?? row.entrant_id;
+              return (
+                <tr key={row.entrant_id} className="border-t">
+                  <td className="px-1 py-2">
+                    <span className="flex items-center gap-2">
+                      <Avatar
+                        name={name}
+                        imageUrl={entrant?.imageUrl}
+                        size="md"
+                      />
+                      <span className="truncate font-bold">{name}</span>
+                    </span>
+                  </td>
+                  <td className={numeric}>{row.played}</td>
+                  <td className={numeric}>{row.won}</td>
+                  <td className={numeric}>{row.drawn}</td>
+                  <td className={numeric}>{row.lost}</td>
+                  <td className={cn(numeric, "font-extrabold")}>{row.points}</td>
+                </tr>
+              );
+            })}
         </tbody>
       </table>
     </div>

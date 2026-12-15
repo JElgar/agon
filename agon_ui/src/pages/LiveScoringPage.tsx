@@ -154,7 +154,13 @@ function FootballLiveScoringPage({ match }: { match: Match }) {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['match', match.id] })
       queryClient.invalidateQueries({ queryKey: ['feed'] })
-      navigate(`/matches/${match.id}`)
+      queryClient.invalidateQueries({ queryKey: ['tournament'] })
+      // A round of a rotating tournament goes straight on to the next one.
+      navigate(
+        match.tournament?.format === 'rotating'
+          ? `/tournaments/${match.tournament.tournament_id}?tab=rounds&addRound=1`
+          : `/matches/${match.id}`,
+      )
     },
   })
 
@@ -279,7 +285,7 @@ function FootballLiveScoringPage({ match }: { match: Match }) {
         </Button>
         <div className="flex items-center gap-1">
           <UndoLastEventButton matchId={match.id} seq={undoSeq.data} />
-          <LiveIndicator />
+          {phase !== 'not_started' && <LiveIndicator />}
         </div>
       </div>
 
@@ -325,7 +331,13 @@ function FootballLiveScoringPage({ match }: { match: Match }) {
         </div>
       </div>
 
-      {actions.length > 0 && (
+      {phase === 'not_started' && (
+        <Button size="lg" className="h-16 text-base" onClick={handleHalfFt} disabled={append.isPending}>
+          <TimerReset className="size-5" /> Kick off
+        </Button>
+      )}
+
+      {actions.length > 0 && phase !== 'not_started' && (
         <div className="grid grid-cols-2 gap-3">
           {actions.map((a) => (
             <button

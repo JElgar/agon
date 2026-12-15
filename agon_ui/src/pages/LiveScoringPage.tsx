@@ -284,7 +284,7 @@ function FootballLiveScoringPage({ match }: { match: Match }) {
         </Button>
         <div className="flex items-center gap-1">
           <UndoLastEventButton matchId={match.id} seq={undoSeq.data} />
-          <LiveIndicator />
+          {phase !== 'not_started' && <LiveIndicator />}
         </div>
       </div>
 

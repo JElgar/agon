@@ -6,7 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ChevronLeft, Plus, Shuffle, Users } from "lucide-react";
 import { fetchClient } from "@/lib/api-client";
 import type { components } from "@/types/api";
@@ -88,7 +88,12 @@ export function TournamentPage() {
   const { tournamentId } = useParams<{ tournamentId: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<TournamentTab>("teams");
+  // Finishing a round lands back here on the rounds tab (`?tab=rounds`), with
+  // the next round ready to start.
+  const [searchParams] = useSearchParams();
+  const [tab, setTab] = useState<TournamentTab>(
+    searchParams.get("tab") === "rounds" ? "rounds" : "teams",
+  );
 
   const tournamentQuery = useQuery({
     queryKey: ["tournament", tournamentId],
@@ -989,7 +994,11 @@ function AddRoundSection({
       queryClient.invalidateQueries({
         queryKey: ["tournament", tournament.id, "matches"],
       });
-      navigate(`/matches/${created.id}`);
+      // A round that starts now goes straight to scoring.
+      const live =
+        ["football", "cricket", "netball"].includes(created.match_type) &&
+        new Date(startsAt) <= new Date();
+      navigate(live ? `/matches/${created.id}/live` : `/matches/${created.id}`);
     },
   });
 

@@ -82,6 +82,23 @@ enum CancelTournamentResponse {
 }
 
 #[derive(ApiResponse)]
+enum EndTournamentResponse {
+    #[oai(status = 200)]
+    Tournament(Json<Tournament>),
+
+    /// The tournament isn't a rotating one in progress.
+    #[oai(status = 400)]
+    ValidationError(PlainText<String>),
+
+    /// The caller isn't the tournament's owner/admin.
+    #[oai(status = 403)]
+    Forbidden(PlainText<String>),
+
+    #[oai(status = 404)]
+    NotFound(PlainText<String>),
+}
+
+#[derive(ApiResponse)]
 enum SetTournamentMaxResponse {
     #[oai(status = 200)]
     Tournament(Json<Tournament>),
@@ -696,6 +713,55 @@ impl TournamentsApi {
             .map_err(dao_internal)?
             .unwrap_or(tournament);
         Ok(CancelTournamentResponse::Tournament(Json(
+            tournament_from_record(&tournament),
+        )))
+    }
+
+    /// End a rotating tournament (organiser-only): no more rounds can be
+    /// added and the table is final. Fixture tournaments finish on their own
+    /// when their last match does.
+    #[oai(path = "/tournaments/:tournament_id/end", method = "post")]
+    async fn end_tournament(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(jwt_data): AuthSchema,
+        Path(tournament_id): Path<String>,
+    ) -> Result<EndTournamentResponse> {
+        info!("Ending tournament {tournament_id}");
+        let uid = require_uid(dao, &jwt_data).await?;
+
+        let Some(tournament) = dao
+            .get_tournament(&tournament_id)
+            .await
+            .map_err(dao_internal)?
+        else {
+            return Ok(EndTournamentResponse::NotFound(PlainText(
+                "tournament not found".into(),
+            )));
+        };
+        if !caller_is_tournament_admin(&tournament, &uid) {
+            return Ok(EndTournamentResponse::Forbidden(PlainText(
+                "only the tournament's owner or an admin can end it".into(),
+            )));
+        }
+        if !matches!(
+            tournament.format,
+            dao::records::TournamentFormatRecord::Rotating
+        ) || tournament.status != "in_progress"
+        {
+            return Ok(EndTournamentResponse::ValidationError(PlainText(
+                "only a rotating tournament that is in progress can be ended".into(),
+            )));
+        }
+        dao.set_tournament_status(&tournament_id, "in_progress", "completed")
+            .await
+            .map_err(dao_internal)?;
+        let tournament = dao
+            .get_tournament(&tournament_id)
+            .await
+            .map_err(dao_internal)?
+            .unwrap_or(tournament);
+        Ok(EndTournamentResponse::Tournament(Json(
             tournament_from_record(&tournament),
         )))
     }

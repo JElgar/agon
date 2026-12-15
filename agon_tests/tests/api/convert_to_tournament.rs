@@ -1098,3 +1098,28 @@ async fn converting_a_scheduled_match_is_refused_for_a_player_or_a_started_match
     let res = matches_match_id_convert_to_open_tournament_post(&t.owner, &t.match_.id).await;
     assert_status_with_content(res, reqwest::StatusCode::BAD_REQUEST, "hasn't started");
 }
+
+/// Ending a rotating tournament completes it and stops further rounds; a plain
+/// player can't end it.
+#[tokio::test]
+async fn ending_a_rotating_tournament_completes_it() {
+    let t = FourPlayerMatch::start().await;
+    let [owner, p1, p2, _p3] = &t.ids;
+    let side_a = side_id_for_user(&t.match_, owner);
+    let side_b = side_id_for_user(&t.match_, p2);
+    score_goals(&t.owner, &t.match_.id, 0, &[(&side_a, 2), (&side_b, 1)]).await;
+    let round2 = convert(&t.owner, &t.match_, &[(p1, &side_b), (p2, &side_a)]).await;
+    let tournament_id = round2.tournament.expect("round 2 is in a tournament").tournament_id;
+
+    let (stranger, _) = new_user().await;
+    let res = tournaments_tournament_id_end_post(&stranger, &tournament_id).await;
+    assert_status(res, reqwest::StatusCode::FORBIDDEN);
+
+    let ended = tournaments_tournament_id_end_post(&t.owner, &tournament_id)
+        .await
+        .expect("end tournament");
+    assert_eq!(ended.status, "completed");
+
+    let again = tournaments_tournament_id_end_post(&t.owner, &tournament_id).await;
+    assert_status(again, reqwest::StatusCode::BAD_REQUEST);
+}

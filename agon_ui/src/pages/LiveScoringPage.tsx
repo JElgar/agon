@@ -158,7 +158,7 @@ function FootballLiveScoringPage({ match }: { match: Match }) {
       // A round of a rotating tournament goes straight on to the next one.
       navigate(
         match.tournament?.format === 'rotating'
-          ? `/tournaments/${match.tournament.tournament_id}?tab=rounds`
+          ? `/tournaments/${match.tournament.tournament_id}?tab=rounds&addRound=1`
           : `/matches/${match.id}`,
       )
     },

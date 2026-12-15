@@ -28,6 +28,7 @@ import {
   MAX_START_HOURS_IN_PAST,
   isTooFarInPast,
   shortDate,
+  toDateTimeLocal,
 } from "@/lib/datetime";
 import { sideDisplayName } from "@/lib/members";
 import { cn } from "@/lib/utils";
@@ -138,6 +139,25 @@ export function TournamentPage() {
       );
       if (error || !data) throw new Error("Failed to load standings");
       return data.rows;
+    },
+  });
+
+  const maxMutation = useMutation({
+    mutationFn: async (max_entries: number | null) => {
+      const { error } = await fetchClient.PUT(
+        "/tournaments/{tournament_id}/max-entries",
+        {
+          params: { path: { tournament_id: tournamentId! } },
+          body: { max_entries: max_entries ?? undefined },
+        },
+      );
+      if (error)
+        throw new Error(
+          typeof error === "string" && error ? error : "Could not change the maximum",
+        );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["tournament", tournamentId] });
     },
   });
 
@@ -268,6 +288,15 @@ export function TournamentPage() {
             <p className="text-xs text-muted-foreground">
               Needs at least {tournament.min_teams} to start.
             </p>
+            {isAdmin && ["open", "in_progress"].includes(tournament.status) && (
+              <MaxEntriesEditor
+                key={tournament.max_teams ?? "none"}
+                current={tournament.max_teams ?? null}
+                pending={maxMutation.isPending}
+                error={maxMutation.isError ? maxMutation.error.message : null}
+                onSave={(max) => maxMutation.mutate(max)}
+              />
+            )}
             {isAdmin && requestCount > 0 && (
               <Link
                 to={`/tournaments/${tournament.id}/entries`}
@@ -730,7 +759,7 @@ function AddRoundSection({
   const roundCount = rounds.length;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   // Standings only count scored rounds. A round that's still to be played
   // or scored has already taken its players' turns, so its roster counts
   // towards rounds played too.
@@ -771,9 +800,7 @@ function AddRoundSection({
     for (const id of roster) played.set(id, (played.get(id) ?? 0) + 1);
   }
   const playedReady = unscored.length === 0 || unscoredRostersQuery.isSuccess;
-  const [startsAt, setStartsAt] = useState("");
-  const [sideA, setSideA] = useState("Blues");
-  const [sideB, setSideB] = useState("Reds");
+  const [startsAt, setStartsAt] = useState(() => toDateTimeLocal(new Date()));
   // Anyone the organiser hasn't picked a side for alternates between the
   // sides, in pool order.
   const [choices, setChoices] = useState<Record<string, RoundChoice>>({});
@@ -783,22 +810,49 @@ function AddRoundSection({
   );
   const nameOf = (e: TournamentEntry) =>
     e.display_name ?? displays.get(e.entrant_id)?.name ?? e.entrant_id;
-  const choiceOf = (e: TournamentEntry, i: number): RoundChoice =>
-    choices[e.entrant_id] ?? (i % 2 === 0 ? "a" : "b");
-  const [autoOpen, setAutoOpen] = useState(false);
-  const [perSide, setPerSide] = useState("");
-  const [autoMembers, setAutoMembers] = useState<PoolMember[]>([]);
-
-  // With a cap per side and more people than fit, those who have played
-  // the most rounds sit out, so games played never differ by more than one
-  // between people who've been in since the start. Someone who joins late
-  // starts on 0 and plays every round until they've caught up. Ties sit out
-  // the latest to join first.
-  // Whoever's left is split into balanced sides in the sheet.
-  const startAutoPick = () => {
+  const lastRoundId = [...rounds]
+    .filter((r) => r.status !== "cancelled")
+    .sort((x, y) => +new Date(y.starts_at) - +new Date(x.starts_at))[0]?.id;
+  // The last round's sides and roster size are the starting point for this
+  // one: the same side names and colours, the same number a side.
+  const lastRoundQuery = useQuery({
+    queryKey: ["tournament", tournament.id, "last-round", lastRoundId],
+    enabled: !!lastRoundId,
+    queryFn: async () => {
+      const { data, error } = await fetchClient.GET("/matches/{match_id}", {
+        params: { path: { match_id: lastRoundId! } },
+      });
+      if (error || !data) throw new Error("Could not load the last round");
+      const counts = new Map<string, number>();
+      for (const p of data.players)
+        if (p.side_id)
+          counts.set(p.side_id, (counts.get(p.side_id) ?? 0) + 1);
+      return {
+        perSide: Math.max(0, ...counts.values()),
+        sides: data.sides.slice(0, 2).map((side) => ({
+          name: side.name ?? "",
+          colour: side.colour ?? undefined,
+        })),
+      };
+    },
+  });
+  const last = lastRoundQuery.data;
+  const [sideAEdit, setSideA] = useState<string | null>(null);
+  const [sideBEdit, setSideB] = useState<string | null>(null);
+  const sideA = sideAEdit ?? (last?.sides[0]?.name || "Blues");
+  const sideB = sideBEdit ?? (last?.sides[1]?.name || "Reds");
+  const colourOf = (name: string, index: 0 | 1) =>
+    colourFromName(name) ??
+    (name === last?.sides[index]?.name ? last.sides[index].colour : undefined) ??
+    SIDE_COLOURS[index].hex;
+  // The last round's size wins, else the tournament's own setting.
+  const defaultPerSide = last?.perSide || tournament.squad_size || undefined;
+  const [perSideEdit, setPerSide] = useState<string | null>(null);
+  const perSide = perSideEdit ?? (defaultPerSide ? String(defaultPerSide) : "");
+  const sittingOut = (): Set<string> => {
     const cap = Number(perSide);
     const seats = cap > 0 ? cap * 2 : pool.length;
-    const sitting = new Set(
+    return new Set(
       pool.length > seats
         ? pool
             .map((e, i) => ({ e, i }))
@@ -811,6 +865,27 @@ function AddRoundSection({
             .map(({ e }) => e.entrant_id)
         : [],
     );
+  };
+  // Until the organiser picks, whoever is due a rest sits out and the rest
+  // alternate between the sides, so a round is one click away.
+  const defaultSitting = playedReady ? sittingOut() : new Set<string>();
+  const defaultChoices = new Map<string, RoundChoice>();
+  pool
+    .filter((e) => !defaultSitting.has(e.entrant_id))
+    .forEach((e, n) => defaultChoices.set(e.entrant_id, n % 2 === 0 ? "a" : "b"));
+  const choiceOf = (e: TournamentEntry): RoundChoice =>
+    choices[e.entrant_id] ?? defaultChoices.get(e.entrant_id) ?? "out";
+  const [autoOpen, setAutoOpen] = useState(false);
+  const [autoMembers, setAutoMembers] = useState<PoolMember[]>([]);
+
+  // With a cap per side and more people than fit, those who have played
+  // the most rounds sit out, so games played never differ by more than one
+  // between people who've been in since the start. Someone who joins late
+  // starts on 0 and plays every round until they've caught up. Ties sit out
+  // the latest to join first.
+  // Whoever's left is split into balanced sides in the sheet.
+  const startAutoPick = () => {
+    const sitting = sittingOut();
     setChoices((prev) => {
       const next = { ...prev };
       for (const e of pool)
@@ -854,12 +929,12 @@ function AddRoundSection({
           {
             client_id: "a",
             name: sideA.trim(),
-            colour: colourFromName(sideA) ?? SIDE_COLOURS[0].hex,
+            colour: colourOf(sideA, 0),
           },
           {
             client_id: "b",
             name: sideB.trim(),
-            colour: colourFromName(sideB) ?? SIDE_COLOURS[1].hex,
+            colour: colourOf(sideB, 1),
           },
         ],
         invites: [],
@@ -882,8 +957,8 @@ function AddRoundSection({
       );
       const added: components["schemas"]["AddMatchPlayerInput"][] = [];
       const moved: components["schemas"]["SetPlayerSideInput"][] = [];
-      pool.forEach((e, i) => {
-        const choice = choiceOf(e, i);
+      pool.forEach((e) => {
+        const choice = choiceOf(e);
         if (choice === "out") return;
         const side_id = sideIds[choice];
         const existing = onRoster.get(e.entrant_id);
@@ -991,7 +1066,7 @@ function AddRoundSection({
             <p className="text-xs text-destructive">{unscoredRostersQuery.error.message}</p>
           )}
           <div className="flex flex-col">
-            {pool.map((e, i) => (
+            {pool.map((e) => (
               <div
                 key={e.entrant_id}
                 className="flex items-center gap-2 border-b py-2 last:border-b-0"
@@ -1011,7 +1086,7 @@ function AddRoundSection({
                     key={c}
                     type="button"
                     size="sm"
-                    variant={choiceOf(e, i) === c ? "default" : "outline"}
+                    variant={choiceOf(e) === c ? "default" : "outline"}
                     onClick={() =>
                       setChoices((prev) => ({ ...prev, [e.entrant_id]: c }))
                     }
@@ -1058,12 +1133,12 @@ function AddRoundSection({
                 {
                   id: "a",
                   name: sideA || "Side A",
-                  colour: colourFromName(sideA) ?? SIDE_COLOURS[0].hex,
+                  colour: colourOf(sideA, 0),
                 },
                 {
                   id: "b",
                   name: sideB || "Side B",
-                  colour: colourFromName(sideB) ?? SIDE_COLOURS[1].hex,
+                  colour: colourOf(sideB, 1),
                 },
               ],
               onChoose: (sideByMember) =>
@@ -1530,6 +1605,46 @@ function StandingsTable({
             })}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function MaxEntriesEditor({
+  current,
+  pending,
+  error,
+  onSave,
+}: {
+  current: number | null;
+  pending: boolean;
+  error: string | null;
+  onSave: (max: number | null) => void;
+}) {
+  const [value, setValue] = useState(current?.toString() ?? "");
+  const next = value.trim() === "" ? null : Number(value);
+  const valid = next === null || (Number.isInteger(next) && next >= 2);
+  return (
+    <div className="mt-2 flex flex-col gap-1">
+      <Label htmlFor="max-entries" className="text-xs">
+        Maximum (leave blank for no limit)
+      </Label>
+      <div className="flex gap-2">
+        <Input
+          id="max-entries"
+          type="number"
+          min={2}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        <Button
+          size="sm"
+          disabled={!valid || next === current || pending}
+          onClick={() => onSave(next)}
+        >
+          Save
+        </Button>
+      </div>
+      {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
 }

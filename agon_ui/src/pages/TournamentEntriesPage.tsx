@@ -175,7 +175,7 @@ export function TournamentEntriesPage() {
         params: { path: { tournament_id: tournamentId! } },
         body: { entrant_id, seed, guest_name },
       })
-      if (error) throw new Error('Could not add that entry')
+      if (error) throw new Error(typeof error === 'string' && error ? error : 'Could not add that entry')
     },
     onSuccess: invalidate,
   })

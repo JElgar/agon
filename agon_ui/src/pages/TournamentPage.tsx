@@ -7,7 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ChevronLeft, MoreHorizontal, Plus, Users } from "lucide-react";
+import { ChevronLeft, MoreHorizontal, Plus, Share, Users } from "lucide-react";
 import { fetchClient } from "@/lib/api-client";
 import type { components } from "@/types/api";
 import { Button } from "@/components/ui/button";
@@ -40,7 +40,7 @@ import {
   isTooFarInPast,
   shortDate,
 } from "@/lib/datetime";
-import { sideDisplayName } from "@/lib/members";
+import { shareLink, sideDisplayName } from "@/lib/members";
 import { cn } from "@/lib/utils";
 import { headlineBySide } from "@/lib/score";
 import {
@@ -293,6 +293,19 @@ export function TournamentPage() {
             {tournamentStatusLabel(tournament.status)}
           </p>
         </div>
+        <button
+          type="button"
+          aria-label="Share"
+          onClick={() =>
+            shareLink(
+              `${window.location.origin}/tournaments/${tournament.id}`,
+              tournament.name,
+            )
+          }
+          className="flex size-11 items-center justify-center rounded-full text-foreground hover:bg-muted"
+        >
+          <Share className="size-[18px]" />
+        </button>
         {isRotating && tournament.status === "in_progress" && isAdmin && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

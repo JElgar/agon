@@ -655,9 +655,9 @@ async fn create_rotating_tournament(
             "a rotating tournament is between players, so entry_audience must be `players`",
         );
     }
-    if input.team_formation.is_some() || input.squad_size.is_some() || input.generation.is_some() {
+    if input.team_formation.is_some() || input.generation.is_some() {
         return invalid(
-            "team_formation, squad_size and generation don't apply to a rotating tournament: it has no squads or fixtures",
+            "team_formation and generation don't apply to a rotating tournament: it has no squads or fixtures",
         );
     }
     let Ok(timezone) = input.timezone.parse::<chrono_tz::Tz>() else {
@@ -679,6 +679,9 @@ async fn create_rotating_tournament(
             "a rotating tournament's maximum must be at least 2 players".to_string(),
         )));
     }
+    if input.squad_size == Some(0) {
+        return invalid("a rotating tournament's players per side must be at least 1");
+    }
     let open_join = match tournament_open_join_to_record(
         dao::records::TournamentEntryAudienceRecord::Players,
         input.open_join.as_ref(),
@@ -697,7 +700,7 @@ async fn create_rotating_tournament(
         status: "open".to_string(),
         entry_audience: dao::records::TournamentEntryAudienceRecord::Players,
         team_formation: None,
-        squad_size: None,
+        squad_size: input.squad_size,
         min_teams: 2,
         max_teams: input.max_teams,
         location: input.location.as_ref().map(location_to_record),

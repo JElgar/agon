@@ -237,7 +237,7 @@ fn rotating_tournament_record(
         status: status.to_string(),
         entry_audience: dao::records::TournamentEntryAudienceRecord::Players,
         team_formation: None,
-        squad_size: None,
+        squad_size: m.sides.iter().filter_map(|side| side.1.max_players).max(),
         min_teams: 2,
         max_teams: None,
         location: m.location.clone(),

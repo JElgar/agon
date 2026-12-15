@@ -15,6 +15,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import { Avatar } from "@/components/agon/Avatar";
 import {
   AutoAssignSheet,
   type PoolMember,
@@ -356,7 +357,7 @@ export function AddRoundSheet({
     c === "a" ? colourOf(sideA, 0) : colourOf(sideB, 1);
   const selectedEntry = pool.find((e) => e.entrant_id === selected);
   const selectedChoice = selectedEntry ? choiceOf(selectedEntry) : null;
-  const Chip = ({ e, c }: { e: TournamentEntry; c: "a" | "b" | "out" }) => (
+  const Chip = ({ e }: { e: TournamentEntry }) => (
     <button
       type="button"
       aria-pressed={selected === e.entrant_id}
@@ -364,22 +365,25 @@ export function AddRoundSheet({
         setSelected((prev) => (prev === e.entrant_id ? null : e.entrant_id))
       }
       className={cn(
-        "flex h-10 items-center gap-2 rounded-[10px] border bg-card px-3 text-left text-sm font-semibold",
+        "flex min-h-12 items-center gap-2 rounded-[10px] border bg-card px-2 py-1.5 text-left",
         selected === e.entrant_id && "border-2 border-primary bg-primary/5",
       )}
     >
-      {c !== "out" && (
-        <span
-          className="size-2 shrink-0 rounded-full"
-          style={{ background: sideColour(c) }}
-        />
-      )}
-      <span className="min-w-0 flex-1 truncate">{nameOf(e)}</span>
-      {playedReady && (
-        <span className="shrink-0 text-xs font-medium text-muted-foreground">
-          {wins.get(e.entrant_id) ?? 0}W · {played.get(e.entrant_id) ?? 0}P
+      <Avatar
+        name={nameOf(e)}
+        imageUrl={displays.get(e.entrant_id)?.imageUrl}
+        size="md"
+      />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="line-clamp-2 break-words text-sm font-semibold leading-tight">
+          {nameOf(e)}
         </span>
-      )}
+        {playedReady && (
+          <span className="text-xs text-muted-foreground">
+            {wins.get(e.entrant_id) ?? 0}W · {played.get(e.entrant_id) ?? 0}P
+          </span>
+        )}
+      </span>
     </button>
   );
   const column = (c: "a" | "b", name: string) => {
@@ -399,7 +403,7 @@ export function AddRoundSheet({
           </span>
         </span>
         {members.map((e) => (
-          <Chip key={e.entrant_id} e={e} c={c} />
+          <Chip key={e.entrant_id} e={e} />
         ))}
       </div>
     );
@@ -638,7 +642,7 @@ export function AddRoundSheet({
                 {sitting.length > 0 ? (
                   <div className="grid grid-cols-2 gap-1.5">
                     {sitting.map((e) => (
-                      <Chip key={e.entrant_id} e={e} c="out" />
+                      <Chip key={e.entrant_id} e={e} />
                     ))}
                   </div>
                 ) : (

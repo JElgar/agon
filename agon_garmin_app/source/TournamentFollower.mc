@@ -28,9 +28,12 @@ const ROSTER_EVERY_TICKS = 30;
 //! go to. The recording is never stopped; each switch closes a lap, so the
 //! saved activity splits per match.
 //!
-//! Auto-following is only for a wearer who plays in the open match. An
-//! organiser scoring a match they are not playing in stays on it and
-//! switches by hand ("Switch match").
+//! A wearer who plays in the open match follows their own matches. One who
+//! does not (an organiser scoring a round they sit out) follows the
+//! tournament's matches: when the open one ends the watch says so, and the
+//! next match to start is opened by itself. If the wearer is not in that
+//! match the activity stays paused, so no heart rate or distance is
+//! recorded against it; it resumes when they reach a match they play in.
 //!
 //! Between matches the activity is paused by default, like half-time, and
 //! resumes when the next match's half is running. The "Auto-pause"
@@ -49,6 +52,9 @@ class TournamentFollower {
     //! The activity was paused by the end of a match, so the next match
     //! picks it up when its half is running (`LiveApiClient.onScore`).
     var _resumeOnScore as Boolean;
+    //! The poll in flight lists every in-progress match of the tournament,
+    //! not just the wearer's.
+    var _queryAll as Boolean;
     //! A chooser is on screen, or the wearer backed out of the one the
     //! follower opened and wants to pick by hand ("Switch match").
     var _choosing as Boolean;
@@ -68,6 +74,7 @@ class TournamentFollower {
         _busy = false;
         waiting = false;
         _resumeOnScore = false;
+        _queryAll = false;
         _choosing = false;
         _declined = false;
         _chooserQueries = [];
@@ -100,14 +107,20 @@ class TournamentFollower {
         Storage.setValue(PAUSE_BETWEEN_MATCHES_KEY, pause);
     }
 
-    //! `true` once, for the first score of the match switched to, if the
-    //! activity was left paused between matches.
+    //! `true` once, for the first score of a match the wearer plays in, if
+    //! the activity was left paused between matches.
     function takeResumeOnScore() as Boolean {
-        if (!_resumeOnScore) {
+        if (!_resumeOnScore || !getApp().matchContext.viewerPlays()) {
             return false;
         }
         _resumeOnScore = false;
         return true;
+    }
+
+    //! Whether the wearer should be recording during the match being
+    //! shown: not while following a tournament match they are not in.
+    function mayRecord() as Boolean {
+        return !isActive() || getApp().matchContext.viewerPlays();
     }
 
     function onTick() as Void {
@@ -115,12 +128,14 @@ class TournamentFollower {
         if (!isActive() || _busy || _choosing || context.myUserId == null) {
             return;
         }
-        if (!waiting && !context.viewerPlays()) {
-            return;
-        }
-        _apiClient.fetchTournamentMatches(
-            context.tournamentId as String, context.myUserId, "in_progress", method(:onPlaying)
-        );
+        _queryAll = !context.viewerPlays();
+        fetchInProgress();
+    }
+
+    function fetchInProgress() as Void {
+        var context = getApp().matchContext;
+        var userId = _queryAll ? null : context.myUserId;
+        _apiClient.fetchTournamentMatches(context.tournamentId as String, userId, "in_progress", method(:onPlaying));
     }
 
     function onPlaying(responseCode as Number, data as Dictionary or String or Null) as Void {
@@ -142,6 +157,10 @@ class TournamentFollower {
                 _misses = 0;
                 return;
             }
+            if (_queryAll && getApp().score.period == FootballScore.PERIOD_NOT_STARTED) {
+                // Not kicked off, so not expected in the in-progress list.
+                return;
+            }
             _misses += 1;
             if (_misses < 2) {
                 return;
@@ -160,6 +179,11 @@ class TournamentFollower {
             }
         } else if (!waiting) {
             endOpenMatch();
+        } else if (!_queryAll) {
+            // None of the wearer's matches is next: another match they sit
+            // out may have started.
+            _queryAll = true;
+            fetchInProgress();
         }
     }
 
@@ -189,6 +213,8 @@ class TournamentFollower {
     //! The open match is over and nothing has taken its place yet.
     function endOpenMatch() as Void {
         waiting = true;
+        // Send what was sampled to the match it belongs to.
+        getApp().metricUploader.flush();
         if (pausesBetweenMatches() && getApp().activityRecorder.isRecording()) {
             getApp().activityRecorder.markLap();
             getApp().activityRecorder.pause();
@@ -228,6 +254,12 @@ class TournamentFollower {
         waiting = false;
         _declined = false;
         _misses = 0;
+        if (!app.matchContext.viewerPlays() && recorder.isRecording()) {
+            // Not in this match: no heart rate or distance for it.
+            recorder.markLap();
+            recorder.pause();
+            _resumeOnScore = true;
+        }
         buzz();
         WatchUi.requestUpdate();
     }

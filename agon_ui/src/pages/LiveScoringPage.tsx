@@ -301,8 +301,15 @@ function FootballLiveScoringPage({ match }: { match: Match }) {
               <span className="text-muted-foreground">–</span>
               {goalsFor(bId)}
             </div>
+            {minute !== null && (
+              <div
+                className="mt-1 text-xl font-semibold tabular-nums text-primary"
+                data-testid="live-clock"
+              >
+                {minute}'
+              </div>
+            )}
             <div className="mt-0.5 text-xs text-primary" data-testid="live-phase">
-              {minute !== null && `${minute}' · `}
               {phaseLabel(phase)}
             </div>
             {phase === 'penalties' && (

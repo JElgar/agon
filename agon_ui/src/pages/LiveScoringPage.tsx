@@ -15,6 +15,7 @@ import { NetballLiveScoringPage } from './NetballLiveScoringPage'
 import { footballFormat } from '@/lib/matchFormat'
 import {
   currentMinute,
+  currentSecond,
   describeEvent,
   eventClockLabel,
   eventEmoji,
@@ -92,8 +93,8 @@ export function LiveScoringPage() {
   return <FootballLiveScoringPage match={match} />
 }
 
-/** How often the on-screen clock re-renders while a half is running. */
-const CLOCK_TICK_MS = 15_000
+/** How often the on-screen clock re-renders (it shows seconds). */
+const CLOCK_TICK_MS = 1_000
 
 /**
  * The live scoring screen: quick actions to log goals/cards/subs as they
@@ -307,8 +308,15 @@ function FootballLiveScoringPage({ match }: { match: Match }) {
               <span className="text-muted-foreground">–</span>
               {goalsFor(bId)}
             </div>
+            {minute !== null && (
+              <div
+                className="mt-1 text-xl font-semibold tabular-nums text-primary"
+                data-testid="live-clock"
+              >
+                {minute}:{String(currentSecond(state!, now)).padStart(2, '0')}
+              </div>
+            )}
             <div className="mt-0.5 text-xs text-primary" data-testid="live-phase">
-              {minute !== null && `${minute}' · `}
               {phaseLabel(phase)}
             </div>
             {phase === 'penalties' && (

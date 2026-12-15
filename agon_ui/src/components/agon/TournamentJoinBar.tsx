@@ -17,6 +17,11 @@ const secondaryActionClass =
  * once it starts, or for a private tournament the viewer isn't in: a private
  * one is joined through a link, or an admin adds you.
  */
+export function hasTournamentJoinBar(tournament: Tournament): boolean {
+  if (tournament.entry_audience !== 'players' || tournament.status !== 'open') return false
+  return !!tournament.viewer_entry_status || !!tournament.open_join
+}
+
 export function TournamentJoinBar({ tournament }: { tournament: Tournament }) {
   const queryClient = useQueryClient()
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['tournament', tournament.id] })
@@ -40,9 +45,8 @@ export function TournamentJoinBar({ tournament }: { tournament: Tournament }) {
     onSuccess: invalidate,
   })
 
-  if (tournament.entry_audience !== 'players' || tournament.status !== 'open') return null
+  if (!hasTournamentJoinBar(tournament)) return null
   const status = tournament.viewer_entry_status
-  if (!status && !tournament.open_join) return null
 
   const full = tournament.max_teams != null && tournament.entry_count >= tournament.max_teams
   const error = (join.error ?? leave.error)?.message

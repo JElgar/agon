@@ -271,8 +271,8 @@ export function AddRoundSheet({
     );
     setAutoOpen(true);
   };
-  // Which of the prefilled rows (the start time, or a side's name and colour) is open for editing.
-  const [editing, setEditing] = useState<"time" | 0 | 1 | null>(null);
+  // Which of the prefilled rows (the start time, or both sides' names and colours) is open for editing.
+  const [editing, setEditing] = useState<"time" | "sides" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const wins = new Map(standings.map((r) => [r.entrant_id, r.won]));
   const timeError =
@@ -420,7 +420,6 @@ export function AddRoundSheet({
     </button>
   );
   const column = (c: "a" | "b", name: string) => {
-    const index = c === "a" ? 0 : 1;
     const members = pool.filter((e) => choiceOf(e) === c);
     return (
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-[14px] bg-muted p-2.5">
@@ -435,16 +434,6 @@ export function AddRoundSheet({
           <span className="text-xs font-medium text-muted-foreground">
             {members.length}
           </span>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            className="h-7 px-2 text-xs"
-            aria-label={`Edit ${name || (c === "a" ? "Side A" : "Side B")}`}
-            onClick={() => setEditing(editing === index ? null : index)}
-          >
-            {editing === index ? "Done" : "Edit"}
-          </Button>
         </span>
         {members.map((e) => (
           <Chip key={e.entrant_id} e={e} />
@@ -500,6 +489,51 @@ export function AddRoundSheet({
             {timeError && (
               <p className="text-xs text-destructive">{timeError}</p>
             )}
+            <SummaryRow
+              label="Sides"
+              editing={editing === "sides"}
+              onEdit={() => setEditing(editing === "sides" ? null : "sides")}
+              summary={
+                <span className="flex min-w-0 items-center gap-2 text-[15px] font-bold">
+                  <span
+                    className="size-3 shrink-0 rounded-full border border-black/10"
+                    style={{ background: colourOf(sideA, 0) }}
+                  />
+                  <span className="truncate">{sideA || "Side A"}</span>
+                  <span className="text-xs font-medium text-muted-foreground">
+                    vs
+                  </span>
+                  <span
+                    className="size-3 shrink-0 rounded-full border border-black/10"
+                    style={{ background: colourOf(sideB, 1) }}
+                  />
+                  <span className="truncate">{sideB || "Side B"}</span>
+                </span>
+              }
+            >
+              {([0, 1] as const).map((index) => {
+                const name = index === 0 ? sideA : sideB;
+                const label = index === 0 ? "Side A" : "Side B";
+                return (
+                  <div key={index} className="flex flex-col gap-2">
+                    <Input
+                      aria-label={`${label} name`}
+                      value={name}
+                      onChange={(e) =>
+                        (index === 0 ? setSideA : setSideB)(e.target.value)
+                      }
+                    />
+                    <ColourSwatches
+                      label={`${label} colour`}
+                      value={colourOf(name, index)}
+                      onChange={(hex) =>
+                        setColourEdit((prev) => ({ ...prev, [index]: hex }))
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </SummaryRow>
           </div>
 
           <>
@@ -581,26 +615,6 @@ export function AddRoundSheet({
               <p className="text-xs text-destructive">
                 {unscoredRostersQuery.error.message}
               </p>
-            )}
-            {(editing === 0 || editing === 1) && (
-              <div className="flex flex-col gap-2 rounded-[14px] border bg-card p-3">
-                <Input
-                  aria-label={`${editing === 0 ? "Side A" : "Side B"} name`}
-                  value={editing === 0 ? sideA : sideB}
-                  onChange={(e) =>
-                    (editing === 0 ? setSideA : setSideB)(e.target.value)
-                  }
-                />
-                <ColourSwatches
-                  label={`${editing === 0 ? "Side A" : "Side B"} colour`}
-                  value={
-                    editing === 0 ? colourOf(sideA, 0) : colourOf(sideB, 1)
-                  }
-                  onChange={(hex) =>
-                    setColourEdit((prev) => ({ ...prev, [editing]: hex }))
-                  }
-                />
-              </div>
             )}
             <div className="flex gap-2">
               {column("a", sideA)}

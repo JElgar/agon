@@ -1,0 +1,7 @@
+[bindings.kotlin]
+package_name = "app.agon.core"
+cdylib_name = "agon_core_mobile"
+
+[bindings.swift]
+module_name = "AgonCore"
+ffi_module_name = "AgonCoreFFI"

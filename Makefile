@@ -25,12 +25,14 @@ AGON_TEST_JWT_PRIVATE_KEY ?= $(shell cat local/agon-test-key.pem 2>/dev/null)
 AGON_DEVICE_JWT_PRIVATE_KEY ?= $(shell cat local/agon-device-key.pem 2>/dev/null)
 
 init:
-	[[ -d openapi_client ]] || cargo new --lib --name openapi openapi_client
+	[ -d openapi_client ] || cargo new --lib --name openapi openapi_client
+
+OPENAPI_GENERATOR_CLI ?= openapi-generator-cli
 
 generate-schema:
 	make init
 	cargo run -p agon_service -- generate-schema
-	openapi-generator-cli generate -i schema.json -g rust -o openapi_client
+	$(OPENAPI_GENERATOR_CLI) generate -i schema.json -g rust -o openapi_client
 	echo "disable_all_formatting = true" > openapi_client/.rustfmt.toml
 	# Post-process: for a discriminated union whose variants are flat objects
 	# (not another nested union — see the `LiveEventInput` fix below for

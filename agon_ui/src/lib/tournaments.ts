@@ -54,7 +54,21 @@ export async function listAllTournamentEntries(tournamentId: string): Promise<To
     items.push(...data.items)
     cursor = data.next_cursor
   } while (cursor)
-  return items
+  return items.sort(compareTournamentMatches)
+}
+
+/** Round, then start time, then bracket slot, then id, so equal times keep
+ *  the same order on every load. */
+export function compareTournamentMatches(
+  a: TournamentMatchSummary,
+  b: TournamentMatchSummary,
+): number {
+  return (
+    a.round - b.round ||
+    new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime() ||
+    a.slot - b.slot ||
+    a.id.localeCompare(b.id)
+  )
 }
 
 /** Every match generated for a tournament, oldest first — walks
@@ -72,7 +86,21 @@ export async function listAllTournamentMatches(
     items.push(...data.items)
     cursor = data.next_cursor
   } while (cursor)
-  return items
+  return items.sort(compareTournamentMatches)
+}
+
+/** Round, then start time, then bracket slot, then id, so equal times keep
+ *  the same order on every load. */
+export function compareTournamentMatches(
+  a: TournamentMatchSummary,
+  b: TournamentMatchSummary,
+): number {
+  return (
+    a.round - b.round ||
+    new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime() ||
+    a.slot - b.slot ||
+    a.id.localeCompare(b.id)
+  )
 }
 
 /** Group a tournament's matches by round, in round order — the shared shape
@@ -81,7 +109,7 @@ export function groupMatchesByRound(
   matches: TournamentMatchSummary[],
 ): [number, TournamentMatchSummary[]][] {
   const byRound = new Map<number, TournamentMatchSummary[]>()
-  for (const m of matches) {
+  for (const m of [...matches].sort(compareTournamentMatches)) {
     const list = byRound.get(m.round) ?? []
     list.push(m)
     byRound.set(m.round, list)

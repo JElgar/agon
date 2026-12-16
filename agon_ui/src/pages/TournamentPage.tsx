@@ -1277,7 +1277,18 @@ function StandingsTable({
         <tbody>
           {rows
             .slice()
-            .sort((a, b) => b.points - a.points)
+            .sort(
+              (a, b) =>
+                b.points - a.points ||
+                b.won - a.won ||
+                a.played - b.played ||
+                (entrants.get(a.entrant_id)?.name ?? a.entrant_id)
+                  .toLowerCase()
+                  .localeCompare(
+                    (entrants.get(b.entrant_id)?.name ?? b.entrant_id).toLowerCase(),
+                  ) ||
+                a.entrant_id.localeCompare(b.entrant_id),
+            )
             .map((row) => {
               const entrant = entrants.get(row.entrant_id);
               const name = entrant?.name ?? row.entrant_id;

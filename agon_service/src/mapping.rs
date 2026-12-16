@@ -1002,7 +1002,10 @@ pub fn tournament_match_summary_from_record(rec: &MatchRecord) -> TournamentMatc
         slot: round_info.slot,
         starts_at: parse_ts(&rec.starts_at),
         status: match_status_from_str(&rec.status),
-        sides: side_records.into_iter().map(match_side_from_record).collect(),
+        sides: side_records
+            .into_iter()
+            .map(match_side_from_record)
+            .collect(),
         confirmed_score: rec
             .confirmed_score
             .as_ref()

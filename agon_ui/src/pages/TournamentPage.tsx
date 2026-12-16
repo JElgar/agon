@@ -102,8 +102,9 @@ export function TournamentPage() {
   // Finishing a round lands back here on the rounds tab (`?tab=rounds`), with
   // the next round ready to start.
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<TournamentTab>(
-    searchParams.get("tab") === "rounds" ? "rounds" : "teams",
+  // `null` until a tab is picked, which opens on the first tab.
+  const [tab, setTab] = useState<TournamentTab | null>(
+    searchParams.get("tab") === "rounds" ? "rounds" : null,
   );
   // `?addRound=1` opens the Add round sheet, as finishing a round does.
   const afterScoring = searchParams.get("addRound") === "1";
@@ -255,7 +256,7 @@ export function TournamentPage() {
   // for a rotating tournament, otherwise each team (or squad) with its
   // roster. The last tab is the league table, the bracket, or the wins
   // table, with the tournament's stats under it.
-  const tabs: { id: TournamentTab; label: string }[] = isRotating
+  const orderedTabs: { id: TournamentTab; label: string }[] = isRotating
     ? [
         { id: "players", label: "Players" },
         { id: "rounds", label: "Rounds" },
@@ -269,7 +270,11 @@ export function TournamentPage() {
           label: tournament.format === "knockout" ? "Bracket" : "Table",
         },
       ];
-  const activeTab = tabs.some((x) => x.id === tab) ? tab : tabs[0].id;
+  // A finished tournament is about its result: the table (or bracket) comes
+  // first and is the tab it opens on, with the people last.
+  const tabs =
+    tournament.status === "completed" ? [...orderedTabs].reverse() : orderedTabs;
+  const activeTab = tabs.find((x) => x.id === tab)?.id ?? tabs[0].id;
 
   return (
     <div

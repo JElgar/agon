@@ -54,20 +54,9 @@ export async function listAllTournamentEntries(tournamentId: string): Promise<To
     items.push(...data.items)
     cursor = data.next_cursor
   } while (cursor)
-  return items.sort(compareTournamentMatches)
-}
-
-/** Round, then start time, then bracket slot, then id, so equal times keep
- *  the same order on every load. */
-export function compareTournamentMatches(
-  a: TournamentMatchSummary,
-  b: TournamentMatchSummary,
-): number {
-  return (
-    a.round - b.round ||
-    new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime() ||
-    a.slot - b.slot ||
-    a.id.localeCompare(b.id)
+  return items.sort(
+    (a, b) =>
+      a.created_at.localeCompare(b.created_at) || a.entrant_id.localeCompare(b.entrant_id),
   )
 }
 

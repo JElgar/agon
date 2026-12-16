@@ -3,7 +3,9 @@ import { Plus, Users } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { CreateTeamDialog } from '@/components/agon/CreateTeamDialog'
-import { TeamCard } from '@/components/agon/TeamCard'
+import { FollowedTeams } from '@/components/agon/team/FollowedTeams'
+import { TeamInvitations } from '@/components/agon/team/TeamInvitations'
+import { TeamOverviewCard } from '@/components/agon/team/TeamOverviewCard'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 
@@ -13,10 +15,11 @@ type TeamPage = components['schemas']['TeamPage']
 const PAGE_SIZE = 20
 
 /**
- * "My teams" (`GET /users/me/teams`), cursor-paginated with a "Load more"
- * button, plus the entry point for creating a new team. Reached from the
- * sidebar (desktop) and the profile page's Account section (mobile) — see
- * `AppSidebar` / `ProfilePage`.
+ * The Teams tab: pending team invitations, "Your teams" (`GET
+ * /users/me/teams`, cursor-paginated) as cards with each team's sports, form
+ * and next match, then the teams the viewer follows. Plus the entry point
+ * for creating a team. Reached from the sidebar (desktop) and the profile
+ * page's Account section (mobile) — see `AppSidebar` / `ProfilePage`.
  */
 export function TeamsPage() {
   const list = useInfiniteQuery({
@@ -35,7 +38,7 @@ export function TeamsPage() {
   const items = (list.data?.pages ?? []).flatMap((page) => page.items)
 
   return (
-    <div className="mx-auto flex max-w-xl flex-col gap-3 md:max-w-3xl md:gap-5 lg:max-w-5xl">
+    <div className="mx-auto flex max-w-xl flex-col gap-[18px] md:max-w-3xl md:gap-6 lg:max-w-5xl">
       <div className="flex items-center justify-between gap-2">
         <h1 className="font-display text-2xl font-extrabold md:text-3xl">Teams</h1>
         <CreateTeamDialog>
@@ -46,7 +49,14 @@ export function TeamsPage() {
         </CreateTeamDialog>
       </div>
 
-      <ListBody list={list} items={items} />
+      <TeamInvitations />
+
+      <section className="flex flex-col gap-2.5">
+        <h2 className="px-1 font-display text-lg font-bold">Your teams</h2>
+        <ListBody list={list} items={items} />
+      </section>
+
+      <FollowedTeams />
     </div>
   )
 }
@@ -60,16 +70,13 @@ interface ListBodyProps {
 function ListBody({ list, items }: ListBodyProps) {
   if (list.isLoading) {
     return (
-      <div className="flex flex-col overflow-hidden rounded-2xl border bg-card md:grid md:grid-cols-2 md:gap-4 md:overflow-visible md:rounded-none md:border-0 md:bg-transparent lg:grid-cols-3">
-        {Array.from({ length: 4 }).map((_, i) => (
-          <div
-            key={i}
-            className="flex items-center gap-3.5 border-b px-4 py-3.5 last:border-b-0 md:rounded-2xl md:border md:bg-card md:px-5 md:py-4"
-          >
-            <div className="size-12 shrink-0 animate-pulse rounded-2xl bg-muted" />
+      <div className="flex flex-col gap-2.5 md:grid md:grid-cols-2 md:gap-4 lg:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, i) => (
+          <div key={i} className="flex items-center gap-3 rounded-[20px] border bg-card p-4">
+            <div className="size-[52px] shrink-0 animate-pulse rounded-2xl bg-muted" />
             <div className="flex-1 space-y-2">
               <div className="h-3.5 w-1/3 animate-pulse rounded bg-muted" />
-              <div className="h-3 w-1/4 animate-pulse rounded bg-muted" />
+              <div className="h-3 w-1/2 animate-pulse rounded bg-muted" />
             </div>
           </div>
         ))}
@@ -101,12 +108,9 @@ function ListBody({ list, items }: ListBodyProps) {
 
   return (
     <div className="flex flex-col gap-2.5">
-      {/* A single divided list on mobile; a grid of standalone cards from
-          `md:` up, matching the redesign's Card visual language (20px
-          radius, hairline border) per row instead of one long list. */}
-      <div className="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card md:grid md:grid-cols-2 md:gap-4 md:divide-y-0 md:overflow-visible md:rounded-none md:border-0 md:bg-transparent lg:grid-cols-3">
+      <div className="flex flex-col gap-2.5 md:grid md:grid-cols-2 md:gap-4 lg:grid-cols-3">
         {items.map((team) => (
-          <TeamCard key={team.id} team={team} />
+          <TeamOverviewCard key={team.id} team={team} />
         ))}
       </div>
 

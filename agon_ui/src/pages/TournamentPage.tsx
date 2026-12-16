@@ -68,7 +68,7 @@ import {
   useEntrantDisplays,
   type EntrantDisplay,
 } from "@/pages/TournamentEntriesPage";
-import { TournamentJoinBar } from "@/components/agon/TournamentJoinBar";
+import { TournamentJoinBar, hasTournamentJoinBar } from "@/components/agon/TournamentJoinBar";
 import { TournamentWhoCanJoin } from "@/components/agon/TournamentJoinSettings";
 
 type Tournament = components["schemas"]["Tournament"];
@@ -272,7 +272,13 @@ export function TournamentPage() {
   const activeTab = tabs.some((x) => x.id === tab) ? tab : tabs[0].id;
 
   return (
-    <div className="mx-auto -mb-28 flex min-h-[calc(100dvh_-_6rem)] w-full max-w-xl flex-col gap-5 md:mb-0 md:min-h-0 md:max-w-2xl">
+    <div
+      className={cn(
+        "mx-auto flex w-full max-w-xl flex-col gap-5 md:max-w-2xl",
+        hasTournamentJoinBar(tournament) &&
+          "-mb-28 min-h-[calc(100dvh_-_6rem)] md:mb-0 md:min-h-0",
+      )}
+    >
       <div className="flex items-center gap-1">
         <Button
           variant="ghost"

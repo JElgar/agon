@@ -911,6 +911,9 @@ pub struct TournamentRecord {
     /// which always auto-generates its bracket at `start`.
     #[serde(default = "default_tournament_generation")]
     pub generation: TournamentGenerationRecord,
+    /// Next zero-based round to allocate. Only used by rotating tournaments.
+    #[serde(default)]
+    pub next_round: u32,
     /// Accepted entries only. Denormalized, same pattern as
     /// `TeamRecord::follower_count`, and kept in step with the entry rows in
     /// the same transaction that writes them, never recomputed from a scan.

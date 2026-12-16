@@ -1,12 +1,11 @@
 import { useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
-import { useAppendFootballEvent } from '@/hooks/useLiveScore'
 import { useMatchScore } from '@/hooks/useMatchScore'
 import { PendingInvitesNudge } from '@/components/agon/PendingInvitesNudge'
 import {
@@ -92,31 +91,11 @@ export function LiveScoringSetupPage() {
     })
   }
 
-  // Whether the match's live clock has already started (a KickOff period
-  // marker already recorded) — determines whether "Start scoring" needs to
-  // record one, and whether the button reads "Start" vs "Continue".
+  // Setting up scoring doesn't start the clock: kick-off is the first tap on
+  // the live scoring screen, so people can open it ahead of time.
   const scoreQuery = useMatchScore(matchId)
   const liveState = footballScoreFrom(scoreQuery.data)
   const alreadyKickedOff = !!liveState && !!periodTime(liveState, 'kick_off')
-  const appendEvent = useAppendFootballEvent(matchId ?? '')
-
-  const start = useMutation({
-    mutationFn: async () => {
-      if (!matchId) return
-      // The live clock starts now, once — recorded as a real event so every
-      // viewer (not just this device) can compute the same running minute.
-      // Appending it is also what flips the match from `scheduled` to
-      // `in_progress` server-side (see `append_live_events`), which is what
-      // makes the live score visible on other viewers' feed/detail screens —
-      // no separate status PATCH needed here.
-      if (!alreadyKickedOff) {
-        await appendEvent.mutateAsync({ kind: 'Period', period: 'kick_off' })
-      }
-    },
-    onSuccess: () => {
-      navigate(`/matches/${matchId}/live`, { replace: true })
-    },
-  })
 
   if (query.isLoading) {
     return (
@@ -190,18 +169,8 @@ export function LiveScoringSetupPage() {
 
       <PendingInvitesNudge match={match} />
 
-      {start.isError && (
-        <p className="text-center text-xs text-destructive">
-          {(start.error as Error).message}
-        </p>
-      )}
-
-      <Button size="lg" disabled={start.isPending} onClick={() => start.mutate()}>
-        {start.isPending
-          ? 'Starting…'
-          : alreadyKickedOff
-            ? 'Continue scoring'
-            : 'Start scoring'}
+      <Button size="lg" onClick={() => navigate(`/matches/${matchId}/live`, { replace: true })}>
+        {alreadyKickedOff ? 'Continue scoring' : 'Start scoring'}
       </Button>
     </div>
   )

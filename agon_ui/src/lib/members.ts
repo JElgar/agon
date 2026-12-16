@@ -538,3 +538,21 @@ export function playerId(player: MatchPlayer): string {
 export function pendingInvitees(match: Match): MatchPlayer[] {
   return match.players.filter((p) => p.member.invitation?.status === 'pending')
 }
+
+/** Native share sheet titled `title`, else copy the link (else show it to copy by hand). */
+export async function shareLink(url: string, title: string): Promise<void> {
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, url })
+      return
+    } catch {
+      // Dismissed or failed; fall through to copying.
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url)
+    showCopiedNotice()
+  } catch {
+    window.prompt('Copy this link:', url)
+  }
+}

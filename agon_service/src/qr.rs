@@ -1,19 +1,5 @@
-//! Renders the device-pairing QR code the Garmin watch app displays (see
-//! `docs/garmin-live-scoring.md` and `agon_services_core::dao::device_pairing`) —
-//! purely a rendering function, no database access at all: it doesn't even
-//! know or care whether `code` is a real pairing code, only that the caller
-//! wants a QR of some URL built from it. The pairing record only ever gets
-//! created once someone actually visits that URL and confirms (see
-//! `confirm_device_pairing` in `api/devices.rs`) — this endpoint runs before
-//! any of that exists.
-//!
-//! A plain (non-OpenAPI) poem route, not a typed `#[oai(...)]` endpoint —
-//! same reasoning as `share.rs`: PNG bytes with a `Content-Type: image/png`
-//! header don't fit poem-openapi's JSON-oriented `ApiResponse` machinery
-//! (its `Binary`/`Attachment` payload types are hardcoded to
-//! `application/octet-stream`), and the watch's
-//! `Communications.makeImageRequest` needs a real image content type to
-//! decode this as one.
+//! Render the pairing URL before a pairing record exists. Confirmation creates the record.
+//! Use a plain Poem route because the watch requires an explicit `image/png` response.
 
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder, Luma};
@@ -24,11 +10,7 @@ use qrcode::QrCode;
 
 use crate::share::UiBaseUrl;
 
-/// Real codes are always exactly 6 characters (see `new_pairing_code` on
-/// the watch side, Monkey C) — this doesn't validate that shape at all
-/// (this handler has no way to know what a "real" code even looks like),
-/// just caps the input length generously so a wildly oversized query
-/// string can't be handed straight to the QR encoder.
+/// Bound encoder input without validating the pairing code.
 const MAX_CODE_LEN: usize = 64;
 
 #[handler]
@@ -52,10 +34,6 @@ pub fn render_pairing_qr(
     }
 }
 
-/// Encode `data` as a QR code and render it to PNG bytes. `None` on any
-/// encoding failure (an oversized/invalid payload for a QR code — not
-/// expected in practice given `MAX_CODE_LEN`, but this is the one place
-/// that would ever see it).
 fn render_qr_png(data: &str) -> Option<Vec<u8>> {
     let qr = QrCode::new(data.as_bytes()).ok()?;
     // 4x4 pixels per module — still generously legible to a phone camera at

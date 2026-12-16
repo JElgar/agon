@@ -7,9 +7,9 @@ use crate::mapping::{
 };
 use crate::match_rules::MAX_SCHEDULED_START_IN_PAST;
 use crate::models::{
-    CreateTournamentInput, Tournament, TournamentEntryAudience, TournamentFormat,
-    TournamentGenerationInput, TournamentMatchPage, TournamentSeeding, TournamentStandings,
-    TournamentStandingsRow,
+    CreateTournamentInput, SetTournamentMaxEntriesInput, Tournament, TournamentEntryAudience,
+    TournamentFormat, TournamentGenerationInput, TournamentMatchPage, TournamentSeeding,
+    TournamentStandings, TournamentStandingsRow,
 };
 use crate::pagination::page_limit;
 use crate::permissions::{caller_is_tournament_admin, caller_tournament_authority_role};
@@ -74,6 +74,38 @@ enum CancelTournamentResponse {
     ValidationError(PlainText<String>),
 
     /// The caller isn't the tournament's owner/admin.
+    #[oai(status = 403)]
+    Forbidden(PlainText<String>),
+
+    #[oai(status = 404)]
+    NotFound(PlainText<String>),
+}
+
+#[derive(ApiResponse)]
+enum EndTournamentResponse {
+    #[oai(status = 200)]
+    Tournament(Json<Tournament>),
+
+    /// The tournament isn't a rotating one in progress.
+    #[oai(status = 400)]
+    ValidationError(PlainText<String>),
+
+    /// The caller isn't the tournament's owner/admin.
+    #[oai(status = 403)]
+    Forbidden(PlainText<String>),
+
+    #[oai(status = 404)]
+    NotFound(PlainText<String>),
+}
+
+#[derive(ApiResponse)]
+enum SetTournamentMaxResponse {
+    #[oai(status = 200)]
+    Tournament(Json<Tournament>),
+
+    #[oai(status = 400)]
+    ValidationError(PlainText<String>),
+
     #[oai(status = 403)]
     Forbidden(PlainText<String>),
 
@@ -288,7 +320,13 @@ impl TournamentsApi {
             team_formation,
             squad_size: input.squad_size,
             min_teams: input.min_teams,
-            max_teams: input.max_teams,
+            // For a teamless tournament `max_teams` would cap players, not
+            // squads, so it is only kept when entries are teams.
+            max_teams: if entry_audience == dao::records::TournamentEntryAudienceRecord::Teams {
+                input.max_teams
+            } else {
+                None
+            },
             location: input.location.as_ref().map(location_to_record),
             frequency: input.frequency.unwrap_or_else(|| "weekly".to_string()),
             weekday: input.weekday.unwrap_or(starts_at_weekday),
@@ -304,6 +342,7 @@ impl TournamentsApi {
                 TournamentSeeding::Manual => dao::records::TournamentSeedingRecord::Manual,
             },
             generation,
+            next_round: 0,
             entry_count: 0,
             authority: std::collections::HashMap::from([(
                 uid,
@@ -580,6 +619,59 @@ impl TournamentsApi {
         )))
     }
 
+    /// Change how many entries the tournament takes, or remove the cap with
+    /// `null`. Organiser-only; can't go below the entries already in.
+    #[oai(path = "/tournaments/:tournament_id/max-entries", method = "put")]
+    async fn set_tournament_max_entries(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(jwt_data): AuthSchema,
+        Path(tournament_id): Path<String>,
+        input: Json<SetTournamentMaxEntriesInput>,
+    ) -> Result<SetTournamentMaxResponse> {
+        let uid = require_uid(dao, &jwt_data).await?;
+        let Some(tournament) = dao
+            .get_tournament(&tournament_id)
+            .await
+            .map_err(dao_internal)?
+        else {
+            return Ok(SetTournamentMaxResponse::NotFound(PlainText(
+                "tournament not found".into(),
+            )));
+        };
+        if !caller_is_tournament_admin(&tournament, &uid) {
+            return Ok(SetTournamentMaxResponse::Forbidden(PlainText(
+                "only the tournament's owner or an admin can change the maximum".into(),
+            )));
+        }
+        if !matches!(tournament.status.as_str(), "open" | "in_progress") {
+            return Ok(SetTournamentMaxResponse::ValidationError(PlainText(
+                format!("tournament is already `{}`", tournament.status),
+            )));
+        }
+        if let Some(max) = input.max_entries
+            && (max < tournament.min_teams || (max as u64) < tournament.entry_count)
+        {
+            return Ok(SetTournamentMaxResponse::ValidationError(PlainText(
+                format!(
+                    "the maximum can't be below the minimum ({}) or the {} entries already in",
+                    tournament.min_teams, tournament.entry_count
+                ),
+            )));
+        }
+        dao.set_tournament_max_teams(&tournament_id, input.max_entries)
+            .await
+            .map_err(dao_internal)?;
+        let tournament = dao
+            .get_tournament(&tournament_id)
+            .await
+            .map_err(dao_internal)?
+            .unwrap_or(tournament);
+        Ok(SetTournamentMaxResponse::Tournament(Json(
+            tournament_from_record(&tournament),
+        )))
+    }
+
     /// Cancel a tournament (organiser-only). Doesn't touch any already-generated
     /// matches — same posture as cancelling a series' remaining occurrences
     /// without retracting the ones already created.
@@ -624,6 +716,55 @@ impl TournamentsApi {
             tournament_from_record(&tournament),
         )))
     }
+
+    /// End a rotating tournament (organiser-only): no more rounds can be
+    /// added and the table is final. Fixture tournaments finish on their own
+    /// when their last match does.
+    #[oai(path = "/tournaments/:tournament_id/end", method = "post")]
+    async fn end_tournament(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(jwt_data): AuthSchema,
+        Path(tournament_id): Path<String>,
+    ) -> Result<EndTournamentResponse> {
+        info!("Ending tournament {tournament_id}");
+        let uid = require_uid(dao, &jwt_data).await?;
+
+        let Some(tournament) = dao
+            .get_tournament(&tournament_id)
+            .await
+            .map_err(dao_internal)?
+        else {
+            return Ok(EndTournamentResponse::NotFound(PlainText(
+                "tournament not found".into(),
+            )));
+        };
+        if !caller_is_tournament_admin(&tournament, &uid) {
+            return Ok(EndTournamentResponse::Forbidden(PlainText(
+                "only the tournament's owner or an admin can end it".into(),
+            )));
+        }
+        if !matches!(
+            tournament.format,
+            dao::records::TournamentFormatRecord::Rotating
+        ) || tournament.status != "in_progress"
+        {
+            return Ok(EndTournamentResponse::ValidationError(PlainText(
+                "only a rotating tournament that is in progress can be ended".into(),
+            )));
+        }
+        dao.set_tournament_status(&tournament_id, "in_progress", "completed")
+            .await
+            .map_err(dao_internal)?;
+        let tournament = dao
+            .get_tournament(&tournament_id)
+            .await
+            .map_err(dao_internal)?
+            .unwrap_or(tournament);
+        Ok(EndTournamentResponse::Tournament(Json(
+            tournament_from_record(&tournament),
+        )))
+    }
 }
 
 /// Creates a rotating tournament: no entries and no generated fixtures. It
@@ -654,9 +795,9 @@ async fn create_rotating_tournament(
             "a rotating tournament is between players, so entry_audience must be `players`",
         );
     }
-    if input.team_formation.is_some() || input.squad_size.is_some() || input.generation.is_some() {
+    if input.team_formation.is_some() || input.generation.is_some() {
         return invalid(
-            "team_formation, squad_size and generation don't apply to a rotating tournament: it has no squads or fixtures",
+            "team_formation and generation don't apply to a rotating tournament: it has no squads or fixtures",
         );
     }
     let Ok(timezone) = input.timezone.parse::<chrono_tz::Tz>() else {
@@ -678,6 +819,9 @@ async fn create_rotating_tournament(
             "a rotating tournament's maximum must be at least 2 players".to_string(),
         )));
     }
+    if input.squad_size == Some(0) {
+        return invalid("a rotating tournament's players per side must be at least 1");
+    }
     let open_join = match tournament_open_join_to_record(
         dao::records::TournamentEntryAudienceRecord::Players,
         input.open_join.as_ref(),
@@ -696,7 +840,7 @@ async fn create_rotating_tournament(
         status: "open".to_string(),
         entry_audience: dao::records::TournamentEntryAudienceRecord::Players,
         team_formation: None,
-        squad_size: None,
+        squad_size: input.squad_size,
         min_teams: 2,
         max_teams: input.max_teams,
         location: input.location.as_ref().map(location_to_record),
@@ -711,6 +855,7 @@ async fn create_rotating_tournament(
         points_loss: 0,
         seeding: dao::records::TournamentSeedingRecord::Random,
         generation: dao::records::TournamentGenerationRecord::Manual,
+        next_round: 0,
         entry_count: 0,
         authority: std::collections::HashMap::from([(uid, dao::records::MatchPlayerRole::Owner)]),
         squad_labels: std::collections::HashMap::new(),

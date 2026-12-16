@@ -1,21 +1,6 @@
-//! JWT verification for the API.
-//!
-//! Tokens are signed **asymmetrically** (ES256/RS256) and verified against a set
-//! of trusted public keys — never a shared secret. Two trust sources are
-//! combined:
-//!
-//! 1. **Supabase JWKS** (production): real user tokens are signed by Supabase's
-//!    rotating asymmetric keys, published at
-//!    `https://<project>.supabase.co/auth/v1/.well-known/jwks.json`. Set via
-//!    `SUPABASE_JWKS_URL`. Fetched lazily and cached; on an unknown `kid` we
-//!    refetch once (key rotation) before rejecting.
-//! 2. **Static JWKS** (tests / local): a JSON JWK Set in `AGON_STATIC_JWKS`
-//!    holding the public half of the dedicated test keypair. The integration
-//!    tests and the `generate-token` CLI sign with the matching private key
-//!    (`AGON_TEST_JWT_PRIVATE_KEY`), so this is the asymmetric equivalent of the
-//!    old shared `JWT_SECRET` — an isolated, test-only trust anchor.
-//!
-//! A token verifies if *either* source has a key whose `kid` matches its header.
+//! Verify ES256 and RS256 tokens against configured static keys and cached Supabase keys.
+//! An unknown key ID triggers one refresh to handle rotation. Verification also requires
+//! a valid signature, expiry, audience and subject.
 
 use std::sync::{Arc, RwLock};
 
@@ -26,20 +11,9 @@ use jsonwebtoken::{
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-/// Claims we read off a verified token. `sub` is the identity-provider subject
-/// (mapped to an internal user id downstream); `email` is the trusted email
-/// source for signup (never taken from request bodies).
-///
-/// `device_scope` is `None` for every real login (Supabase or the static test
-/// key) — it only exists on a token `DeviceTokenSigner` mints for a paired
-/// device, restricting what that credential can do (see
-/// `access::check_scope`, `require_uid`/`require_uid_scoped`). Deliberately
-/// not the generic OAuth `scope` claim name/shape (a space-separated list) —
-/// this is a single, Agon-specific restriction, not a set of grants, and a
-/// distinct name sidesteps any chance of colliding with a real IdP token
-/// that happens to carry its own `scope` claim. `#[serde(default)]` so a
-/// real login token (which never has this field at all) still deserializes
-/// as `None` rather than failing to parse.
+/// Map the verified subject to an internal user ID. Signup trusts the token email only.
+/// Paired devices carry a single `device_scope` restriction. The separate name avoids
+/// collisions with OAuth scopes issued by the identity provider.
 #[derive(Debug, Deserialize, Serialize)]
 pub struct JwtClaims {
     pub sub: String,
@@ -52,18 +26,10 @@ pub struct JwtClaims {
     pub device_scope: Option<String>,
 }
 
-/// The one scope a paired device's token ever carries today — narrows it to
-/// exactly the live-scoring endpoints a watch needs (see
-/// `access::check_scope` and its call sites). Not an extensible set of
-/// grants (yet): a single restriction, matching the one thing device
-/// pairing exists for so far.
+/// Paired watches may call only endpoints that opt into live scoring.
 pub const SCOPE_LIVE_SCORING: &str = "live_scoring";
 
-/// Best-effort, **unverified** read of a bearer token's `sub` claim, for
-/// request-log correlation only — never for authorization decisions, which
-/// stay on `JwtVerifier::verify`. Lets the request-logging middleware tag
-/// each log line with the caller without re-verifying (or hitting the JWKS)
-/// on every single request just to log.
+/// Unverified subject for log correlation only. Never use it for authorization.
 pub fn unverified_sub(bearer_token: &str) -> Option<String> {
     use base64::Engine as _;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -80,8 +46,7 @@ pub fn unverified_sub(bearer_token: &str) -> Option<String> {
         .map(|p| p.sub)
 }
 
-/// Verifies bearer tokens against the trusted key sources. Cheap to clone
-/// (shares one inner instance); inject once via `.data(..)`.
+/// Clones share the remote key cache.
 #[derive(Clone)]
 pub struct JwtVerifier {
     inner: Arc<Inner>,
@@ -91,7 +56,7 @@ struct Inner {
     http: reqwest::Client,
     /// Supabase JWKS endpoint, if configured (production real-user tokens).
     jwks_url: Option<String>,
-    /// Statically-trusted keys (the test keypair's public half). Always trusted.
+    /// Always-trusted device and test keys.
     static_keys: Vec<Jwk>,
     /// Cache of the last-fetched remote JWKS. Refetched on an unknown `kid`.
     remote_cache: RwLock<Vec<Jwk>>,
@@ -107,20 +72,9 @@ struct Inner {
 pub struct AuthError(pub String);
 
 impl JwtVerifier {
-    /// Build from the environment:
-    /// - `SUPABASE_JWKS_URL` — optional Supabase JWKS endpoint.
-    /// - `AGON_STATIC_JWKS` — optional JSON JWK Set of always-trusted keys.
-    /// - `AGON_DEVICE_JWKS` — optional JSON JWK Set trusting the device-pairing
-    ///   signing key (see `DeviceTokenSigner`). Kept separate from
-    ///   `AGON_STATIC_JWKS` (documented as test/local-only) since this one is
-    ///   meant to be set in every real deployment that wants device pairing
-    ///   (Garmin, ...) to work — merged into the same always-trusted set, so
-    ///   verification itself needs no special-casing.
-    /// - `AGON_JWT_AUDIENCE` — expected `aud` claim (default `authenticated`).
-    ///
-    /// Every key source is optional so a deployment can run with only Supabase
-    /// (no test/device key), but at least one must be present or every token
-    /// is rejected — we warn loudly in that case.
+    /// Configure rotating keys with `SUPABASE_JWKS_URL`, device keys with `AGON_DEVICE_JWKS`
+    /// and local test keys with `AGON_STATIC_JWKS`. Without a trusted key, all tokens fail.
+    /// The expected `AGON_JWT_AUDIENCE` defaults to `authenticated`.
     pub fn from_env() -> Self {
         let jwks_url = std::env::var("SUPABASE_JWKS_URL")
             .ok()
@@ -151,8 +105,6 @@ impl JwtVerifier {
         }
     }
 
-    /// Verify a bearer token and return its claims, or an error if no trusted key
-    /// matches / the signature or claims are invalid.
     pub async fn verify(&self, token: &str) -> Result<JwtClaims, AuthError> {
         let header =
             decode_header(token).map_err(|e| AuthError(format!("bad token header: {e}")))?;
@@ -245,9 +197,7 @@ fn find_by_kid(keys: &[Jwk], kid: &str) -> Option<Jwk> {
         .cloned()
 }
 
-/// Load a JSON JWK Set from an env var, tolerating it being unset/empty (an
-/// empty `Vec`) and logging (not failing) a malformed value — same "opt-in,
-/// never fatal" treatment `AGON_STATIC_JWKS` has always had.
+/// Ignore missing or empty key sets and log malformed ones.
 fn load_jwk_set_env(var: &str) -> Vec<Jwk> {
     match std::env::var(var) {
         Ok(raw) if !raw.is_empty() => match serde_json::from_str::<JwkSet>(&raw) {
@@ -261,22 +211,8 @@ fn load_jwk_set_env(var: &str) -> Vec<Jwk> {
     }
 }
 
-/// Mints device-credential JWTs during pairing (`POST /devices/pair` — see
-/// `agon_services_core::dao::device_pairing`). A dedicated signing key, not the
-/// Supabase-issued kind: the device never authenticates with Supabase at
-/// all, so this is the sole source of trust for its long-lived token. Its
-/// public half must be trusted by every `JwtVerifier` in the deployment via
-/// `AGON_DEVICE_JWKS`, or a token minted here would verify nowhere.
-///
-/// **Known v1 limitation**: a minted token is a full, undifferentiated
-/// account credential — `JwtClaims` carries no scope/device marker, so
-/// `require_uid` (and everything built on it) treats a paired device
-/// exactly like a normal login. A lost/compromised watch can therefore do
-/// anything the account owner can, not just append live-scoring events, and
-/// there's no revocation endpoint yet (deleting the device's `AUTH#<sub>`
-/// guard item by hand is the only way to cut it off). Scoping this
-/// properly — a `scope` claim plus a check in every sensitive handler — is
-/// tracked as follow-up work; see `docs/garmin-live-scoring.md`.
+/// Mint live-scoring tokens for paired devices. Every verifier needs the matching
+/// public key in `AGON_DEVICE_JWKS`. Device access is restricted by `access::check_scope`.
 #[derive(Clone)]
 pub struct DeviceTokenSigner {
     private_key_pem: String,
@@ -284,19 +220,13 @@ pub struct DeviceTokenSigner {
     audience: String,
 }
 
-/// How long a minted device token is valid. Long — there's no refresh flow
-/// yet, and a watch has no practical way to re-pair itself unattended, so
-/// the token needs to comfortably outlive a season rather than expire
-/// underfoot mid-match.
+/// Watches cannot refresh tokens unattended, so the lifetime covers a season.
 pub const DEVICE_TOKEN_TTL: chrono::Duration = chrono::Duration::days(365);
 
 impl DeviceTokenSigner {
-    /// Reads `AGON_DEVICE_JWT_PRIVATE_KEY` (PEM, ES256 — matching the public
-    /// key trusted via `AGON_DEVICE_JWKS`) and `AGON_DEVICE_JWT_KID` (default
-    /// `agon-device`); `AGON_JWT_AUDIENCE` is shared with `JwtVerifier`.
-    /// Returns `None` when the private key isn't set — device pairing is
-    /// simply unavailable on this deployment, not a startup failure (same
-    /// "absent means the feature is off" pattern as `assets::CloudFrontSigner`).
+    /// Pairing requires a PEM-encoded ES256 `AGON_DEVICE_JWT_PRIVATE_KEY`.
+    /// The key ID defaults to `agon-device` unless `AGON_DEVICE_JWT_KID` is set.
+    /// The signer and verifier share `AGON_JWT_AUDIENCE`.
     pub fn from_env() -> Option<Self> {
         let private_key_pem = std::env::var("AGON_DEVICE_JWT_PRIVATE_KEY")
             .ok()
@@ -312,9 +242,7 @@ impl DeviceTokenSigner {
         })
     }
 
-    /// Mint a device token for `sub` (the device's own reserved auth
-    /// identity — see `DevicePairingRecord::device_sub`), valid for
-    /// [`DEVICE_TOKEN_TTL`].
+    /// Use the device’s reserved auth subject.
     pub fn mint(&self, sub: &str) -> Result<String, AuthError> {
         let claims = JwtClaims {
             sub: sub.to_string(),

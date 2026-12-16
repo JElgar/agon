@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Shuffle } from "lucide-react";
@@ -42,9 +42,42 @@ type RoundChoice = "a" | "b" | "out";
 const LIGHTS_COLOUR = SIDE_COLOURS.find((c) => c.label === "Whites")!.hex;
 const DARKS_COLOUR = SIDE_COLOURS.find((c) => c.label === "Blacks")!.hex;
 
+/** A prefilled value with an Edit button that opens its editor in place. */
+function SummaryRow({
+  label,
+  summary,
+  editing,
+  onEdit,
+  children,
+}: {
+  label: string;
+  summary: ReactNode;
+  editing: boolean;
+  onEdit: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border bg-card py-1 pl-3.5 pr-2">
+      <div className="flex min-h-11 items-center gap-3">
+        <span className="w-14 shrink-0 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          {label}
+        </span>
+        <span className="min-w-0 flex-1 truncate">{summary}</span>
+        <Button type="button" size="sm" variant="secondary" onClick={onEdit}>
+          {editing ? "Done" : "Edit"}
+        </Button>
+      </div>
+      {editing && (
+        <div className="flex flex-col gap-2 pb-2 pr-1">{children}</div>
+      )}
+    </div>
+  );
+}
+
 /**
- * Adds a round to a rotating tournament, in two steps: when it starts and
- * what the sides are called, then who plays on which side. Each round is a
+ * Adds a round to a rotating tournament, on one page: when it starts and
+ * what the sides are called (prefilled, each with an Edit button), then who
+ * plays on which side. Each round is a
  * match (`POST /matches` with `tournament_id`) with two ad-hoc sides; the
  * tournament's entries are the pool, each put on a side or left out so
  * people can sit a round out. The sides start from the last round's names,
@@ -238,8 +271,8 @@ export function AddRoundSheet({
     );
     setAutoOpen(true);
   };
-  const [step, setStep] = useState<1 | 2>(1);
-  const [editingTime, setEditingTime] = useState(false);
+  // Which of the prefilled rows (the start time, or both sides' names and colours) is open for editing.
+  const [editing, setEditing] = useState<"time" | "sides" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const wins = new Map(standings.map((r) => [r.entrant_id, r.won]));
   const timeError =
@@ -418,74 +451,73 @@ export function AddRoundSheet({
           side="bottom"
           className="mx-auto flex max-h-[92vh] w-full max-w-xl flex-col gap-4 overflow-y-auto rounded-t-[20px] bg-background p-4"
         >
-          <div className="flex gap-1.5" aria-hidden>
-            <span className="h-1 flex-1 rounded-full bg-primary" />
-            <span
-              className={cn(
-                "h-1 flex-1 rounded-full",
-                step === 2 ? "bg-primary" : "bg-edge",
-              )}
-            />
-          </div>
           <SheetHeader className="space-y-1 p-0 pr-8 text-left">
             <SheetTitle className="font-display text-xl font-extrabold">
-              {step === 1 ? `Round ${roundCount + 1}` : "Pick sides"}
+              {`Round ${roundCount + 1}`}
             </SheetTitle>
             <SheetDescription>
-              {step === 1
-                ? `${pool.length} in the pool · ${tournament.name}`
-                : `${sideA || "Side A"} vs ${sideB || "Side B"} · ${pool.length} in the pool`}
+              {pool.length} in the pool · {tournament.name}
             </SheetDescription>
           </SheetHeader>
 
-          {step === 1 && (
-            <>
-              {afterScoring && (
-                <p className="rounded-[14px] border bg-primary/5 p-3 text-sm">
-                  The last round is saved. Set up the next one while everyone is
-                  still here.
-                </p>
-              )}
-              <div className="flex flex-col gap-2">
-                <Label>Starts</Label>
-                {editingTime ? (
-                  <DateTimePicker value={startsAt} onChange={setStartsAt} />
-                ) : (
-                  <div className="flex min-h-12 items-center gap-3 rounded-xl border bg-card py-1 pl-3.5 pr-2">
-                    <span className="flex-1 text-[15px] font-bold">
-                      {new Date(startsAt) <= new Date(Date.now() + 60_000)
-                        ? "Now · "
-                        : ""}
-                      {new Date(startsAt).toLocaleTimeString([], {
-                        hour: "numeric",
-                        minute: "2-digit",
-                      })}
-                    </span>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setEditingTime(true)}
-                    >
-                      Edit
-                    </Button>
-                  </div>
-                )}
-                {timeError && (
-                  <p className="text-xs text-destructive">{timeError}</p>
-                )}
-              </div>
+          {afterScoring && (
+            <p className="rounded-[14px] border bg-primary/5 p-3 text-sm">
+              The last round is saved. Set up the next one while everyone is
+              still here.
+            </p>
+          )}
+
+          <div className="flex flex-col gap-2">
+            <SummaryRow
+              label="Starts"
+              editing={editing === "time"}
+              onEdit={() => setEditing(editing === "time" ? null : "time")}
+              summary={
+                <span className="text-[15px] font-bold">
+                  {new Date(startsAt) <= new Date(Date.now() + 60_000)
+                    ? "Now · "
+                    : ""}
+                  {new Date(startsAt).toLocaleTimeString([], {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  })}
+                </span>
+              }
+            >
+              <DateTimePicker value={startsAt} onChange={setStartsAt} />
+            </SummaryRow>
+            {timeError && (
+              <p className="text-xs text-destructive">{timeError}</p>
+            )}
+            <SummaryRow
+              label="Sides"
+              editing={editing === "sides"}
+              onEdit={() => setEditing(editing === "sides" ? null : "sides")}
+              summary={
+                <span className="flex min-w-0 items-center gap-2 text-[15px] font-bold">
+                  <span
+                    className="size-3 shrink-0 rounded-full border border-black/10"
+                    style={{ background: colourOf(sideA, 0) }}
+                  />
+                  <span className="truncate">{sideA || "Side A"}</span>
+                  <span className="text-xs font-medium text-muted-foreground">
+                    vs
+                  </span>
+                  <span
+                    className="size-3 shrink-0 rounded-full border border-black/10"
+                    style={{ background: colourOf(sideB, 1) }}
+                  />
+                  <span className="truncate">{sideB || "Side B"}</span>
+                </span>
+              }
+            >
               {([0, 1] as const).map((index) => {
                 const name = index === 0 ? sideA : sideB;
                 const label = index === 0 ? "Side A" : "Side B";
                 return (
-                  <div
-                    key={index}
-                    className="flex flex-col gap-2 rounded-[14px] border bg-card p-3"
-                  >
-                    <Label htmlFor={`round-side-${index}`}>{label}</Label>
+                  <div key={index} className="flex flex-col gap-2">
                     <Input
-                      id={`round-side-${index}`}
+                      aria-label={`${label} name`}
                       value={name}
                       onChange={(e) =>
                         (index === 0 ? setSideA : setSideB)(e.target.value)
@@ -501,198 +533,178 @@ export function AddRoundSheet({
                   </div>
                 );
               })}
-              <div className="flex gap-2 pt-1">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-12"
-                  onClick={() => onOpenChange(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="button"
-                  className="h-12 flex-1"
-                  disabled={!canSave}
-                  onClick={() => setStep(2)}
-                >
-                  Next: pick sides
-                </Button>
-              </div>
-            </>
-          )}
+            </SummaryRow>
+          </div>
 
-          {step === 2 && (
-            <>
-              <div className="flex flex-col gap-2">
-                <Label>Players per side</Label>
-                <div
-                  role="group"
-                  aria-label="Players per side"
-                  className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1"
-                >
-                  {([true, false] as const).map((value) => (
-                    <button
-                      key={String(value)}
-                      type="button"
-                      aria-pressed={everyone === value}
-                      onClick={() => setEveryoneEdit(value)}
-                      className={cn(
-                        "h-10 rounded-[9px] text-sm font-semibold text-muted-foreground",
-                        everyone === value &&
-                          "bg-card font-bold text-foreground shadow-sm",
-                      )}
-                    >
-                      {value ? "Everyone plays" : "Set a size"}
-                    </button>
-                  ))}
-                </div>
-                {!everyone && (
-                  <div className="flex items-center gap-3">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      className="size-11"
-                      aria-label="Fewer players per side"
-                      onClick={() => stepper(-1)}
-                    >
-                      −
-                    </Button>
-                    <span className="min-w-7 text-center font-display text-2xl font-extrabold">
-                      {sizeValue}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      className="size-11"
-                      aria-label="More players per side"
-                      onClick={() => stepper(1)}
-                    >
-                      +
-                    </Button>
-                    <span className="flex-1 text-xs text-muted-foreground">
-                      Extra players sit out, those who have played most first.
-                    </span>
-                  </div>
-                )}
+          <>
+            <div className="flex flex-col gap-2">
+              <Label>Players per side</Label>
+              <div
+                role="group"
+                aria-label="Players per side"
+                className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1"
+              >
+                {([true, false] as const).map((value) => (
+                  <button
+                    key={String(value)}
+                    type="button"
+                    aria-pressed={everyone === value}
+                    onClick={() => setEveryoneEdit(value)}
+                    className={cn(
+                      "h-10 rounded-[9px] text-sm font-semibold text-muted-foreground",
+                      everyone === value &&
+                        "bg-card font-bold text-foreground shadow-sm",
+                    )}
+                  >
+                    {value ? "Everyone plays" : "Set a size"}
+                  </button>
+                ))}
               </div>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-11 flex-1"
-                  disabled={pool.length < 2 || !playedReady}
-                  onClick={dealRandomly}
-                >
-                  <Shuffle className="size-4" /> Shuffle
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-11 flex-1 border-2 border-primary bg-primary/5 font-bold"
-                  disabled={pool.length < 2 || !playedReady}
-                  onClick={startAutoPick}
-                >
-                  Auto balanced
-                </Button>
-              </div>
-              {unscoredRostersQuery.isError && (
-                <p className="text-xs text-destructive">
-                  {unscoredRostersQuery.error.message}
-                </p>
-              )}
-              <div className="flex gap-2">
-                {column("a", sideA)}
-                {column("b", sideB)}
-              </div>
-              {selectedEntry && selectedChoice && (
-                <div className="flex items-center gap-2 rounded-[14px] bg-foreground p-2 text-background">
-                  <span className="min-w-0 truncate px-1.5 text-sm font-bold">
-                    {nameOf(selectedEntry)}
+              {!everyone && (
+                <div className="flex items-center gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="size-11"
+                    aria-label="Fewer players per side"
+                    onClick={() => stepper(-1)}
+                  >
+                    −
+                  </Button>
+                  <span className="min-w-7 text-center font-display text-2xl font-extrabold">
+                    {sizeValue}
                   </span>
-                  {(["a", "b"] as const)
-                    .filter((c) => c !== selectedChoice)
-                    .map((c) => (
-                      <Button
-                        key={c}
-                        type="button"
-                        variant="secondary"
-                        className="h-10 flex-1"
-                        onClick={() => choose(selectedEntry.entrant_id, c)}
-                      >
-                        Move to {(c === "a" ? sideA : sideB) || c.toUpperCase()}
-                      </Button>
-                    ))}
-                  {selectedChoice !== "out" && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    className="size-11"
+                    aria-label="More players per side"
+                    onClick={() => stepper(1)}
+                  >
+                    +
+                  </Button>
+                  <span className="flex-1 text-xs text-muted-foreground">
+                    Extra players sit out, those who have played most first.
+                  </span>
+                </div>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 flex-1"
+                disabled={pool.length < 2 || !playedReady}
+                onClick={dealRandomly}
+              >
+                <Shuffle className="size-4" /> Shuffle
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 flex-1 border-2 border-primary bg-primary/5 font-bold"
+                disabled={pool.length < 2 || !playedReady}
+                onClick={startAutoPick}
+              >
+                Auto balanced
+              </Button>
+            </div>
+            {unscoredRostersQuery.isError && (
+              <p className="text-xs text-destructive">
+                {unscoredRostersQuery.error.message}
+              </p>
+            )}
+            <div className="flex gap-2">
+              {column("a", sideA)}
+              {column("b", sideB)}
+            </div>
+            {selectedEntry && selectedChoice && (
+              <div className="flex items-center gap-2 rounded-[14px] bg-foreground p-2 text-background">
+                <span className="min-w-0 truncate px-1.5 text-sm font-bold">
+                  {nameOf(selectedEntry)}
+                </span>
+                {(["a", "b"] as const)
+                  .filter((c) => c !== selectedChoice)
+                  .map((c) => (
                     <Button
+                      key={c}
                       type="button"
                       variant="secondary"
-                      className="h-10 flex-1 bg-background/20 text-background hover:bg-background/30"
-                      onClick={() => choose(selectedEntry.entrant_id, "out")}
+                      className="h-10 flex-1"
+                      onClick={() => choose(selectedEntry.entrant_id, c)}
                     >
-                      Sit out
+                      Move to {(c === "a" ? sideA : sideB) || c.toUpperCase()}
                     </Button>
-                  )}
-                </div>
-              )}
-              <div className="flex flex-col gap-2">
-                <Label>Sitting out · {sitting.length}</Label>
-                {sitting.length > 0 ? (
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {sitting.map((e) => (
-                      <Chip key={e.entrant_id} e={e} />
-                    ))}
-                  </div>
-                ) : (
-                  <p className="rounded-[14px] border-2 border-dashed p-3 text-center text-sm text-muted-foreground">
-                    Tap a player and choose Sit out. With a smaller side size,
-                    whoever has played the most sits out first.
-                  </p>
+                  ))}
+                {selectedChoice !== "out" && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="h-10 flex-1 bg-background/20 text-background hover:bg-background/30"
+                    onClick={() => choose(selectedEntry.entrant_id, "out")}
+                  >
+                    Sit out
+                  </Button>
                 )}
               </div>
-              <p className="text-center text-xs text-muted-foreground">
-                W = wins, P = rounds played in this tournament. Tap a player to
-                move them.
-              </p>
-              {mutation.isError && (
-                <p className="text-sm text-destructive">
-                  {mutation.error.message}
+            )}
+            <div className="flex flex-col gap-2">
+              <Label>Sitting out · {sitting.length}</Label>
+              {sitting.length > 0 ? (
+                <div className="grid grid-cols-2 gap-1.5">
+                  {sitting.map((e) => (
+                    <Chip key={e.entrant_id} e={e} />
+                  ))}
+                </div>
+              ) : (
+                <p className="rounded-[14px] border-2 border-dashed p-3 text-center text-sm text-muted-foreground">
+                  Tap a player and choose Sit out. With a smaller side size,
+                  whoever has played the most sits out first.
                 </p>
               )}
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-12"
-                  onClick={() => setStep(1)}
-                >
-                  Back
-                </Button>
-                <Button
-                  type="button"
-                  className="h-12 flex-1"
-                  disabled={!canSave || mutation.isPending}
-                  onClick={() => mutation.mutate()}
-                >
-                  {mutation.isPending
-                    ? "Adding…"
-                    : `Start round ${roundCount + 1}`}
-                </Button>
-              </div>
-              {afterScoring && onEnd && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="text-destructive hover:text-destructive"
-                  onClick={onEnd}
-                >
-                  End tournament instead
-                </Button>
-              )}
-            </>
-          )}
+            </div>
+            <p className="text-center text-xs text-muted-foreground">
+              W = wins, P = rounds played in this tournament. Tap a player to
+              move them.
+            </p>
+            {mutation.isError && (
+              <p className="text-sm text-destructive">
+                {mutation.error.message}
+              </p>
+            )}
+            <div className="flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-12"
+                onClick={() => onOpenChange(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                className="h-12 flex-1"
+                disabled={!canSave || mutation.isPending}
+                onClick={() => mutation.mutate()}
+              >
+                {mutation.isPending
+                  ? "Adding…"
+                  : `Start round ${roundCount + 1}`}
+              </Button>
+            </div>
+            {afterScoring && onEnd && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="text-destructive hover:text-destructive"
+                onClick={onEnd}
+              >
+                End tournament instead
+              </Button>
+            )}
+          </>
         </SheetContent>
       </Sheet>
       <AutoAssignSheet

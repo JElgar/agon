@@ -1,3 +1,4 @@
+use crate::support::assertions::eventually;
 use crate::support::auth::new_user;
 use crate::support::matches::{
     accept_match_invitation, grant_side_admin, match_between, player_id_for_user, side_id_for_user,
@@ -120,9 +121,19 @@ async fn cricket_stats_track_batting_bowling_fielding_and_derived_rates() {
     .await
     .expect("confirm cricket score");
 
-    assert_matches_played_reaches(&owner_config, models::MatchType::Cricket, 1, "owner").await;
-    let profile = users_me_get(&owner_config).await.expect("get me").profile;
-    let cricket = profile.stats.cricket.expect("cricket stats");
+    // The worker commits the counters first, then writes each personal best
+    // separately. Assert against the snapshot that contains both records.
+    let cricket = eventually("owner's batting and bowling records", || async {
+        let stats = users_me_get(&owner_config)
+            .await
+            .expect("get me")
+            .profile
+            .stats;
+        stats
+            .cricket
+            .filter(|s| s.matches_played == 1 && s.best_runs.is_some() && s.best_bowling.is_some())
+    })
+    .await;
 
     assert_eq!(cricket.matches_played, 1);
     assert_eq!(cricket.wins, 1);
@@ -173,7 +184,7 @@ async fn best_bowling_figures_only_ratchet_up_across_matches() {
     let (bowler_config, bowler) = new_user().await;
 
     // Match 1: 3/25 off 8.4 overs — the first record.
-    play_cricket_bowling_match(
+    let first = play_cricket_bowling_match(
         &bowler_config,
         &bowler.profile.id,
         3,
@@ -181,14 +192,7 @@ async fn best_bowling_figures_only_ratchet_up_across_matches() {
         models::Overs::new(8, 4),
     )
     .await;
-    assert_matches_played_reaches(&bowler_config, models::MatchType::Cricket, 1, "bowler").await;
-    let cricket = users_me_get(&bowler_config)
-        .await
-        .expect("get me")
-        .profile
-        .stats
-        .cricket
-        .expect("cricket stats after match 1");
+    let cricket = bowling_stats_after(&bowler_config, 1, &first).await;
     let best = cricket.best_bowling.expect("best bowling after match 1");
     assert_eq!(
         (
@@ -210,14 +214,7 @@ async fn best_bowling_figures_only_ratchet_up_across_matches() {
         models::Overs::new(10, 0),
     )
     .await;
-    assert_matches_played_reaches(&bowler_config, models::MatchType::Cricket, 2, "bowler").await;
-    let cricket = users_me_get(&bowler_config)
-        .await
-        .expect("get me")
-        .profile
-        .stats
-        .cricket
-        .expect("cricket stats after match 2");
+    let cricket = bowling_stats_after(&bowler_config, 2, &first).await;
     let best = cricket.best_bowling.expect("best bowling still set");
     assert_eq!(
         (
@@ -235,7 +232,7 @@ async fn best_bowling_figures_only_ratchet_up_across_matches() {
     );
 
     // Match 3: a BETTER spell (5/10) must overwrite the record.
-    play_cricket_bowling_match(
+    let third = play_cricket_bowling_match(
         &bowler_config,
         &bowler.profile.id,
         5,
@@ -243,14 +240,7 @@ async fn best_bowling_figures_only_ratchet_up_across_matches() {
         models::Overs::new(6, 0),
     )
     .await;
-    assert_matches_played_reaches(&bowler_config, models::MatchType::Cricket, 3, "bowler").await;
-    let cricket = users_me_get(&bowler_config)
-        .await
-        .expect("get me")
-        .profile
-        .stats
-        .cricket
-        .expect("cricket stats after match 3");
+    let cricket = bowling_stats_after(&bowler_config, 3, &third).await;
     let best = cricket.best_bowling.expect("best bowling after match 3");
     assert_eq!(
         (
@@ -340,9 +330,17 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
     .await
     .expect("confirm football score");
 
-    assert_matches_played_reaches(&owner_config, models::MatchType::Football, 1, "owner").await;
-    let profile = users_me_get(&owner_config).await.expect("get me").profile;
-    let football = profile.stats.football.expect("football stats");
+    let football = eventually("owner's goal and goal contribution records", || async {
+        let stats = users_me_get(&owner_config)
+            .await
+            .expect("get me")
+            .profile
+            .stats;
+        stats.football.filter(|s| {
+            s.matches_played == 1 && s.best_goals.is_some() && s.best_goal_contributions.is_some()
+        })
+    })
+    .await;
     assert_eq!(football.wins, 1);
     assert_eq!(football.goals, 2);
     assert_eq!(football.assists, 1);
@@ -523,6 +521,27 @@ async fn a_drawn_match_credits_draws_not_wins_or_losses() {
     }
 }
 
+/// A previous best can still be visible after a better match's counters land.
+async fn bowling_stats_after(
+    config: &Configuration,
+    played: i32,
+    best_match_id: &str,
+) -> Box<models::CricketPlayerStats> {
+    eventually(
+        &format!("best bowling from {best_match_id} after {played} matches"),
+        || async {
+            let stats = users_me_get(config).await.expect("get me").profile.stats;
+            stats.cricket.filter(|s| {
+                s.matches_played == played
+                    && s.best_bowling
+                        .as_ref()
+                        .is_some_and(|b| b.match_id == best_match_id)
+            })
+        },
+    )
+    .await
+}
+
 /// Create, score, and confirm a completed cricket match where `bowler_id`
 /// (on side "a", against a fresh opponent on side "b") takes `wickets` for
 /// `runs_conceded` off `overs` — the minimal shape needed to drive
@@ -534,7 +553,7 @@ async fn play_cricket_bowling_match(
     wickets: i32,
     runs_conceded: i32,
     overs: models::Overs,
-) {
+) -> String {
     let (batter_config, batter) = new_user().await;
 
     let mut input = match_between("Cricket Match", &[bowler_id], &[&batter.profile.id]);
@@ -598,4 +617,5 @@ async fn play_cricket_bowling_match(
     )
     .await
     .expect("confirm cricket score");
+    created.id
 }

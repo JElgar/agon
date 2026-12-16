@@ -657,6 +657,34 @@ export function currentMinute(state: FootballScore, now: Date = new Date()): num
   }
 }
 
+/**
+ * The seconds past `currentMinute` while a half is running, e.g. the "12" in
+ * "37:12". Each half's minutes are counted from its own kickoff (see
+ * `clockBaselines`), so the seconds come from the same kickoff. 0 while the
+ * clock is stopped (half-time, full-time) or unclocked.
+ */
+export function currentSecond(state: FootballScore, now: Date = new Date()): number {
+  const { kickoffAt, secondHalfKickoffAt, etKickoffAt, etSecondHalfKickoffAt } = clockBaselines(
+    state.period_times,
+  )
+  const since = (() => {
+    switch (phaseFromState(state)) {
+      case 'first_half':
+        return kickoffAt
+      case 'second_half':
+        return secondHalfKickoffAt
+      case 'extra_time_first_half':
+        return etKickoffAt
+      case 'extra_time_second_half':
+        return etSecondHalfKickoffAt
+      default:
+        return undefined
+    }
+  })()
+  if (!since) return 0
+  return Math.max(0, Math.floor((now.getTime() - new Date(since).getTime()) / 1000)) % 60
+}
+
 /** The match minute a past instant (`occurredAt`) fell in — the same
  *  bracket-and-carry-over math as `currentMinute`, but bracketing an
  *  arbitrary timestamp against the recorded markers instead of dispatching

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { ChevronDown, ChevronRight, ChevronUp, Flame, Heart, MessageCircle, MoreVertical, Plus, Route, Share, ShieldMinus, ShieldPlus, User } from 'lucide-react'
@@ -17,6 +17,7 @@ import {
   type FootballEventKind,
   type FootballEventSource,
   type FootballEventView,
+  type GoalContributionEntry,
 } from '@/lib/liveScore'
 import { initials, memberAvatarUrl, memberName, playerId, type ScorePlayers, sideDisplayName } from '@/lib/members'
 import { resolveSideColour } from '@/lib/sideColours'
@@ -357,11 +358,30 @@ export function YourGameCard({
 
 /** "Goals & assists" leaderboard with split goal/assist bars. */
 export function GoalsAssistsCard({ match, detail }: { match: Match; detail: FootballEventSource }) {
-  const [showAll, setShowAll] = useState(false)
   const rows = useMemo(
     () => sortGoalContributions(goalContributions(detail.goals, match, detail.players), 'goals'),
     [detail, match],
   )
+  return (
+    <GoalsAssistsList
+      rows={rows}
+      renderSwatch={(r) => (
+        <SideSwatch side={match.sides.find((s) => s.id === r.side_id)} index={sideIndex(match, r.side_id)} size={10} />
+      )}
+    />
+  )
+}
+
+/** The leaderboard behind `GoalsAssistsCard`, for already-sorted rows: a
+ *  single match's, or a tournament's totals across its matches. */
+export function GoalsAssistsList({
+  rows,
+  renderSwatch,
+}: {
+  rows: GoalContributionEntry[]
+  renderSwatch?: (row: GoalContributionEntry) => ReactNode
+}) {
+  const [showAll, setShowAll] = useState(false)
   if (rows.length === 0) return null
   const max = Math.max(...rows.map((r) => r.goals + r.assists)) + 1
   const visible = showAll ? rows : rows.slice(0, 6)
@@ -391,7 +411,7 @@ export function GoalsAssistsCard({ match, detail }: { match: Match; detail: Foot
       {visible.map((r) => (
         <div key={r.key} className={cn(grid, 'min-h-[30px]')}>
           <span className="flex items-center gap-2 overflow-hidden text-sm font-semibold whitespace-nowrap">
-            <SideSwatch side={match.sides.find((s) => s.id === r.side_id)} index={sideIndex(match, r.side_id)} size={10} />
+            {renderSwatch?.(r)}
             {r.userId ? (
               <Link to={`/users/${r.userId}`} className="truncate text-foreground hover:underline">
                 {r.name}

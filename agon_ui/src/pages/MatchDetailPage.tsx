@@ -56,6 +56,7 @@ import {
   mySideAdminSideId,
   mySideId,
   orderSidesForViewer,
+  shareLink,
   sideDisplayName,
   withInvitationStatus,
 } from '@/lib/members'
@@ -159,20 +160,7 @@ function footballRulesSummary(match: Match): string {
 
 /** Native share sheet, else copy the link (else show it to copy by hand). */
 async function shareMatch(match: Match) {
-  const url = `${window.location.origin}/matches/${match.id}`
-  if (navigator.share) {
-    try {
-      await navigator.share({ title: match.name, url })
-      return
-    } catch {
-      // Dismissed or failed; fall through to copying.
-    }
-  }
-  try {
-    await navigator.clipboard.writeText(url)
-  } catch {
-    window.prompt('Copy this match link:', url)
-  }
+  await shareLink(`${window.location.origin}/matches/${match.id}`, match.name)
 }
 
 export function MatchDetailPage() {

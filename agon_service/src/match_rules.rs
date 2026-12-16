@@ -1,5 +1,7 @@
 //! Match validation, scoring and tournament restrictions.
 
+use std::cmp::Ordering;
+
 use crate::mapping::{dao_internal, winner_from_score};
 use crate::models::{MatchStatus, Score, UpdateMatchInput};
 use agon_services_core::dao;
@@ -28,9 +30,9 @@ pub(crate) fn submitted_winner(
                 .zip(right)
                 .fold(0_i64, |sum, (x, y)| sum + x.cmp(y) as i64);
             match margin.cmp(&0) {
-                std::cmp::Ordering::Greater => Some(a.clone()),
-                std::cmp::Ordering::Less => Some(b.clone()),
-                std::cmp::Ordering::Equal => None,
+                Ordering::Greater => Some(a.clone()),
+                Ordering::Less => Some(b.clone()),
+                Ordering::Equal => None,
             }
         }
         _ => winner_from_score(score, ids),
@@ -54,14 +56,10 @@ pub(crate) fn two_side_winner(
     score_for: impl Fn(&str) -> i64,
 ) -> Option<String> {
     let [a_id, b_id] = side_ids else { return None };
-    let a = score_for(a_id);
-    let b = score_for(b_id);
-    if a == b {
-        None
-    } else if a > b {
-        Some(a_id.clone())
-    } else {
-        Some(b_id.clone())
+    match score_for(a_id).cmp(&score_for(b_id)) {
+        Ordering::Greater => Some(a_id.clone()),
+        Ordering::Less => Some(b_id.clone()),
+        Ordering::Equal => None,
     }
 }
 

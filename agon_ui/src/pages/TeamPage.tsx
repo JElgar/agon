@@ -2,7 +2,6 @@ import { useState } from 'react'
 import {
   useInfiniteQuery,
   useMutation,
-  useQueries,
   useQuery,
   useQueryClient,
   type InfiniteData,
@@ -12,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Crown,
+  Flame,
   LogOut,
   MailOpen,
   MoreVertical,
@@ -37,7 +37,11 @@ import { InvitePromptDialog } from '@/components/agon/InvitePromptDialog'
 import { respondToInvitation } from '@/lib/invitations'
 import { MatchCard } from '@/components/agon/MatchCard'
 import { TeamInvitesBanner } from '@/components/agon/TeamInvites'
-import { StatTile } from '@/components/agon/StatTile'
+import { TeamCompetitions } from '@/components/agon/team/TeamCompetitions'
+import { TeamForm } from '@/components/agon/team/TeamForm'
+import { TeamNextUp } from '@/components/agon/team/TeamNextUp'
+import { TeamRecordCard } from '@/components/agon/team/TeamRecordCard'
+import { TeamTopPerformers } from '@/components/agon/team/TeamTopPerformers'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
@@ -55,9 +59,9 @@ import {
   myPendingTeamInvitation,
   withTeamMemberInvitationStatus,
 } from '@/lib/members'
-import { sportIcon, sportLabel } from '@/lib/sports'
-import { formatWinRate } from '@/lib/stats'
-import { headlineStat, teamRecord, teamSportRecords } from '@/lib/teamStats'
+import { sportLabel, sportTint, type MatchType } from '@/lib/sports'
+import { headlineStat } from '@/lib/teamStats'
+import { useTeamSummary, type TeamOutcome } from '@/lib/teamSummary'
 
 type Team = components['schemas']['Team']
 type TeamMember = components['schemas']['TeamMember']
@@ -66,7 +70,6 @@ type TeamRole = components['schemas']['TeamRole']
 type SearchMatch = components['schemas']['SearchMatch']
 type TeamSummary = components['schemas']['TeamSummary']
 type TeamLeaderboard = components['schemas']['TeamLeaderboard']
-type TeamOutcome = components['schemas']['TeamOutcome']
 
 /** Recent-activity matches to fetch/show, same limit as the profile page's. */
 const RECENT_LIMIT = 5
@@ -144,45 +147,24 @@ export function TeamPage() {
     },
   })
 
-  // Team stats come from the stats store (`GET /teams/{id}/summary`). The
+  // Team stats come from the stats store (`GET /teams/{id}/summary`): the
   // first call, with no sport, answers for the team's most-played sport and
-  // lists every sport it plays; each other sport is one more call. A failure
-  // (including 503 when the stats store isn't configured) just hides the
-  // section.
-  const summaryQuery = useQuery({
-    queryKey: ['team-summary', teamId],
-    enabled: !!teamId,
-    retry: false,
-    queryFn: async (): Promise<TeamSummary> => {
-      const { data, error } = await fetchClient.GET('/teams/{team_id}/summary', {
-        params: { path: { team_id: teamId! } },
-      })
-      if (error || !data) throw new Error('Failed to load team stats')
-      return data
-    },
-  })
-  const primarySport = summaryQuery.data?.sport
-  const otherSports = (summaryQuery.data?.sports ?? []).filter((s) => s !== primarySport)
-  const otherSummaryQueries = useQueries({
-    queries: otherSports.map((sport) => ({
-      queryKey: ['team-summary', teamId, sport],
-      retry: false,
-      queryFn: async (): Promise<TeamSummary> => {
-        const { data, error } = await fetchClient.GET('/teams/{team_id}/summary', {
-          params: { path: { team_id: teamId! }, query: { sport } },
-        })
-        if (error || !data) throw new Error('Failed to load team stats')
-        return data
-      },
-    })),
-  })
+  // lists every sport it plays. Picking another sport is one more (cached)
+  // call. A failure (including 503 when the stats store isn't configured)
+  // just leaves the stats sections out.
+  const summaryQuery = useTeamSummary(teamId)
+  const [pickedSport, setPickedSport] = useState<MatchType>()
+  const sportSummaryQuery = useTeamSummary(teamId, pickedSport)
+  const sport = pickedSport ?? summaryQuery.data?.sport
+  const sports = summaryQuery.data?.sports ?? []
+  const sportSummary = sportSummaryQuery.data
   const leaderboardQuery = useQuery({
-    queryKey: ['team-leaderboard', teamId, primarySport],
-    enabled: !!teamId && !!primarySport,
+    queryKey: ['team-leaderboard', teamId, sport],
+    enabled: !!teamId && !!sport,
     retry: false,
     queryFn: async (): Promise<TeamLeaderboard> => {
       const { data, error } = await fetchClient.GET('/teams/{team_id}/leaderboard', {
-        params: { path: { team_id: teamId! }, query: { sport: primarySport! } },
+        params: { path: { team_id: teamId!}, query: { sport: sport! } },
       })
       if (error || !data) throw new Error('Failed to load leaderboard')
       return data
@@ -224,15 +206,6 @@ export function TeamPage() {
   // fetched so far, with a "+" once there's a next page still to load.
   const memberCountLabel = `${members.length}${membersQuery.hasNextPage ? '+' : ''}`
 
-  // Every sport's summary that has loaded; a sport whose call failed is
-  // just left out of the breakdown.
-  const summaries = [
-    ...(summaryQuery.data ? [summaryQuery.data] : []),
-    ...otherSummaryQueries.flatMap((q) => (q.data ? [q.data] : [])),
-  ]
-  const record = teamRecord(summaries)
-  const sportRecords = teamSportRecords(summaries)
-
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-6 md:max-w-3xl md:gap-8 lg:max-w-6xl">
       <div className="flex items-center justify-between md:hidden">
@@ -272,6 +245,22 @@ export function TeamPage() {
             <h1 className="truncate font-display text-2xl font-extrabold md:text-3xl">
               {team.name}
             </h1>
+            {sports.length > 0 && (
+              <div className="my-1 flex flex-wrap gap-1.5">
+                {sports.map((s) => {
+                  const tint = sportTint(s)
+                  return (
+                    <span
+                      key={s}
+                      className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                      style={{ background: tint.bg, color: tint.fg }}
+                    >
+                      {sportLabel(s)}
+                    </span>
+                  )
+                })}
+              </div>
+            )}
             <p className="text-sm text-muted-foreground">
               {tournamentId ? (
                 'Tournament squad · '
@@ -365,37 +354,48 @@ export function TeamPage() {
 
       {canManage && <TeamInvitesBanner teamId={team.id} />}
 
-      {/* Stats / members / recent matches stack on mobile; from `md:` up they
-          sit side by side (stats+members share a row, matches spans below —
-          `lg:` widens to a 3-up row) instead of one long scrolling column. */}
+      {/* Stats, competitions and people stack on mobile; from `md:` up they
+          sit in columns (`lg:` widens to three, with recent matches on the
+          right) instead of one long scrolling column. */}
       <div className="flex flex-col gap-6 md:grid md:grid-cols-2 md:items-start md:gap-6 lg:grid-cols-3">
-        <div className="flex flex-col gap-6">
-          <TeamStats
-            loading={summaryQuery.isLoading}
-            failed={summaryQuery.isError}
-            record={record}
-            sportRecords={sportRecords}
-            primary={summaryQuery.data}
-          />
-          {primarySport && leaderboardQuery.data && (
-            <TopPlayers leaderboard={leaderboardQuery.data} showSport={sportRecords.length > 1} />
+        <div className="flex flex-col gap-[18px]">
+          {summaryQuery.isLoading ? (
+            <div className="h-56 animate-pulse rounded-[20px] bg-card" aria-hidden />
+          ) : (
+            sportSummary && (
+              <>
+                {sports.length > 1 && (
+                  <SportSwitcher sports={sports} value={sport} onChange={setPickedSport} />
+                )}
+                <FormAndStreak summary={sportSummary} />
+                <TeamRecordCard summary={sportSummary} />
+              </>
+            )
           )}
+          <TeamCompetitions teamId={team.id} summary={sportSummary} />
         </div>
 
-        <section className="flex flex-col gap-2.5">
-          <h2 className="font-display text-lg font-bold">Members</h2>
-          <Members
-            query={membersQuery}
-            members={members}
-            currentUserId={currentUserId}
-            teamId={team.id}
-            canManage={canManage}
-            viewerIsOwner={isOwner}
-          />
-        </section>
+        <div className="flex flex-col gap-[18px]">
+          {sportSummary?.next_match && <TeamNextUp team={team} next={sportSummary.next_match} />}
+          {leaderboardQuery.data && <TeamTopPerformers leaderboard={leaderboardQuery.data} />}
+          {leaderboardQuery.data && (
+            <TopPlayers leaderboard={leaderboardQuery.data} showSport={sports.length > 1} />
+          )}
+          <section className="flex flex-col gap-2.5">
+            <h2 className="px-1 font-display text-lg font-bold">Members</h2>
+            <Members
+              query={membersQuery}
+              members={members}
+              currentUserId={currentUserId}
+              teamId={team.id}
+              canManage={canManage}
+              viewerIsOwner={isOwner}
+            />
+          </section>
+        </div>
 
         <section className="flex flex-col gap-2.5 md:col-span-2 lg:col-span-1">
-          <h2 className="font-display text-lg font-bold">Recent matches</h2>
+          <h2 className="px-1 font-display text-lg font-bold">Recent matches</h2>
           <RecentMatches query={activityQuery} currentUserId={currentUserId} />
         </section>
       </div>
@@ -403,115 +403,58 @@ export function TeamPage() {
   )
 }
 
-interface TeamStatsProps {
-  loading: boolean
-  failed: boolean
-  record: ReturnType<typeof teamRecord>
-  sportRecords: ReturnType<typeof teamSportRecords>
-  /** The most-played sport's summary, for its form. */
-  primary: TeamSummary | undefined
-}
-
-const OUTCOME_LETTER: Record<TeamOutcome, string> = { won: 'W', drawn: 'D', lost: 'L' }
-const OUTCOME_CLASS: Record<TeamOutcome, string> = {
-  won: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-  drawn: 'bg-muted text-muted-foreground',
-  lost: 'bg-rose-500/15 text-rose-700 dark:text-rose-300',
-}
-
-/**
- * "Team stats" — a matches/wins/win-rate banner, the last five results, and
- * a per-sport progress-bar breakdown, visually matching how the profile page
- * shows a user's own all-sports stats banner and per-sport rows. The numbers
- * are the team's full history against other teams (league, cup and
- * friendly; squad games have no W/D/L) from `GET /teams/{id}/summary` — see
- * `lib/teamStats.ts`.
- */
-function TeamStats({ loading, failed, record, sportRecords, primary }: TeamStatsProps) {
-  if (loading) {
-    return (
-      <div className="flex flex-col gap-2.5">
-        <div className="h-28 animate-pulse rounded-2xl bg-card" aria-hidden />
-        <div className="h-24 animate-pulse rounded-2xl border bg-card" aria-hidden />
-      </div>
-    )
-  }
-
-  // A failed stats fetch shouldn't block the rest of the page — just drop
-  // the section rather than showing an error state for a non-critical one.
-  if (failed) return null
-
-  // No confirmed matches against other teams yet: nothing meaningful to show.
-  if (record.matches === 0) return null
-
-  const form = (primary?.recent_results ?? []).slice(0, 5)
-
+/** One sport at a time: which sport the stats below are for. */
+function SportSwitcher({
+  sports,
+  value,
+  onChange,
+}: {
+  sports: MatchType[]
+  value: MatchType | undefined
+  onChange: (sport: MatchType) => void
+}) {
   return (
-    <div className="flex flex-col gap-2.5">
-      <section
-        aria-label="Team stats"
-        className="grid grid-cols-3 gap-2 rounded-2xl border border-banner-tint-border bg-banner-tint p-[18px]"
-      >
-        <StatTile tone="banner-blue" value={record.matches} label="Matches" />
-        <StatTile tone="banner-blue" value={record.wins} label="Wins" />
-        <StatTile
-          tone="banner-blue"
-          value={formatWinRate(record.winRatePct)}
-          label="Win rate"
-        />
-      </section>
+    <div role="group" aria-label="Sport" className="flex flex-wrap gap-2">
+      {sports.map((s) => (
+        <Button
+          key={s}
+          shape="pill"
+          size="sm"
+          variant={s === value ? 'default' : 'outline'}
+          aria-pressed={s === value}
+          className={s === value ? 'bg-foreground text-background hover:bg-foreground/90' : ''}
+          onClick={() => onChange(s)}
+        >
+          {sportLabel(s)}
+        </Button>
+      ))}
+    </div>
+  )
+}
 
-      {form.length > 0 && primary && (
-        <section aria-label="Form" className="flex items-center gap-2 px-1">
-          <span className="text-sm font-medium text-muted-foreground">
-            Form{sportRecords.length > 1 ? ` · ${sportLabel(primary.sport)}` : ''}
-          </span>
-          <ol className="flex gap-1">
-            {form.map((r) => (
-              <li
-                key={r.match_id}
-                title={`${r.name}${r.opponent?.name ? ` vs ${r.opponent.name}` : ''}`}
-                className={`flex size-7 items-center justify-center rounded-md text-xs font-bold ${OUTCOME_CLASS[r.outcome]}`}
-              >
-                {OUTCOME_LETTER[r.outcome]}
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
-
-      {sportRecords.length > 0 && (
-        <section className="flex flex-col gap-1">
-          <h2 className="px-1 font-display text-lg font-bold">Team&apos;s sports</h2>
-          <Card className="flex flex-col divide-y overflow-hidden">
-            {sportRecords.map((entry) => {
-              const Icon = sportIcon(entry.sport)
-              const pct = Math.round(entry.winRatePct ?? 0)
-              return (
-                <div key={entry.sport} className="flex items-center gap-3.5 px-4 py-3.5">
-                  <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-accent">
-                    <Icon className="size-5 text-accent-foreground" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-base font-bold">{sportLabel(entry.sport)}</span>
-                      <span className="text-sm text-muted-foreground">
-                        {entry.matches} {entry.matches === 1 ? 'match' : 'matches'} ·{' '}
-                        {pct}% won
-                      </span>
-                    </div>
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-primary"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
-                  </div>
-                </div>
-              )
-            })}
-          </Card>
-        </section>
+/** The last five results as large badges, beside the current streak. */
+function FormAndStreak({ summary }: { summary: TeamSummary }) {
+  if (summary.recent_results.length === 0) return null
+  const streak = summary.streak
+  const streakWord: Record<TeamOutcome, string> = {
+    won: 'win streak',
+    drawn: 'draws in a row',
+    lost: 'losses in a row',
+  }
+  return (
+    <div className="flex items-center justify-between rounded-[20px] border bg-card px-4 py-3">
+      <div className="flex flex-col gap-1.5">
+        <span className="text-[11px] font-bold tracking-wider text-muted-foreground">FORM</span>
+        <TeamForm results={summary.recent_results} size="lg" />
+      </div>
+      {streak && streak.count > 1 && (
+        <div className="flex items-center gap-2 rounded-2xl bg-banner-tint px-3 py-2">
+          <Flame className="size-5 text-primary" />
+          <div>
+            <div className="font-display text-lg leading-none font-extrabold">{streak.count}</div>
+            <div className="text-xs text-muted-foreground">{streakWord[streak.outcome]}</div>
+          </div>
+        </div>
       )}
     </div>
   )

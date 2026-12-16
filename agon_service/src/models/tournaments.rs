@@ -79,6 +79,8 @@ pub(crate) struct CreateTournamentInput {
     /// `"wins"` | `"rating"` | `"games_played"` — required when
     /// `team_formation` is `"auto"`.
     pub(crate) team_formation_auto_by: Option<String>,
+    /// Players per squad in a teamless tournament; in a rotating one, the
+    /// default players per side for each new round.
     pub(crate) squad_size: Option<u32>,
     pub(crate) min_teams: u32,
     pub(crate) max_teams: Option<u32>,
@@ -128,6 +130,8 @@ pub(crate) struct Tournament {
     pub(crate) entry_audience: TournamentEntryAudience,
     pub(crate) team_formation: Option<String>,
     pub(crate) team_formation_auto_by: Option<String>,
+    /// Players per squad in a teamless tournament; in a rotating one, the
+    /// default players per side for each new round.
     pub(crate) squad_size: Option<u32>,
     pub(crate) min_teams: u32,
     pub(crate) max_teams: Option<u32>,
@@ -315,4 +319,11 @@ pub(crate) struct TournamentMatchSummary {
 pub(crate) struct TournamentMatchPage {
     pub(crate) items: Vec<TournamentMatchSummary>,
     pub(crate) next_cursor: Option<String>,
+}
+
+/// Body of `PUT /tournaments/{id}/max-entries`.
+#[derive(Object, Debug)]
+pub(crate) struct SetTournamentMaxEntriesInput {
+    /// The new cap; `null` removes it.
+    pub(crate) max_entries: Option<u32>,
 }

@@ -87,10 +87,14 @@ export function ball(c: Context, x: number, y: number, r: number, angle = 0) {
   c.restore()
 }
 
-export function racket(c: Context, x: number, y: number, scale: number) {
+export function racket(c: Context, x: number, y: number, scale: number, swing = 0) {
   c.save()
   c.translate(x, y)
   c.rotate(0.68)
+  // Pivot at the grip so the head travels in an arc.
+  c.translate(0, 212 * scale)
+  c.rotate(swing)
+  c.translate(0, -212 * scale)
   c.scale(scale, scale)
   paint(c, 'M-53 55 Q-5 115 -6 156 L6 156 Q5 115 53 55Z', teal, paper, 7)
   c.fillStyle = ink
@@ -114,7 +118,7 @@ export function racket(c: Context, x: number, y: number, scale: number) {
 }
 
 // A fixed pattern keeps the paper texture identical on every repaint.
-export function grain(c: Context) {
+function paperTile() {
   const tile = document.createElement('canvas')
   tile.width = tile.height = 160
   const ctx = tile.getContext('2d')!
@@ -125,6 +129,12 @@ export function grain(c: Context) {
     dots.data[i] = seed % 17
   }
   ctx.putImageData(dots, 0, 0)
+  return tile
+}
+
+let tile: HTMLCanvasElement | undefined
+export function grain(c: Context) {
+  tile ??= paperTile()
   c.fillStyle = c.createPattern(tile, 'repeat')!
   c.fillRect(0, 0, 360, 640)
 }

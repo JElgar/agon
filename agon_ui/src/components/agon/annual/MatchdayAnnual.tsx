@@ -8,7 +8,7 @@ import { fetchClient } from '@/lib/api-client'
 import { buildAnnual, yearRange, type Annual } from '@/lib/annual'
 import type { components } from '@/types/api'
 import { loadFonts } from './artwork'
-import { chapters, drawCard } from './cards'
+import { animationDuration, chapters, drawCard } from './cards'
 
 async function loadAnnual(userId: string, year: number, signal: AbortSignal) {
   const matches: components['schemas']['SearchMatch'][] = []
@@ -109,6 +109,7 @@ export default function MatchdayAnnual({ userId, name, initialYear }: Props) {
 function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; name: string }) {
   const [index, setIndex] = useState(0)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const poster = useRef<HTMLCanvasElement | null>(null)
   const touch = useRef(0)
   const pages = useMemo(() => chapters(annual, teammate), [annual, teammate])
   const current = Math.min(index, pages.length - 1)
@@ -118,11 +119,46 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
   const back = () => setIndex(Math.max(0, current - 1))
   useLayoutEffect(() => {
     const el = canvas.current!
-    el.setAttribute('aria-label', drawCard(el, annual, name, pages, current))
+    // Keep the finished card separate so Save and screen readers always get
+    // the final numbers, even on the first frame of a count-up.
+    const still = (poster.current ??= document.createElement('canvas'))
+    still.width = 1080
+    still.height = 1920
+    el.setAttribute('aria-label', drawCard(still, annual, name, pages, current))
+
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+    let frame: number
+    const finish = () => {
+      cancelAnimationFrame(frame)
+      el.width = still.width
+      el.height = still.height
+      el.getContext('2d')!.drawImage(still, 0, 0)
+    }
+    if (reduced.matches) {
+      finish()
+      return
+    }
+
+    // Render motion at a lower resolution and swap in the print at rest.
+    el.width = 720
+    el.height = 1280
+    const start = performance.now()
+    function animate(now: number) {
+      const elapsed = now - start
+      if (elapsed >= animationDuration) return finish()
+      drawCard(el, annual, name, pages, current, elapsed)
+      frame = requestAnimationFrame(animate)
+    }
+    animate(start)
+    reduced.addEventListener('change', finish)
+    return () => {
+      cancelAnimationFrame(frame)
+      reduced.removeEventListener('change', finish)
+    }
   }, [current, annual, name, pages])
   function save() {
     const link = document.createElement('a')
-    link.href = canvas.current!.toDataURL('image/png')
+    link.href = poster.current!.toDataURL('image/png')
     link.download = `Agon-${annual.year}-${current + 1}-${page.kind}.png`
     link.click()
   }

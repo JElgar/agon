@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises'
 import { test, expect } from '@playwright/test'
 
 // Use the signed-in viewer but a fixed season, independent of other tests'
@@ -87,7 +88,18 @@ test('annual ranks personal performances across pages and saves the selected car
   await expect(story.getByRole('link')).toHaveAttribute('href', '/matches/best')
   const download = page.waitForEvent('download')
   await story.getByText('Save PNG').click()
-  expect((await download).suggestedFilename()).toContain('squash.png')
+  const exported = await download
+  expect(exported.suggestedFilename()).toContain('squash.png')
+  // Even a save during the return should contain the completed scorecard.
+  const png = await readFile(await exported.path())
+  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1080, 1920])
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(card).toHaveAttribute('width', '1080')
+  const identical = await card.evaluate(
+    (el, saved) => (el as HTMLCanvasElement).toDataURL() === saved,
+    'data:image/png;base64,' + png.toString('base64'),
+  )
+  expect(identical).toBe(true)
   await next()
   await expect(card).toHaveAccessibleName(/8 MATCHES.*7 · WINS/)
   await story.getByLabel('Previous year').click()

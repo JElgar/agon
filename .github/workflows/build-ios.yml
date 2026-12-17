@@ -1,0 +1,30 @@
+name: iOS
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - run: brew install xcodegen
+      - run: agon_ios/prepare.sh
+      - name: Build and run XCUITests
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime in sorted(devices, reverse=True)
+                     if ".iOS-" in runtime for d in devices[runtime] if d["name"].startswith("iPhone")))
+          ')
+          xcodebuild test -project agon_ios/Agon.xcodeproj -scheme Agon \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO

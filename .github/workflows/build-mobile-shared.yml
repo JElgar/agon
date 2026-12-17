@@ -1,0 +1,20 @@
+name: Shared mobile checks
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  shared:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt -p agon_design -p agon_core_mobile --check
+      - run: cargo clippy --locked -p agon_design -p agon_core_mobile --all-targets -- -D warnings
+      - run: cargo test --locked -p agon_core -p agon_core_mobile -p agon_design

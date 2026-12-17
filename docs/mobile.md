@@ -121,8 +121,29 @@ Fonts families [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces
 (700, optical size 32). Both apps package the SIL Open Font Licenses from
 `agon_design/licenses`.
 
-[Native mobile CI](../.github/workflows/mobile.yml) runs on relevant pull
-requests, pushes to main and manual dispatch. It tests both palettes for text contrast, runs the Rust checks,
-assembles Android and runs Compose tests in an API 35 emulator, and builds
-and tests iOS on a macOS runner. Both UI suites check player membership
-before and after tapping **Shuffle teams**.
+## GitHub Actions
+
+The PR and release workflows use the same [path filters](../.github/path-filters.yml)
+to select jobs on pull requests and pushes to `main`. Selected jobs can run
+in parallel as soon as change detection finishes.
+
+| Workflow | What it runs | Platform-specific paths |
+| --- | --- | --- |
+| [Shared mobile checks](../.github/workflows/build-mobile-shared.yml) | Rust formatting, Clippy, core, design and adapter tests | — |
+| [Android](../.github/workflows/build-android.yml) | APK builds, lint and API 35 emulator tests | `agon_android/` |
+| [iOS](../.github/workflows/build-ios.yml) | Xcode build and simulator tests on macOS | `agon_ios/` |
+
+Changes to `agon_core/`, `agon_core_mobile/`, `agon_design/`, `agon_mobile_tests/`,
+or the root `Cargo.toml` or `Cargo.lock` select all three. Editing a workflow
+file also selects that workflow. Both UI suites check player membership before
+and after tapping **Shuffle teams**.
+
+To run one workflow regardless of changed files, open **Actions** on GitHub,
+select its name, choose **Run workflow** and pick a branch. With the GitHub
+CLI, use one of these commands from the repository root.
+
+```sh
+gh workflow run build-android.yml
+gh workflow run build-ios.yml
+gh workflow run build-mobile-shared.yml
+```

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, Download, RotateCcw } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Share2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { fetchClient } from '@/lib/api-client'
@@ -60,34 +60,32 @@ export default function MatchdayAnnual({ userId, name, initialYear }: Props) {
   return (
     <DialogContent
       aria-describedby={undefined}
-      className="max-h-dvh max-w-[460px] gap-2 overflow-y-auto border-0 bg-[#201e1a] px-3 py-3 text-[#f8edd4]"
+      className="left-0 top-0 h-dvh max-h-dvh w-screen max-w-none translate-x-0 translate-y-0 gap-0 overflow-hidden rounded-none border-0 bg-[#201e1a] p-0 text-[#f8edd4] sm:rounded-none [&>button:last-child]:top-8 [&>button:last-child]:z-30 [&>button:last-child]:text-[#f8edd4]"
     >
-      <div className="flex items-center justify-between pr-10">
-        <DialogTitle className="font-serif text-base italic sm:text-lg">Matchday Annual</DialogTitle>
-        <div className="flex items-center text-sm font-bold">
-          <button
-            aria-label="Previous year"
-            className="p-2"
-            disabled={year <= 1900}
-            onClick={() => setYear(year - 1)}
-          >
-            <ChevronLeft size={16} />
-          </button>
-          {year}
-          <button
-            aria-label="Next year"
-            className="p-2 disabled:opacity-30"
-            disabled={year >= current}
-            onClick={() => setYear(year + 1)}
-          >
-            <ChevronRight size={16} />
-          </button>
-        </div>
-      </div>
+      <DialogTitle className="sr-only">Matchday Annual {year}</DialogTitle>
       {result.data?.annual.played ? (
         <Story key={year} {...result.data} name={name} />
       ) : (
-        <div role="status" className="grid min-h-56 place-content-center gap-4 text-center">
+        <div role="status" className="grid h-full place-content-center justify-items-center gap-4 p-6 text-center">
+          <div className="flex items-center text-sm font-bold">
+            <button
+              aria-label="Previous year"
+              className="p-2"
+              disabled={year <= 1900}
+              onClick={() => setYear(year - 1)}
+            >
+              <ChevronLeft size={16} />
+            </button>
+            {year}
+            <button
+              aria-label="Next year"
+              className="p-2 disabled:opacity-30"
+              disabled={year >= current}
+              onClick={() => setYear(year + 1)}
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
           {result.isPending ? (
             'Putting your annual together…'
           ) : result.isError ? (
@@ -95,10 +93,7 @@ export default function MatchdayAnnual({ userId, name, initialYear }: Props) {
               Couldn’t load your matches.<Button onClick={() => result.refetch()}>Try again</Button>
             </>
           ) : (
-            <>
-              No confirmed matches in {year}.<br />
-              Try another year above.
-            </>
+            <>No confirmed matches in {year}. Try another year above.</>
           )}
         </div>
       )}
@@ -115,7 +110,7 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
   const current = Math.min(index, pages.length - 1)
   const page = pages[current]
   const last = current === pages.length - 1
-  const next = () => setIndex(last ? 0 : current + 1)
+  const next = () => setIndex(last ? current : current + 1)
   const back = () => setIndex(Math.max(0, current - 1))
   useLayoutEffect(() => {
     const el = canvas.current!
@@ -156,90 +151,80 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
       reduced.removeEventListener('change', finish)
     }
   }, [current, annual, name, pages])
-  function save() {
+  async function share() {
+    const blob = await new Promise<Blob | null>((resolve) => poster.current!.toBlob(resolve, 'image/png'))
+    if (!blob) return
+    const file = new File([blob], `Agon-${annual.year}-${current + 1}-${page.kind}.png`, { type: 'image/png' })
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: `My ${annual.year} Matchday Annual` })
+      } catch {
+        // The share sheet was dismissed.
+      }
+      return
+    }
+    // No file sharing here (most desktop browsers): save the image instead.
     const link = document.createElement('a')
-    link.href = poster.current!.toDataURL('image/png')
-    link.download = `Agon-${annual.year}-${current + 1}-${page.kind}.png`
+    link.href = URL.createObjectURL(blob)
+    link.download = file.name
     link.click()
+    URL.revokeObjectURL(link.href)
   }
   return (
     <div
-      className="grid gap-2"
+      className="absolute inset-0 flex touch-pan-y items-center justify-center"
       onKeyDown={(e) => {
         if (e.key === 'ArrowRight') next()
         if (e.key === 'ArrowLeft') back()
       }}
+      onTouchStart={(e) => {
+        touch.current = e.touches[0].clientX
+      }}
+      onTouchEnd={(e) => {
+        const delta = e.changedTouches[0].clientX - touch.current
+        if (Math.abs(delta) > 40) {
+          e.preventDefault()
+          if (delta > 0) back()
+          else next()
+        }
+      }}
     >
-      <div className="flex gap-1" aria-hidden>
-        {pages.map((_, i) => (
-          <span
-            key={i}
-            className={'h-1 flex-1 rounded-full ' + (i <= current ? 'bg-[#f8edd4]' : 'bg-white/20')}
-          />
-        ))}
-      </div>
-      <div
-        className="relative mx-auto w-full touch-pan-y"
-        style={{ maxWidth: 'calc((100dvh - 165px) * 0.5625)' }}
-        onTouchStart={(e) => {
-          touch.current = e.touches[0].clientX
-        }}
-        onTouchEnd={(e) => {
-          const delta = e.changedTouches[0].clientX - touch.current
-          if (Math.abs(delta) > 40) {
-            e.preventDefault()
-            if (delta > 0) back()
-            else next()
-          }
-        }}
-      >
-        <canvas role="img" ref={canvas} className="w-full rounded" width={1080} height={1920} />
-        <button
-          className="absolute inset-y-0 left-0 w-1/3"
-          tabIndex={-1}
-          aria-label="Previous card"
-          onClick={back}
-        />
-        <button
-          className="absolute inset-y-0 right-0 w-2/3"
-          tabIndex={-1}
-          aria-label="Next card"
-          onClick={next}
-        />
-      </div>
-      <div className="flex items-center justify-between">
-        <Button variant="ghost" disabled={!current} onClick={back}>
-          <ChevronLeft />
-          Back
-        </Button>
-        <span aria-live="polite" className="text-sm">
-          {current + 1} / {pages.length}
-        </span>
-        <Button variant="ghost" onClick={next}>
-          {last ? (
-            <>
-              Replay
-              <RotateCcw />
-            </>
-          ) : (
-            <>
-              Next
-              <ChevronRight />
-            </>
-          )}
-        </Button>
-      </div>
-      <div className="flex items-center justify-center gap-6 text-sm">
+      <div className="relative aspect-[9/16]" style={{ width: 'min(100vw, 100dvh * 0.5625)' }}>
+        <canvas role="img" ref={canvas} className="block h-full w-full" width={1080} height={1920} />
+        <button className="absolute inset-y-0 left-0 w-1/3" tabIndex={-1} aria-label="Previous card" onClick={back} />
+        <button className="absolute inset-y-0 right-0 w-2/3" tabIndex={-1} aria-label="Next card" onClick={next} />
         {'game' in page && (
-          <Link className="underline" to={'/matches/' + page.game.id}>
+          <Link
+            className="absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-black/40 px-4 py-2 text-sm underline backdrop-blur"
+            to={'/matches/' + page.game.id}
+          >
             View match
           </Link>
         )}
-        <Button className="bg-[#f8edd4] text-[#201e1a] hover:bg-white" onClick={save}>
-          <Download />
-          Save PNG
-        </Button>
       </div>
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 mx-auto flex w-[min(100vw,calc(100dvh*0.5625))] gap-1 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]"
+        aria-hidden
+      >
+        {pages.map((_, i) => (
+          <span
+            key={i}
+            className={'h-1 flex-1 rounded-full ' + (i <= current ? 'bg-[#f8edd4]' : 'bg-white/30')}
+          />
+        ))}
+      </div>
+        {last && (
+          <Button
+            className="absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 bg-[#f8edd4] text-[#201e1a] hover:bg-white"
+            onClick={share}
+          >
+            <Share2 />
+            Share
+          </Button>
+        )}
+      <span aria-live="polite" className="sr-only">
+        {current + 1} / {pages.length}
+      </span>
     </div>
   )
 }

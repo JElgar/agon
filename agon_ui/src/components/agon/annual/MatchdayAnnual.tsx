@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { ChevronLeft, ChevronRight, Share2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ExternalLink, Share2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { fetchClient } from '@/lib/api-client'
@@ -193,14 +193,6 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
         <canvas role="img" ref={canvas} className="block h-full w-full" width={1080} height={1920} />
         <button className="absolute inset-y-0 left-0 w-1/3" tabIndex={-1} aria-label="Previous card" onClick={back} />
         <button className="absolute inset-y-0 right-0 w-2/3" tabIndex={-1} aria-label="Next card" onClick={next} />
-        {'game' in page && (
-          <Link
-            className="absolute bottom-6 left-1/2 -translate-x-1/2 rounded-full bg-black/40 px-4 py-2 text-sm underline backdrop-blur"
-            to={'/matches/' + page.game.id}
-          >
-            View match
-          </Link>
-        )}
       </div>
       <div
         className="pointer-events-none absolute inset-x-0 top-0 mx-auto flex w-[min(100vw,calc(100dvh*0.5625))] gap-1 px-3 pt-[max(0.75rem,env(safe-area-inset-top))]"
@@ -213,6 +205,14 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
           />
         ))}
       </div>
+        {'game' in page && (
+          <Button asChild className="absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 bg-[#f8edd4] text-[#201e1a] hover:bg-white">
+            <Link to={'/matches/' + page.game.id}>
+              <ExternalLink />
+              View match
+            </Link>
+          </Button>
+        )}
         {last && (
           <Button
             className="absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 bg-[#f8edd4] text-[#201e1a] hover:bg-white"

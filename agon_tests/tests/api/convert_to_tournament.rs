@@ -1122,4 +1122,9 @@ async fn ending_a_rotating_tournament_completes_it() {
 
     let again = tournaments_tournament_id_end_post(&t.owner, &tournament_id).await;
     assert_status(again, reqwest::StatusCode::BAD_REQUEST);
+
+    let saved = tournaments_tournament_id_get(&t.owner, &tournament_id)
+        .await
+        .expect("read back ended tournament");
+    assert_eq!(saved.status, "completed");
 }

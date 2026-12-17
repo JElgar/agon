@@ -151,15 +151,21 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
       reduced.removeEventListener('change', finish)
     }
   }, [current, annual, name, pages])
+  const shareUrl = `${window.location.origin}/profile?annual=${annual.year}`
+  const [copied, setCopied] = useState(false)
+  async function copyLink() {
+    await navigator.clipboard.writeText(shareUrl)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
   async function share() {
     const blob = await new Promise<Blob | null>((resolve) => poster.current!.toBlob(resolve, 'image/png'))
     if (!blob) return
     const file = new File([blob], `Agon-${annual.year}-${current + 1}-${page.kind}.png`, { type: 'image/png' })
-    const url = `${window.location.origin}/profile?annual=${annual.year}`
     const text = `My ${annual.year} on Agon. See yours:`
     if (navigator.canShare?.({ files: [file] })) {
       try {
-        await navigator.share({ files: [file], title: `My ${annual.year} on Agon`, text, url })
+        await navigator.share({ files: [file], title: `My ${annual.year} on Agon`, text, url: shareUrl })
       } catch {
         // The share sheet was dismissed.
       }
@@ -174,7 +180,7 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
   }
   return (
     <div
-      className="absolute inset-0 flex touch-pan-y items-center justify-center"
+      className={'absolute inset-0 flex touch-pan-y justify-center ' + (last ? 'items-start pt-12' : 'items-center')}
       onKeyDown={(e) => {
         if (e.key === 'ArrowRight') next()
         if (e.key === 'ArrowLeft') back()
@@ -191,7 +197,13 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
         }
       }}
     >
-      <div className="relative aspect-[9/16]" style={{ width: 'min(100vw, 100dvh * 0.5625)' }}>
+      <div
+        className={'relative aspect-[9/16] overflow-hidden transition-[width] ' + (last ? 'rounded-3xl' : '')}
+        style={{
+          // The last card shrinks into a rounded box to make room for the share panel.
+          width: last ? 'min(78vw, (100dvh - 300px) * 0.5625)' : 'min(100vw, 100dvh * 0.5625)',
+        }}
+      >
         <canvas role="img" ref={canvas} className="block h-full w-full" width={1080} height={1920} />
         <button className="absolute inset-y-0 left-0 w-1/3" tabIndex={-1} aria-label="Previous card" onClick={back} />
         <button className="absolute inset-y-0 right-0 w-2/3" tabIndex={-1} aria-label="Next card" onClick={next} />
@@ -216,13 +228,20 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
           </Button>
         )}
         {last && (
-          <Button
-            className="absolute bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 bg-[#f8edd4] text-[#201e1a] hover:bg-white"
-            onClick={share}
-          >
-            <Share2 />
-            Share
-          </Button>
+          <div className="absolute inset-x-0 bottom-0 z-10 mx-auto max-w-md rounded-t-[28px] bg-[#f8edd4] px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 text-[#201e1a]">
+            <div className="font-serif text-2xl font-bold italic">Share your year</div>
+            <p className="mb-3 mt-1 text-sm opacity-70">Your card goes out as an image. The link lets friends see their own year.</p>
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-[#201e1a]/10 py-2 pl-3 pr-1 text-sm">
+              <span className="truncate">Link to their own annual</span>
+              <Button variant="ghost" size="sm" className="font-bold" onClick={copyLink}>
+                {copied ? 'Copied' : 'Copy link'}
+              </Button>
+            </div>
+            <Button className="mt-3 h-14 w-full bg-[#201e1a] text-base font-bold text-[#f8edd4] hover:bg-black" onClick={share}>
+              <Share2 />
+              Share my year
+            </Button>
+          </div>
         )}
       <span aria-live="polite" className="sr-only">
         {current + 1} / {pages.length}

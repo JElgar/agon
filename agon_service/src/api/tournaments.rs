@@ -770,11 +770,15 @@ impl TournamentsApi {
         dao.set_tournament_status(&tournament_id, "in_progress", "completed")
             .await
             .map_err(dao_internal)?;
-        let tournament = dao
+        let Some(tournament) = dao
             .get_tournament(&tournament_id)
             .await
             .map_err(dao_internal)?
-            .unwrap_or(tournament);
+        else {
+            return Ok(EndTournamentResponse::NotFound(PlainText(
+                "tournament not found".into(),
+            )));
+        };
         Ok(EndTournamentResponse::Tournament(Json(
             tournament_from_record(&tournament),
         )))

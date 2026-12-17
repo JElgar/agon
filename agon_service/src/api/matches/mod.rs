@@ -162,7 +162,9 @@ impl MatchesApi {
         let sports: Vec<&str> = match_types.iter().map(match_type_tag).collect();
         let team_id_refs: Vec<&str> = team_ids.iter().map(String::as_str).collect();
         let status_tag = status.as_ref().map(match_status_str);
+        let own_history = participant.as_deref() == Some(caller_uid.as_str());
         let filters = agon_services_core::opensearch::matches::MatchFilters {
+            include_lineup: own_history,
             q: query.as_deref(),
             sports: &sports,
             status: status_tag,
@@ -234,6 +236,17 @@ impl MatchesApi {
                     i_liked,
                     &tournaments,
                 );
+                if own_history && m.confirmed_score.is_some() {
+                    m.viewer_lineup = hit.lineup.as_ref().map(|side| crate::models::ViewerLineup {
+                        side_id: side.side_id.clone(),
+                        teammate_user_ids: side
+                            .player_ids
+                            .iter()
+                            .filter(|id| *id != &caller_uid)
+                            .cloned()
+                            .collect(),
+                    });
+                }
                 hydrate_sides_from_cache(&mut m.sides, &team_metas);
                 sign_search_match_headers(assets, &mut m);
                 items.push(m);

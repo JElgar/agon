@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { FileText, Info, LogOut, Search, Settings, Share2, Users, Watch, Youtube } from 'lucide-react'
@@ -12,6 +12,7 @@ import { SportBreakdownBar } from '@/components/agon/SportBreakdownBar'
 import { SportProgressRow } from '@/components/agon/SportProgressRow'
 import { ProfileMatchRow } from '@/components/agon/ProfileMatchRow'
 import { Chip } from '@/components/agon/Chip'
+import { Dialog, DialogTrigger } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
@@ -35,6 +36,8 @@ import {
   ratingFor,
   type LadderPlacement,
 } from '@/lib/rating'
+
+const MatchdayAnnual = lazy(() => import('@/components/agon/annual/MatchdayAnnual'))
 
 type UserProfile = components['schemas']['UserProfile']
 type SearchMatch = components['schemas']['SearchMatch']
@@ -228,6 +231,8 @@ function OwnProfile({
   const narrowed = filter !== 'all' || q.trim() !== ''
 
   const { data: summary } = useUserSummary(profile.id)
+  const [annualOpen, setAnnualOpen] = useState(false)
+  const latestAppearance = matches.find(m => m.viewer_lineup && m.confirmed_score)
   const matches_played = summary ? totalMatches(summary) : 0
   const wins = summary ? totalWins(summary) : 0
   const winRate = summary ? overallWinRate(summary) : null
@@ -294,6 +299,24 @@ function OwnProfile({
           />
         </div>
       </div>
+
+      <Dialog open={annualOpen} onOpenChange={setAnnualOpen}>
+        <DialogTrigger className="flex items-center justify-between rounded-xl bg-[#f8edd4] px-5 py-4 text-left text-[#201e1a]">
+          <span className="font-display text-xl font-extrabold">
+            Matchday <em className="font-serif text-[#ba311b]">Annual</em>
+          </span>
+          <span className="text-sm font-bold">Your year →</span>
+        </DialogTrigger>
+        {annualOpen && (
+          <Suspense fallback={<span role="status">Opening annual…</span>}>
+            <MatchdayAnnual
+              userId={profile.id}
+              name={profile.name}
+              initialYear={latestAppearance ? new Date(latestAppearance.starts_at).getFullYear() : new Date().getFullYear()}
+            />
+          </Suspense>
+        )}
+      </Dialog>
 
       {/* Below the header, desktop splits into "Your matches" (primary,
           grows) beside "Your sports" (a fixed 380px rail) — DOM order

@@ -27,6 +27,7 @@ name = "agon_core_mobile"
 version = "0.1.0"
 dependencies = [
  "agon_core",
+ "agon_design",
  "serde",
  "serde_json",
  "thiserror 2.0.12",
@@ -39,6 +40,13 @@ version = "0.1.0"
 dependencies = [
  "agon_core",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "agon_design"
+version = "0.1.0"
+dependencies = [
+ "uniffi",
 ]
 
 [[package]]
@@ -5481,6 +5489,7 @@ checksum = "3291800a6b06569f7d3e15bdb6dc235e0f0c8bd3eb07177f430057feb076415f"
 dependencies = [
  "anyhow",
  "camino",
+ "cargo_metadata",
  "clap",
  "uniffi_bindgen",
  "uniffi_core",

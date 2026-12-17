@@ -48,7 +48,7 @@ fun Pitch(teams: List<Team>, colors: Palette) {
             }
         }
         val diameter = minOf(Design.avatar, maxWidth * .1f)
-        val size = with(LocalDensity.current) { 13.dp.toSp() }
+        val size = with(LocalDensity.current) { Design.caption.fontSize.value.dp.toSp() }
         teams.forEachIndexed { side, team ->
             val fill = if (side == 0) colors.primary else colors.redKit
             team.ids.forEachIndexed { i, id ->

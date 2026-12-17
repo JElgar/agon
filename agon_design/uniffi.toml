@@ -1,0 +1,7 @@
+[bindings.kotlin]
+package_name = "app.agon.design"
+cdylib_name = "agon_core_mobile"
+
+[bindings.swift]
+module_name = "AgonDesign"
+generate_module_map = false

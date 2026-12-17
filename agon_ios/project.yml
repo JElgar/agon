@@ -14,6 +14,7 @@ targets:
     sources:
       - Agon
       - generated/AgonCore.swift
+      - generated/AgonDesign.swift
       - ../agon_design/res/font
       - path: ../agon_design/licenses
         buildPhase: resources
@@ -32,7 +33,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CURRENT_PROJECT_VERSION: 1
         MARKETING_VERSION: 0.1.0
-        SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/generated"
+        SWIFT_OBJC_BRIDGING_HEADER: Agon/Agon-Bridging-Header.h
         LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/generated/$(PLATFORM_NAME)"
         OTHER_LDFLAGS: "$(inherited) -lagon_core_mobile -framework Security -framework CoreFoundation"
         "ONLY_ACTIVE_ARCH[sdk=iphonesimulator*]": YES

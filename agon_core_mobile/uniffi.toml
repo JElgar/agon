@@ -4,4 +4,4 @@ cdylib_name = "agon_core_mobile"
 
 [bindings.swift]
 module_name = "AgonCore"
-ffi_module_name = "AgonCoreFFI"
+generate_module_map = false

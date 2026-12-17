@@ -1,4 +1,4 @@
-//! Small, typed two-side preview for native clients. All balancing stays in agon_core.
+//! UniFFI library for the native clients. All balancing stays in agon_core.
 use agon_core::team_builder::{
     PlanInput, plan,
     plan::{DisplayedRating, PlanPlayer, Scope},
@@ -6,6 +6,7 @@ use agon_core::team_builder::{
 };
 
 uniffi::setup_scaffolding!();
+agon_design::uniffi_reexport_scaffolding!();
 
 #[derive(uniffi::Record)]
 #[cfg_attr(test, derive(serde::Deserialize))]

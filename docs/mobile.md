@@ -5,24 +5,23 @@ sample players, call the Rust planner with seed 1 and increment the seed on
 each shuffle. No account, server, API keys or web build are needed.
 
 Run commands from the repository root. Use stable Rust with rustup (the
-workspace uses edition 2024), Python 3.9+ and Bash on Linux or macOS.
+workspace uses edition 2024) and Bash on Linux or macOS.
 
 ## Shared code
 
 | Path | Responsibility |
 | --- | --- |
 | `agon_core` | Existing platform-independent planner, ratings and solver |
-| `agon_core_mobile` | UniFFI records, errors and a two-side `autoAssign` adapter |
-| `agon_design` | Light and dark colors, dimensions, type styles and bundled fonts |
+| `agon_core_mobile` | One UniFFI library exporting the two-side `autoAssign` adapter and `agon_design` |
+| `agon_design` | Rust crate defining the `designTokens()` API, plus bundled fonts and licenses |
 | `agon_mobile_tests` | Input roster and expected teams for the first two draws |
 | `agon_android` | Android 10+ Compose app and instrumentation tests |
 | `agon_ios` | iOS 17+ SwiftUI app and XCUITests |
 
 ```sh
-cargo test --locked -p agon_core -p agon_core_mobile
-cargo fmt -p agon_core_mobile --check
-cargo clippy --locked -p agon_core_mobile --all-targets -- -D warnings
-python3 agon_design/generate.py --check
+cargo test --locked -p agon_core -p agon_core_mobile -p agon_design
+cargo fmt -p agon_design -p agon_core_mobile --check
+cargo clippy --locked -p agon_design -p agon_core_mobile --all-targets -- -D warnings
 agon_core_mobile/generate.sh
 ```
 
@@ -96,9 +95,21 @@ xcodebuild test -project agon_ios/Agon.xcodeproj -scheme Agon \
 
 ## Design and checks
 
-Edit `agon_design/tokens.json`, run `python3 agon_design/generate.py` and
-commit the updated `Design.swift` and `Design.kt`. Color pairs are in
-light, dark order. The cream, Agon blue, terracotta, wordmark and 20-point
+Edit [the Rust tokens](../agon_design/src/lib.rs) and rerun the platform's
+prepare script. The same UniFFI library ships the team builder and the
+theme. UniFFI reads each crate's `uniffi.toml` to generate separate bindings
+for the two APIs. Only the Rust definitions contain the shared token values.
+
+Each app calls `designTokens()` once on first use. It caches both palettes
+and switches between them when the system appearance changes.
+[Design.kt](../agon_android/app/src/main/java/app/agon/Design.kt) maps the
+records to Compose colors, dp, sp, bundled font resources and Material 3
+styles. [Design.swift](../agon_ios/Agon/Design.swift) converts them to
+SwiftUI colors, points and Dynamic Type fonts. These are native adapters.
+Update them when introducing a new token or font face. A value change
+only needs a Rust rebuild and app relaunch.
+
+The cream, Agon blue, terracotta, wordmark and 20-point
 cards follow `agon_ui/src/index.css`. The native dark palette uses navy.
 Both launcher icons use the existing [Agon artwork](../agon_garmin_app/resources/drawables/launcher_icon.svg).
 Both apps follow system appearance and stack the teams at large text sizes.
@@ -111,7 +122,7 @@ Fonts families [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces
 `agon_design/licenses`.
 
 [Native mobile CI](../.github/workflows/mobile.yml) runs on relevant pull
-requests, pushes to main and manual dispatch. It checks tokens and Rust,
+requests, pushes to main and manual dispatch. It tests both palettes for text contrast, runs the Rust checks,
 assembles Android and runs Compose tests in an API 35 emulator, and builds
 and tests iOS on a macOS runner. Both UI suites check player membership
 before and after tapping **Shuffle teams**.

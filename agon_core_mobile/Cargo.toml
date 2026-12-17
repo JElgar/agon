@@ -12,10 +12,11 @@ path = "src/bindgen.rs"
 required-features = ["cli"]
 
 [features]
-cli = ["uniffi/cli"]
+cli = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
 agon_core = { path = "../agon_core" }
+agon_design = { path = "../agon_design" }
 uniffi = { version = "0.29.5", default-features = false }
 thiserror = "2"
 

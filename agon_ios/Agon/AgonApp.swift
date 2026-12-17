@@ -28,7 +28,7 @@ struct TeamBuilder: View {
     @State private var teams: [Team] = []
     @State private var failed = false
     @State private var showInfo = false
-    private var colors: Palette { scheme == .dark ? .dark : .light }
+    private var colors: Palette { scheme == .dark ? Design.dark : Design.light }
 
     var body: some View {
         ScrollView {
@@ -66,7 +66,7 @@ struct TeamBuilder: View {
                 .foregroundStyle(colors.onPrimary)
                 .accessibilityIdentifier("shuffle")
             }
-            .frame(maxWidth: 580)
+            .frame(maxWidth: Design.contentWidth)
             .padding(Design.lg)
             .frame(maxWidth: .infinity)
         }
@@ -78,8 +78,8 @@ struct TeamBuilder: View {
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 HStack(spacing: Design.sm) {
-                    Circle().strokeBorder(colors.blue, lineWidth: 3)
-                        .frame(width: 16, height: 16)
+                    Circle().strokeBorder(colors.blue, lineWidth: Design.ringStroke)
+                        .frame(width: Design.brandRing, height: Design.brandRing)
                     Text("Agon").font(Design.brand)
                 }
                 .accessibilityElement(children: .combine)
@@ -116,7 +116,7 @@ struct TeamBuilder: View {
     private func teamCard(_ team: Team, name: String, accent: Color) -> some View {
         VStack(alignment: .leading, spacing: Design.md) {
             HStack(spacing: Design.sm) {
-                Circle().fill(accent).frame(width: 12, height: 12)
+                Circle().fill(accent).frame(width: Design.teamDot, height: Design.teamDot)
                 Text(name).font(Design.heading).accessibilityAddTraits(.isHeader)
             }
             ForEach(team.ids, id: \.self) { id in

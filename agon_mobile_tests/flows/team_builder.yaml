@@ -3,21 +3,17 @@ name: Learn how teams are built and shuffle the draw
 ---
 - launchApp:
     clearState: true
-- assertVisible: "Team builder"
-- tapOn: "How teams are built"
-- assertVisible: "Agon balances the teams using player ratings.*"
-- tapOn: "Done"
-- assertNotVisible: "Agon balances the teams using player ratings.*"
-
-- assertVisible: ".*Draw 1"
-- scrollUntilVisible:
-    element: "Blues, Maya"
-- scrollUntilVisible:
-    element: "Shuffle teams"
-- tapOn: "Shuffle teams"
-- scrollUntilVisible:
-    element: "Reds, Maya"
-    direction: UP
-- scrollUntilVisible:
-    element: ".*Draw 2"
-    direction: UP
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - startRecording: android-team-builder
+- runFlow:
+    file: shared/team_builder.yaml
+    env:
+      TARGET: app.agon
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - stopRecording

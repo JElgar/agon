@@ -95,11 +95,15 @@ xcodebuild test -project agon_ios/Agon.xcodeproj -scheme Agon \
 
 ## Shared end-to-end tests with Maestro
 
-The [team builder flow](../agon_mobile_tests/flows/team_builder.yaml) drives the
-installed app through accessibility labels on both platforms. It opens and
+The [mobile flow](../agon_mobile_tests/flows/team_builder.yaml) launches the
+installed app and records the Android run. The [shared steps](../agon_mobile_tests/flows/shared/team_builder.yaml)
+use accessibility labels on both platforms. The test opens and
 dismisses the help dialog, shuffles the teams and verifies that the draw
 number changes and Maya moves from Blues to Reds. The native Compose and
 XCUITest suites check all eight players against the JSON fixtures.
+Keep platform setup in the calling flow. Once the website offers this same
+screen and sample data, a web flow can open its URL and pass that URL as
+`TARGET` to the shared steps. The current web suite uses Playwright.
 
 Use JDK 17 and the same Maestro CLI as CI. With `curl`, `shasum` and `unzip`
 available, run this once per shell or use an existing Maestro installation.
@@ -122,7 +126,9 @@ maestro test agon_mobile_tests/flows
 
 With multiple devices, use `maestro list-devices` and
 `maestro --device DEVICE_ID test agon_mobile_tests/flows`. The flow runs
-locally without a Maestro Cloud account. CI uploads Maestro diagnostics
+locally without a Maestro Cloud account. Add `--test-output-dir /tmp/agon-results`
+to choose where Maestro saves its output. Download `android-team-builder.mp4`
+from the GitHub Actions run's artifacts. CI also uploads Maestro diagnostics
 on failure as `maestro-android` or `maestro-ios`.
 
 ## Design and checks

@@ -14,7 +14,7 @@ workspace uses edition 2024) and Bash on Linux or macOS.
 | `agon_core` | Existing platform-independent planner, ratings and solver |
 | `agon_core_mobile` | One UniFFI library exporting the two-side `autoAssign` adapter and `agon_design` |
 | `agon_design` | Rust crate defining the `designTokens()` API, plus bundled fonts and licenses |
-| `agon_mobile_tests` | Input roster and expected teams for the first two draws |
+| `agon_mobile_tests` | Shared Maestro flows, input roster and expected teams for the first two draws |
 | `agon_android` | Android 10+ Compose app and instrumentation tests |
 | `agon_ios` | iOS 17+ SwiftUI app and XCUITests |
 
@@ -93,6 +93,38 @@ xcodebuild test -project agon_ios/Agon.xcodeproj -scheme Agon \
   -destination 'platform=iOS Simulator,id=REPLACE_WITH_UDID'
 ```
 
+## Shared end-to-end tests with Maestro
+
+The [team builder flow](../agon_mobile_tests/flows/team_builder.yaml) drives the
+installed app through accessibility labels on both platforms. It opens and
+dismisses the help dialog, shuffles the teams and verifies that the draw
+number changes and Maya moves from Blues to Reds. The native Compose and
+XCUITest suites check all eight players against the JSON fixtures.
+
+Use JDK 17 and the same Maestro CLI as CI. With `curl`, `shasum` and `unzip`
+available, run this once per shell or use an existing Maestro installation.
+
+```sh
+tools_dir=$(mktemp -d)
+agon_mobile_tests/install-maestro.sh "$tools_dir"
+export PATH="$tools_dir/maestro/bin:$PATH"
+maestro check-syntax agon_mobile_tests/flows/*.yaml
+```
+
+Start an Android emulator and run `agon_android/gradlew -p agon_android installDebug`
+after any instrumentation tests, or run the Agon scheme on an iPhone simulator
+from Xcode. With one device running, use the same command for either app.
+**The flow clears local Agon data** on the selected device before launch.
+
+```sh
+maestro test agon_mobile_tests/flows
+```
+
+With multiple devices, use `maestro list-devices` and
+`maestro --device DEVICE_ID test agon_mobile_tests/flows`. The flow runs
+locally without a Maestro Cloud account. CI uploads Maestro diagnostics
+on failure as `maestro-android` or `maestro-ios`.
+
 ## Design and checks
 
 Edit [the Rust tokens](../agon_design/src/lib.rs) and rerun the platform's
@@ -130,8 +162,8 @@ in parallel as soon as change detection finishes.
 | Workflow | What it runs | Platform-specific paths |
 | --- | --- | --- |
 | [Shared mobile checks](../.github/workflows/build-mobile-shared.yml) | Rust formatting, Clippy, core, design and adapter tests | — |
-| [Android](../.github/workflows/build-android.yml) | APK builds, lint and API 35 emulator tests | `agon_android/` |
-| [iOS](../.github/workflows/build-ios.yml) | Xcode build and simulator tests on macOS | `agon_ios/` |
+| [Android](../.github/workflows/build-android.yml) | APK builds, lint, instrumentation tests and Maestro on API 35 | `agon_android/` |
+| [iOS](../.github/workflows/build-ios.yml) | Xcode build, XCUITests and Maestro on an iPhone simulator | `agon_ios/` |
 
 Changes to `agon_core/`, `agon_core_mobile/`, `agon_design/`, `agon_mobile_tests/`,
 or the root `Cargo.toml` or `Cargo.lock` select all three. Editing a workflow

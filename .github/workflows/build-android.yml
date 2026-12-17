@@ -30,14 +30,26 @@ jobs:
       - run: cargo install cargo-ndk --version 4.1.2 --locked
       - run: agon_android/prepare.sh
       - run: agon_android/gradlew -p agon_android assembleDebug assembleDebugAndroidTest lintDebug
+      - name: Install Maestro
+        run: agon_mobile_tests/install-maestro.sh "$RUNNER_TEMP"
       - name: Enable KVM for the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - uses: reactivecircus/android-emulator-runner@v2
+      - name: Run Android instrumentation tests and Maestro
+        uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
           disable-animations: true
-          script: agon_android/gradlew -p agon_android connectedDebugAndroidTest
+          script: |
+            agon_android/gradlew -p agon_android connectedDebugAndroidTest
+            adb install -r agon_android/app/build/outputs/apk/debug/app-debug.apk
+            "$RUNNER_TEMP/maestro/bin/maestro" test agon_mobile_tests/flows --test-output-dir "$RUNNER_TEMP/maestro-results"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: maestro-android
+          path: ${{ runner.temp }}/maestro-results
+          if-no-files-found: ignore

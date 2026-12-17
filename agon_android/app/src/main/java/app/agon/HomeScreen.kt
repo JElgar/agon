@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import app.agon.core.*
 import java.time.Instant
@@ -94,12 +95,16 @@ fun HomeScreen(colors: Palette) {
         },
         bottomBar = {
             if (!nested) NavigationBar(containerColor = colors.card) {
-                NavigationBarItem(selected = page == Page.Feed, onClick = { page = Page.Feed },
+                val items = NavigationBarItemDefaults.colors(
+                    selectedIconColor = colors.blue, selectedTextColor = colors.blue,
+                    indicatorColor = colors.blueTint
+                )
+                NavigationBarItem(colors = items, selected = page == Page.Feed, onClick = { page = Page.Feed },
                     icon = { Icon(Icons.Default.Home, null) }, label = { Text("Feed", style = Design.caption) })
                 FilledIconButton(onClick = { page = Page.Create }, modifier = Modifier.size(54.dp)) {
                     Icon(Icons.Default.Add, "Create")
                 }
-                NavigationBarItem(selected = page == Page.Profile, onClick = { page = Page.Profile },
+                NavigationBarItem(colors = items, selected = page == Page.Profile, onClick = { page = Page.Profile },
                     icon = { Icon(Icons.Default.Person, null) }, label = { Text("Profile", style = Design.caption) })
             }
         }
@@ -305,8 +310,17 @@ private fun CreatePage(colors: Palette, navigate: (Page) -> Unit) {
         Tile("Tournament", "Explore knockout and league formats", Icons.Default.Star,
             colors, modifier.clickable { navigate(Page.Tournament) })
     }
-    if (LocalDensity.current.fontScale > 1.3f) tiles(Modifier)
-    else Row(horizontalArrangement = Arrangement.spacedBy(Design.md)) { tiles(Modifier.weight(1f)) }
+    val label = rememberTextMeasurer().measure("Tournament", style = Design.heading)
+    val tileWidth = with(LocalDensity.current) { label.size.width.toDp() } + Design.lg * 2
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < tileWidth * 2 + Design.md) {
+            Column(verticalArrangement = Arrangement.spacedBy(Design.md)) { tiles(Modifier) }
+        } else {
+            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(Design.md)) {
+                tiles(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+    }
 }
 
 @Composable

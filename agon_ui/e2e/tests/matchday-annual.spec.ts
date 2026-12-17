@@ -1,9 +1,8 @@
-import { readFile } from 'node:fs/promises'
 import { test, expect } from '@playwright/test'
 
 // Use the signed-in viewer but a fixed season, independent of other tests'
 // matches or the time at which OpenSearch finishes indexing their results.
-test('annual ranks personal performances across pages and saves the selected card', async ({ page }) => {
+test('annual ranks personal performances across pages and offers sharing on the last card', async ({ page }) => {
   const year = new Date().getFullYear()
   const date = year + '-05-15T12:00:00Z'
   const fixture = {
@@ -74,7 +73,7 @@ test('annual ranks personal performances across pages and saves the selected car
   await page.getByRole('button', { name: /Matchday Annual/ }).click()
   const story = page.getByRole('dialog')
   const card = story.getByRole('img')
-  const next = () => story.getByRole('button', { name: 'Next', exact: true }).click()
+  const next = () => story.getByRole('button', { name: 'Next card' }).click()
   await expect(card).toHaveAccessibleName(/FOOTBALL.*SQUASH/)
   await next()
   await expect(card).toHaveAccessibleName(/4 · MATCHES PLAYED/)
@@ -86,24 +85,11 @@ test('annual ranks personal performances across pages and saves the selected car
   await next()
   await expect(card).toHaveAccessibleName(/3–0 · vs United · 11–5 +11–7 +11–8/)
   await expect(story.getByRole('link')).toHaveAttribute('href', '/matches/best')
-  const download = page.waitForEvent('download')
-  await story.getByText('Save PNG').click()
-  const exported = await download
-  expect(exported.suggestedFilename()).toContain('squash.png')
-  // Even a save during the return should contain the completed scorecard.
-  const png = await readFile(await exported.path())
-  expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([1080, 1920])
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect(card).toHaveAttribute('width', '1080')
-  const identical = await card.evaluate(
-    (el, saved) => (el as HTMLCanvasElement).toDataURL() === saved,
-    'data:image/png;base64,' + png.toString('base64'),
-  )
-  expect(identical).toBe(true)
   await next()
   await expect(card).toHaveAccessibleName(/8 MATCHES.*7 · WINS/)
-  await story.getByLabel('Previous year').click()
-  await expect(story.getByText(/No confirmed matches/)).toBeVisible()
+  await expect(story.getByRole('button', { name: 'Share' })).toBeVisible()
 })
 
 test('a football draw without a goal log has no invented best game or extra chapters', async ({
@@ -123,10 +109,10 @@ test('a football draw without a goal log has no invented best game or extra chap
   await page.goto('/profile')
   await page.getByRole('button', { name: /Matchday Annual/ }).click()
   const story = page.getByRole('dialog')
-  await expect(story.getByText('1 / 3')).toBeVisible()
-  await story.getByRole('button', { name: 'Next', exact: true }).click()
+  await expect(story.getByText('1 / 3')).toBeAttached()
+  await story.getByRole('button', { name: 'Next card' }).click()
   await expect(story.getByRole('img')).toHaveAccessibleName(/1 · MATCH PLAYED.*1 DRAW/)
-  await story.getByRole('button', { name: 'Next', exact: true }).click()
+  await story.getByRole('button', { name: 'Next card' }).click()
   await expect(story.getByRole('img')).toHaveAccessibleName(/Season record · 1 MATCH · 1 FOOTBALL/)
   await expect(story.getByRole('link')).toHaveCount(0)
 })

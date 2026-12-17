@@ -15,9 +15,28 @@ class TeamBuilderTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
+    fun feedProfileAndPreviewStates() {
+        compose.onNodeWithText("Coming up").assertIsDisplayed()
+        compose.onNodeWithText("63%").assertIsDisplayed()
+        compose.onNodeWithText("Profile").performClick()
+        compose.onNodeWithText("@mayaellis").assertIsDisplayed()
+        compose.onNodeWithText("Your sports").assertIsDisplayed()
+        compose.onNodeWithText("Feed").performClick()
+        compose.onNodeWithContentDescription("Preview data").performClick()
+        compose.onNodeWithText("Empty season").performClick()
+        compose.onNodeWithText("Your feed is empty").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Preview data").performClick()
+        compose.onNodeWithText("Offline").performClick()
+        compose.onNodeWithText("Retry").performClick()
+        compose.onNodeWithText("Coming up").assertIsDisplayed()
+    }
+
+    @Test
     fun balancedDrawAndShuffle() {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val draws = JSONArray(assets.open("draws.json").bufferedReader().use { it.readText() })
+        compose.onNodeWithContentDescription("Create").performClick()
+        compose.onNodeWithText("Match").performClick()
         compose.onNodeWithText("Team builder").assertIsDisplayed()
         repeat(draws.length()) { index ->
             if (index > 0) {

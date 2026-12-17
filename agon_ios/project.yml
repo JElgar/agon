@@ -18,7 +18,6 @@ targets:
       - ../agon_design/res/font
       - path: ../agon_design/licenses
         buildPhase: resources
-      - ../agon_mobile_tests/input/roster.json
     info:
       path: Agon/Info.plist
       properties:

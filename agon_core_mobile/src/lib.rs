@@ -5,11 +5,11 @@ use agon_core::team_builder::{
     solver::Method,
 };
 
+mod home;
 uniffi::setup_scaffolding!();
 agon_design::uniffi_reexport_scaffolding!();
 
-#[derive(uniffi::Record)]
-#[cfg_attr(test, derive(serde::Deserialize))]
+#[derive(uniffi::Record, serde::Deserialize)]
 pub struct Player {
     pub id: String,
     pub rating: i32,
@@ -81,6 +81,23 @@ pub fn auto_assign(players: Vec<Player>, seed: u64) -> Result<Vec<Team>, TeamErr
         .collect())
 }
 
+/// Keep the mock roster out of both UI layers.
+#[uniffi::export]
+pub fn sample_draw(seed: u64) -> Result<Vec<Team>, TeamError> {
+    let players: Vec<Player> = serde_json::from_str(include_str!(
+        "../../agon_mobile_tests/input/roster.json"
+    ))
+    .map_err(|error| TeamError::Build {
+        detail: error.to_string(),
+    })?;
+    if players.len() != 8 {
+        return Err(TeamError::Build {
+            detail: "Expected eight sample players".into(),
+        });
+    }
+    auto_assign(players, seed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,7 +114,7 @@ mod tests {
         assert_eq!(expected.len(), 2);
         assert_ne!(expected[0], expected[1]);
         for (index, sides) in expected.into_iter().enumerate() {
-            let teams = auto_assign(roster(), index as u64 + 1).unwrap();
+            let teams = sample_draw(index as u64 + 1).unwrap();
             assert_eq!(teams.len(), sides.len());
             for (team, ids) in teams.iter().zip(sides) {
                 assert_eq!(team.ids, ids);

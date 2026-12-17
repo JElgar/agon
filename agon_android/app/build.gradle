@@ -29,7 +29,6 @@ android {
             java.srcDir '../generated/kotlin'
             jniLibs.srcDir '../generated/jniLibs'
             res.srcDir '../../agon_design/res'
-            assets.srcDir '../../agon_mobile_tests/input'
             assets.srcDir '../../agon_design/licenses'
         }
         androidTest.assets.srcDir '../../agon_mobile_tests/expected'
@@ -55,6 +54,7 @@ dependencies {
     androidTestImplementation compose
     implementation 'androidx.activity:activity-compose:1.10.1'
     implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.material:material-icons-core'
     implementation 'net.java.dev.jna:jna:5.17.0@aar'
 
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'

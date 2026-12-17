@@ -1,8 +1,14 @@
 # Native mobile development
 
-The apps open on a four-a-side football team builder. Both load the same eight
-sample players, call the Rust planner with seed 1 and increment the seed on
-each shuffle. No account, server, API keys or web build are needed.
+The apps open on Feed with a sample season, upcoming matches and results.
+Tap a card for a read-only match preview. Profile shows the same season
+broken down by sport. Use the top-right **Preview data** menu to try an
+empty season, a loading state or a failed load. **Retry** returns to the
+sample season. These scenarios use local data and require no account.
+
+**Create → Match** opens the four-a-side football team builder. Each
+shuffle increments the seed, starting from draw 1. **Create → Tournament**
+shows a guide to the formats. Neither path saves anything yet.
 
 Run commands from the repository root. Use stable Rust with rustup (the
 workspace uses edition 2024) and Bash on Linux or macOS.
@@ -11,10 +17,10 @@ workspace uses edition 2024) and Bash on Linux or macOS.
 
 | Path | Responsibility |
 | --- | --- |
-| `agon_core` | Existing platform-independent planner, ratings and solver |
+| `agon_core` | Platform-independent feed, stats, planner, ratings and solver |
 | `agon_core_mobile` | One UniFFI library exporting the two-side `autoAssign` adapter and `agon_design` |
 | `agon_design` | Rust crate defining the `designTokens()` API, plus bundled fonts and licenses |
-| `agon_mobile_tests` | Shared Maestro flows, input roster and expected teams for the first two draws |
+| `agon_mobile_tests` | Maestro flows, sample season, input roster and expected teams |
 | `agon_android` | Android 10+ Compose app and instrumentation tests |
 | `agon_ios` | iOS 17+ SwiftUI app and XCUITests |
 
@@ -33,9 +39,33 @@ interfaces and builds the corresponding native libraries. The CLI feature
 is only enabled for the host build. Keep UI state and presentation in the
 apps so other clients can reuse the same Rust crate.
 
+### Feed and profile
+
+[Home rules](../agon_core/src/home.rs) take a page in API order, viewer
+flags, an explicit clock and separate season totals. The upcoming list
+includes scheduled games the viewer is attending, invited to or can join,
+sorted soonest first. It excludes games over 24 hours past kickoff. The
+activity list omits scheduled games over 24 hours away. Win rates are
+rounded to whole percentages and absent for zero games.
+
+The [mobile adapter](../agon_core_mobile/src/home.rs) reads
+`agon_mobile_tests/input/home.json` at compile time. It converts the
+fixture's relative hours into Unix seconds and resolves match IDs into
+typed cards. The native views format dates in the device time zone.
+Rebuild the Rust library after editing either input fixture.
+
+The [WebAssembly adapter](../agon_core_wasm/src/lib.rs) exports
+`homeSections(input, nowSeconds)` and generated TypeScript types for a
+future web migration. Supply timestamps in seconds, map scheduled status
+to the `scheduled` flag and pass the API summary separately from the
+feed. This returns ordered match IDs so callers retain their existing
+match objects. The React app still uses its existing implementation.
+
+### Team builder
+
 The sample uses first names as unique IDs. The bridge accepts rated players
-and returns two ordered lists of IDs and average ratings. The screens use
-`input/roster.json`. Only tests read `expected/draws.json`, whose outer
+and returns two ordered lists of IDs and average ratings. Rust reads
+`input/roster.json` for both apps. Only tests read `expected/draws.json`, whose outer
 array follows seed order starting at 1. Within each draw the Blues come
 first and the Reds second. Review changes in the core solver or the seed
 before updating these expectations.
@@ -95,15 +125,14 @@ xcodebuild test -project agon_ios/Agon.xcodeproj -scheme Agon \
 
 ## Shared end-to-end tests with Maestro
 
-The [mobile flow](../agon_mobile_tests/flows/team_builder.yaml) launches the
-installed app and records the Android run. The [shared steps](../agon_mobile_tests/flows/shared/team_builder.yaml)
-use accessibility labels on both platforms. The test opens and
-dismisses the help dialog, shuffles the teams and verifies that the draw
-number changes and Maya moves from Blues to Reds. The native Compose and
-XCUITest suites check all eight players against the JSON fixtures.
-Keep platform setup in the calling flow. Once the website offers this same
-screen and sample data, a web flow can open its URL and pass that URL as
-`TARGET` to the shared steps. The current web suite uses Playwright.
+The [mobile flow](../agon_mobile_tests/flows/home.yaml) launches and
+records the installed app. The shared [home steps](../agon_mobile_tests/flows/shared/home.yaml)
+check upcoming and recent matches, open Profile and navigate through
+Create. The [team builder steps](../agon_mobile_tests/flows/shared/team_builder.yaml)
+open and dismiss help, shuffle the teams and verify the draw number
+changes and Maya moves from Blues to Reds. Native tests check both draws
+against the expected players. Compose also covers empty and failed loads.
+Keep platform setup in the calling flow. The web suite uses Playwright.
 
 Use JDK 17 and the same Maestro CLI as CI. With `curl`, `shasum` and `unzip`
 available, run this once per shell or use an existing Maestro installation.
@@ -127,7 +156,7 @@ maestro test agon_mobile_tests/flows
 With multiple devices, use `maestro list-devices` and
 `maestro --device DEVICE_ID test agon_mobile_tests/flows`. The flow runs
 locally without a Maestro Cloud account. Add `--test-output-dir /tmp/agon-results`
-to choose where Maestro saves its output. Download `android-team-builder.mp4`
+to choose where Maestro saves its output. Download `android-home.mp4` and `ios-home.mp4`
 from the GitHub Actions run's artifacts. CI also uploads Maestro diagnostics
 on failure as `maestro-android` or `maestro-ios`.
 

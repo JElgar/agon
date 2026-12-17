@@ -1,0 +1,12 @@
+appId: ${TARGET}
+---
+- assertVisible: "Coming up"
+- assertVisible: "(?s).*Parkside 4s.*"
+- scrollUntilVisible:
+    element: "(?s).*Evening kickabout.*"
+- tapOn: "Profile"
+- assertVisible: "@mayaellis"
+- assertVisible: "Your sports"
+- tapOn: "Create"
+- assertVisible: "What are you creating\\?"
+- tapOn: "(?s)Match.*"

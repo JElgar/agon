@@ -60,6 +60,7 @@ object Design {
     val buttonRadius = tokens.sizes.buttonRadius.toInt().dp
     val avatar = tokens.sizes.avatar.toInt().dp
     val contentWidth = tokens.sizes.contentWidth.toInt().dp
+    val upcomingWidth = tokens.sizes.upcomingWidth.toInt().dp
     val brandRing = tokens.sizes.brandRing.toInt().dp
     val ringStroke = tokens.sizes.ringStroke.toInt().dp
     val teamDot = tokens.sizes.teamDot.toInt().dp

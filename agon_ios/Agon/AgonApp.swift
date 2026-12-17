@@ -5,19 +5,8 @@ import SwiftUI
 struct AgonApp: App {
     var body: some Scene {
         WindowGroup {
-            NavigationStack { TeamBuilder() }
+            HomeView()
         }
-    }
-}
-
-private struct SamplePlayer: Decodable {
-    let id: String
-    let rating: Int32
-    let confidence: UInt32
-    let matches: UInt32
-
-    var player: Player {
-        Player(id: id, rating: rating, confidence: confidence, matches: matches)
     }
 }
 
@@ -99,12 +88,7 @@ struct TeamBuilder: View {
 
     private func build(_ seed: UInt64) {
         do {
-            guard let url = Bundle.main.url(forResource: "roster", withExtension: "json") else {
-                throw CocoaError(.fileNoSuchFile)
-            }
-            let roster = try JSONDecoder().decode([SamplePlayer].self, from: Data(contentsOf: url))
-            guard roster.count == 8 else { throw CocoaError(.fileReadCorruptFile) }
-            teams = try autoAssign(players: roster.map(\.player), seed: seed)
+            teams = try sampleDraw(seed: seed)
             draw = seed
             failed = false
             if seed > 1 { AccessibilityNotification.Announcement("Draw \(seed) ready").post() }

@@ -51,6 +51,7 @@ enum Design {
     static let buttonRadius = CGFloat(tokens.sizes.buttonRadius)
     static let avatar = CGFloat(tokens.sizes.avatar)
     static let contentWidth = CGFloat(tokens.sizes.contentWidth)
+    static let upcomingWidth = CGFloat(tokens.sizes.upcomingWidth)
     static let brandRing = CGFloat(tokens.sizes.brandRing)
     static let ringStroke = CGFloat(tokens.sizes.ringStroke)
     static let teamDot = CGFloat(tokens.sizes.teamDot)

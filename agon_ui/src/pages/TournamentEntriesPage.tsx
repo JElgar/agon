@@ -32,7 +32,6 @@ import { TeamPicker } from '@/components/agon/TeamPicker'
 import { CARD, ColourSwatches, FormSection } from '@/components/agon/logmatch/parts'
 import { tournamentEntryAudienceLabel } from '@/lib/tournaments'
 import {
-  TournamentJoinLinks,
   TournamentJoinRequests,
   TournamentWhoCanJoin,
 } from '@/components/agon/TournamentJoinSettings'
@@ -270,7 +269,6 @@ export function TournamentEntriesPage() {
               />
               <FormSection title="Joining">
                 <TournamentWhoCanJoin tournament={tournament} />
-                <TournamentJoinLinks tournament={tournament} />
               </FormSection>
             </>
           )}

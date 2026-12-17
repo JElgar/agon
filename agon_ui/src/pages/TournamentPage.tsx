@@ -69,6 +69,7 @@ import {
   type EntrantDisplay,
 } from "@/pages/TournamentEntriesPage";
 import { TournamentJoinBar, hasTournamentJoinBar } from "@/components/agon/TournamentJoinBar";
+import { ShareTournamentSheet } from "@/components/agon/ShareJoinSheet";
 import { TournamentWhoCanJoin } from "@/components/agon/TournamentJoinSettings";
 
 type Tournament = components["schemas"]["Tournament"];
@@ -102,6 +103,7 @@ export function TournamentPage() {
   // Finishing a round lands back here on the rounds tab (`?tab=rounds`), with
   // the next round ready to start.
   const [searchParams] = useSearchParams();
+  const [shareOpen, setShareOpen] = useState(false);
   // `null` until a tab is picked, which opens on the first tab.
   const [tab, setTab] = useState<TournamentTab | null>(
     searchParams.get("tab") === "rounds" ? "rounds" : null,
@@ -252,6 +254,9 @@ export function TournamentPage() {
   const isAdmin = tournament.viewer_role != null;
   const requestCount = entries.filter((e) => e.status === "requested").length;
   const isTeamless = tournament.entry_audience === "players";
+  // Admins of a teamless tournament that hasn't started share through the
+  // sheet that offers a join link; otherwise the plain page link.
+  const canInviteByLink = isAdmin && isTeamless && tournament.status === "open";
   // Once it has started, the people in it are shown in one place: the pool
   // for a rotating tournament, otherwise each team (or squad) with its
   // roster. The last tab is the league table, the bracket, or the wins
@@ -308,10 +313,12 @@ export function TournamentPage() {
           type="button"
           aria-label="Share"
           onClick={() =>
-            shareLink(
-              `${window.location.origin}/tournaments/${tournament.id}`,
-              tournament.name,
-            )
+            canInviteByLink
+              ? setShareOpen(true)
+              : shareLink(
+                  `${window.location.origin}/tournaments/${tournament.id}`,
+                  tournament.name,
+                )
           }
           className="flex size-11 items-center justify-center rounded-full text-foreground hover:bg-muted"
         >
@@ -519,6 +526,13 @@ export function TournamentPage() {
       )}
 
       <TournamentJoinBar tournament={tournament} />
+      {canInviteByLink && (
+        <ShareTournamentSheet
+          tournament={tournament}
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+        />
+      )}
     </div>
   );
 }

@@ -89,7 +89,8 @@ test('annual ranks personal performances across pages and offers sharing on the 
   await expect(card).toHaveAttribute('width', '1080')
   await next()
   await expect(card).toHaveAccessibleName(/8 MATCHES.*7 · WINS/)
-  await expect(story.getByRole('button', { name: 'Share' })).toBeVisible()
+  await next()
+  await expect(story.getByRole('button', { name: 'Share my year' })).toBeVisible()
 })
 
 test('a football draw without a goal log has no invented best game or extra chapters', async ({
@@ -109,7 +110,7 @@ test('a football draw without a goal log has no invented best game or extra chap
   await page.goto('/profile')
   await page.getByRole('button', { name: /Matchday Annual/ }).click()
   const story = page.getByRole('dialog')
-  await expect(story.getByText('1 / 3')).toBeAttached()
+  await expect(story.getByText('1 / 4')).toBeAttached()
   await story.getByRole('button', { name: 'Next card' }).click()
   await expect(story.getByRole('img')).toHaveAccessibleName(/1 · MATCH PLAYED.*1 DRAW/)
   await story.getByRole('button', { name: 'Next card' }).click()

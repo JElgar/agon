@@ -107,10 +107,13 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
   const poster = useRef<HTMLCanvasElement | null>(null)
   const touch = useRef(0)
   const pages = useMemo(() => chapters(annual, teammate), [annual, teammate])
-  const current = Math.min(index, pages.length - 1)
-  const page = pages[current]
-  const last = current === pages.length - 1
-  const next = () => setIndex(last ? current : current + 1)
+  // One step past the last card: the same card again, shrunk into a box with
+  // the share panel sliding in below it.
+  const current = Math.min(index, pages.length)
+  const sharing = current === pages.length
+  const card = Math.min(current, pages.length - 1)
+  const page = pages[card]
+  const next = () => setIndex(sharing ? current : current + 1)
   const back = () => setIndex(Math.max(0, current - 1))
   useLayoutEffect(() => {
     const el = canvas.current!
@@ -119,7 +122,7 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
     const still = (poster.current ??= document.createElement('canvas'))
     still.width = 1080
     still.height = 1920
-    el.setAttribute('aria-label', drawCard(still, annual, name, pages, current))
+    el.setAttribute('aria-label', drawCard(still, annual, name, pages, card))
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
     let frame: number
@@ -141,7 +144,7 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
     function animate(now: number) {
       const elapsed = now - start
       if (elapsed >= animationDuration) return finish()
-      drawCard(el, annual, name, pages, current, elapsed)
+      drawCard(el, annual, name, pages, card, elapsed)
       frame = requestAnimationFrame(animate)
     }
     animate(start)
@@ -150,18 +153,12 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
       cancelAnimationFrame(frame)
       reduced.removeEventListener('change', finish)
     }
-  }, [current, annual, name, pages])
+  }, [card, annual, name, pages])
   const shareUrl = `${window.location.origin}/profile?annual=${annual.year}`
-  const [copied, setCopied] = useState(false)
-  async function copyLink() {
-    await navigator.clipboard.writeText(shareUrl)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
   async function share() {
     const blob = await new Promise<Blob | null>((resolve) => poster.current!.toBlob(resolve, 'image/png'))
     if (!blob) return
-    const file = new File([blob], `Agon-${annual.year}-${current + 1}-${page.kind}.png`, { type: 'image/png' })
+    const file = new File([blob], `Agon-${annual.year}-${card + 1}-${page.kind}.png`, { type: 'image/png' })
     const text = `My ${annual.year} on Agon. See yours:`
     if (navigator.canShare?.({ files: [file] })) {
       try {
@@ -180,7 +177,7 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
   }
   return (
     <div
-      className={'absolute inset-0 flex touch-pan-y justify-center ' + (last ? 'items-start pt-12' : 'items-center')}
+      className={'absolute inset-0 flex touch-pan-y justify-center ' + (sharing ? 'items-start pt-12' : 'items-center')}
       onKeyDown={(e) => {
         if (e.key === 'ArrowRight') next()
         if (e.key === 'ArrowLeft') back()
@@ -198,10 +195,10 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
       }}
     >
       <div
-        className={'relative aspect-[9/16] overflow-hidden transition-[width] ' + (last ? 'rounded-3xl' : '')}
+        className={'relative aspect-[9/16] overflow-hidden transition-[width] ' + (sharing ? 'rounded-3xl' : '')}
         style={{
           // The last card shrinks into a rounded box to make room for the share panel.
-          width: last ? 'min(78vw, (100dvh - 300px) * 0.5625)' : 'min(100vw, 100dvh * 0.5625)',
+          width: sharing ? 'min(86vw, (100dvh - 255px) * 0.5625)' : 'min(100vw, 100dvh * 0.5625)',
         }}
       >
         <canvas role="img" ref={canvas} className="block h-full w-full" width={1080} height={1920} />
@@ -215,7 +212,7 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
         {pages.map((_, i) => (
           <span
             key={i}
-            className={'h-1 flex-1 rounded-full ' + (i <= current ? 'bg-[#f8edd4]' : 'bg-white/30')}
+            className={'h-1 flex-1 rounded-full ' + (i <= card ? 'bg-[#f8edd4]' : 'bg-white/30')}
           />
         ))}
       </div>
@@ -227,24 +224,20 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
             </Link>
           </Button>
         )}
-        {last && (
-          <div className="absolute inset-x-0 bottom-0 z-10 mx-auto max-w-md rounded-t-[28px] bg-[#f8edd4] px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 text-[#201e1a]">
-            <div className="font-serif text-2xl font-bold italic">Share your year</div>
-            <p className="mb-3 mt-1 text-sm opacity-70">Your card goes out as an image. The link lets friends see their own year.</p>
-            <div className="flex items-center justify-between gap-2 rounded-lg bg-[#201e1a]/10 py-2 pl-3 pr-1 text-sm">
-              <span className="truncate">Link to their own annual</span>
-              <Button variant="ghost" size="sm" className="font-bold" onClick={copyLink}>
-                {copied ? 'Copied' : 'Copy link'}
-              </Button>
-            </div>
-            <Button className="mt-3 h-14 w-full bg-[#201e1a] text-base font-bold text-[#f8edd4] hover:bg-black" onClick={share}>
+        {sharing && (
+          <div className="absolute inset-x-0 bottom-0 z-10 animate-in duration-500 slide-in-from-bottom mx-auto max-w-md rounded-t-[28px] bg-[#f8edd4] px-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 text-[#201e1a]">
+            <div className="font-serif text-2xl font-bold italic">What a year!</div>
+            <p className="mb-1 mt-1 text-sm opacity-70">
+              Thanks for playing with Agon. Share your year in review with friends.
+            </p>
+            <Button className="mt-4 h-14 w-full bg-[#201e1a] text-base font-bold text-[#f8edd4] hover:bg-black" onClick={share}>
               <Share2 />
               Share my year
             </Button>
           </div>
         )}
       <span aria-live="polite" className="sr-only">
-        {current + 1} / {pages.length}
+        {current + 1} / {pages.length + 1}
       </span>
     </div>
   )

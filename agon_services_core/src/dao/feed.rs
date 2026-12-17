@@ -24,6 +24,11 @@ use super::records::FeedItemRecord;
 
 pub const TYPE_FEED_ITEM: &str = "feed_item";
 
+/// `FeedItemRecord::ref_type` of an entry pointing at a match.
+pub const REF_MATCH: &str = "match";
+/// `FeedItemRecord::ref_type` of an entry pointing at a tournament.
+pub const REF_TOURNAMENT: &str = "tournament";
+
 /// One viewer's feed entry to write for a match — the viewer id plus their
 /// [`AudienceMember`] data (known-players list / own side, see
 /// `Dao::resolve_fanout_audience`).
@@ -34,8 +39,9 @@ pub struct FeedViewer {
 }
 
 impl Dao {
-    /// Write one feed entry per viewer for a match, in batches. Idempotent on
-    /// `<starts_at>#<matchId>` (an overwrite is a no-op in effect, and fully
+    /// Write one feed entry per viewer for a match or tournament (`ref_type`
+    /// `REF_MATCH`/`REF_TOURNAMENT`), in batches. Idempotent on
+    /// `<starts_at>#<refId>` (an overwrite is a no-op in effect, and fully
     /// replaces the item — including `known_player_ids`/`viewer_side_id` — so
     /// a re-fan-out refreshes it to the audience computation's current
     /// state). Retries any `UnprocessedItems` DynamoDB returns (throttling)
@@ -46,7 +52,8 @@ impl Dao {
     pub async fn write_feed_items(
         &self,
         viewers: &[FeedViewer],
-        match_id: &str,
+        ref_type: &str,
+        ref_id: &str,
         starts_at: &str,
         now: &str,
     ) -> DaoResult<()> {
@@ -55,7 +62,8 @@ impl Dao {
             for viewer in chunk {
                 let item = self.feed_item(
                     &viewer.viewer_id,
-                    match_id,
+                    ref_type,
+                    ref_id,
                     starts_at,
                     now,
                     &viewer.audience,
@@ -82,15 +90,16 @@ impl Dao {
     pub(super) fn feed_item(
         &self,
         viewer_id: &str,
-        match_id: &str,
+        ref_type: &str,
+        ref_id: &str,
         starts_at: &str,
         now: &str,
         audience: &AudienceMember,
     ) -> DaoResult<super::item::Item> {
         let record = FeedItemRecord {
             viewer_id: viewer_id.into(),
-            ref_type: "match".into(),
-            ref_id: match_id.into(),
+            ref_type: ref_type.into(),
+            ref_id: ref_id.into(),
             starts_at: starts_at.into(),
             created_at: now.into(),
             known_player_ids: audience.known_player_ids.clone(),
@@ -104,7 +113,7 @@ impl Dao {
             &Pk::UserFeed(viewer_id.into()),
             &Sk::Feed {
                 starts_at: starts_at.into(),
-                match_id: match_id.into(),
+                match_id: ref_id.into(),
             },
             TYPE_FEED_ITEM,
             &record,

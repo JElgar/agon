@@ -74,6 +74,10 @@ pub struct FanOutMatchInput {
     /// place — `None` for every other trigger (creation, an invitation
     /// acceptance, any other meta edit) skips the cleanup step below.
     pub old_starts_at: Option<String>,
+    /// `match_id` is a tournament id: fan the tournament's own feed tile out
+    /// to its audience.
+    #[serde(default)]
+    pub is_tournament: bool,
 }
 
 /// Fan a match into the feeds of everyone who should see it. Started when a
@@ -92,16 +96,25 @@ impl FanOutMatch {
         let FanOutMatchInput {
             match_id,
             old_starts_at,
+            is_tournament,
         } = input;
 
-        // 1. Resolve the audience + the match start time.
-        let audience = ctx
-            .start_activity(
+        // 1. Resolve the audience + the start time.
+        let audience = if is_tournament {
+            ctx.start_activity(
+                AgonActivities::resolve_tournament_fanout_audience,
+                match_id.clone(),
+                activity_opts(),
+            )
+            .await?
+        } else {
+            ctx.start_activity(
                 AgonActivities::resolve_fanout_audience,
                 match_id.clone(),
                 activity_opts(),
             )
-            .await?;
+            .await?
+        };
 
         if !audience.match_exists {
             return Ok(());
@@ -118,6 +131,8 @@ impl FanOutMatch {
                     match_id: match_id.clone(),
                     starts_at: audience.starts_at.clone(),
                     now: now.clone(),
+                    ref_type: audience.ref_type.clone(),
+                    ref_id: audience.ref_id.clone(),
                 },
                 activity_opts(),
             )
@@ -216,6 +231,8 @@ impl AcceptInvitation {
                             match_id: match_id.clone(),
                             starts_at: audience.starts_at.clone(),
                             now: now.clone(),
+                            ref_type: audience.ref_type.clone(),
+                            ref_id: audience.ref_id.clone(),
                         },
                         activity_opts(),
                     )

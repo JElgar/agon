@@ -17,7 +17,7 @@ use super::workflows::{
 };
 use super::{
     TASK_QUEUE, accept_workflow_id, fanout_workflow_id, materialize_workflow_id,
-    reminder_workflow_id,
+    reminder_workflow_id, tournament_fanout_workflow_id,
 };
 
 /// Thin wrapper over a Temporal client for starting Agon workflows.
@@ -54,8 +54,32 @@ impl TemporalClient {
                 FanOutMatchInput {
                     match_id: match_id.to_string(),
                     old_starts_at,
+                    is_tournament: false,
                 },
                 WorkflowStartOptions::new(TASK_QUEUE, fanout_workflow_id(match_id))
+                    .id_conflict_policy(WorkflowIdConflictPolicy::UseExisting)
+                    .build(),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Start (or attach to) the fan-out of a tournament's own feed tile, same
+    /// idempotency as [`Self::start_fanout`].
+    pub async fn start_tournament_fanout(
+        &self,
+        tournament_id: &str,
+        old_starts_at: Option<String>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.client
+            .start_workflow(
+                FanOutMatch::run,
+                FanOutMatchInput {
+                    match_id: tournament_id.to_string(),
+                    old_starts_at,
+                    is_tournament: true,
+                },
+                WorkflowStartOptions::new(TASK_QUEUE, tournament_fanout_workflow_id(tournament_id))
                     .id_conflict_policy(WorkflowIdConflictPolicy::UseExisting)
                     .build(),
             )

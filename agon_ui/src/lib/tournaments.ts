@@ -88,3 +88,12 @@ export function groupMatchesByRound(
   }
   return Array.from(byRound.entries()).sort(([a], [b]) => a - b)
 }
+
+/** "Final", "Semi-final", "Quarter-final" or "Round N" for a knockout round. */
+export function roundLabel(round: number, totalRounds: number): string {
+  const roundsFromEnd = totalRounds - round;
+  if (roundsFromEnd === 1) return "Final";
+  if (roundsFromEnd === 2) return "Semi-final";
+  if (roundsFromEnd === 3) return "Quarter-final";
+  return `Round ${round + 1}`;
+}

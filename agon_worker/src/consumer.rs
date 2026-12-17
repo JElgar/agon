@@ -197,6 +197,13 @@ impl Consumer {
                     .start_fanout(&match_id, old_starts_at)
                     .await
                     .map_err(|e| WorkerError::Sqs(format!("start fanout: {e}")))?,
+                WorkflowStart::FanOutTournament {
+                    tournament_id,
+                    old_starts_at,
+                } => temporal
+                    .start_tournament_fanout(&tournament_id, old_starts_at)
+                    .await
+                    .map_err(|e| WorkerError::Sqs(format!("start tournament fanout: {e}")))?,
                 WorkflowStart::Accept(input) => temporal
                     .start_accept(input)
                     .await
@@ -243,6 +250,12 @@ enum WorkflowStart {
     /// `FanOutMatchInput`.
     FanOut {
         match_id: String,
+        old_starts_at: Option<String>,
+    },
+    /// (Re)fan a tournament's own feed tile to its audience. `old_starts_at`
+    /// is `Some` when this write moved the first round's start.
+    FanOutTournament {
+        tournament_id: String,
         old_starts_at: Option<String>,
     },
     /// Run the invitation-acceptance saga.
@@ -306,6 +319,22 @@ fn workflow_for(event: &ChangeEvent) -> Vec<WorkflowStart> {
                 ));
             }
             starts
+        }
+        // A tournament was created or changed (status, entries, start time) →
+        // refresh its feed tile for its audience.
+        (Pk::Tournament(tournament_id), Sk::Meta) => {
+            use agon_services_core::dao::records::TournamentRecord;
+            let old_starts_at = event
+                .old_record::<TournamentRecord>()
+                .zip(event.new_record::<TournamentRecord>())
+                .and_then(|(old, new)| {
+                    (old.first_round_starts_at != new.first_round_starts_at)
+                        .then_some(old.first_round_starts_at)
+                });
+            vec![WorkflowStart::FanOutTournament {
+                tournament_id: tournament_id.clone(),
+                old_starts_at,
+            }]
         }
         // A series' own insert → materialize its remaining occurrences.
         // Insert only (not every `Modify`): `materialize_series` itself
@@ -711,5 +740,58 @@ mod tests {
             Some(&new),
         );
         assert_eq!(workflow_for(&ev), Vec::new());
+    }
+
+    /// A tournament write refreshes its feed tile, passing the old first-round
+    /// time along when it moved so stale rows get cleaned up.
+    #[test]
+    fn tournament_write_fans_out_its_tile() {
+        let record = |first_round: &str| -> Image {
+            serde_dynamo::to_item(
+                serde_json::from_value::<agon_services_core::dao::records::TournamentRecord>(
+                    serde_json::json!({
+                        "id": "t1", "created_by_user_id": "u", "name": "Cup",
+                        "match_type": "football", "format": "knockout", "status": "open",
+                        "entry_audience": "teams", "min_teams": 2, "frequency": "weekly",
+                        "weekday": 6, "first_round_starts_at": first_round,
+                        "seeding": "random", "created_at": "2026-11-01T00:00:00+00:00"
+                    }),
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let ev = |old: Option<Image>, new: Image| {
+            ChangeEvent::from_envelope(&Envelope {
+                event: ChangeKind::Modify,
+                pk: "TOURNAMENT#t1".into(),
+                sk: "#META".into(),
+                old_image: old,
+                new_image: Some(new),
+            })
+            .unwrap()
+        };
+        let same = ev(
+            Some(record("2026-11-14T10:00:00+00:00")),
+            record("2026-11-14T10:00:00+00:00"),
+        );
+        assert_eq!(
+            workflow_for(&same),
+            vec![WorkflowStart::FanOutTournament {
+                tournament_id: "t1".into(),
+                old_starts_at: None
+            }]
+        );
+        let moved = ev(
+            Some(record("2026-11-14T10:00:00+00:00")),
+            record("2026-11-21T10:00:00+00:00"),
+        );
+        assert_eq!(
+            workflow_for(&moved),
+            vec![WorkflowStart::FanOutTournament {
+                tournament_id: "t1".into(),
+                old_starts_at: Some("2026-11-14T10:00:00+00:00".into())
+            }]
+        );
     }
 }

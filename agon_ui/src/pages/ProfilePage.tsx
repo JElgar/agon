@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { FileText, Info, LogOut, Search, Settings, Share2, Users, Watch, Youtube } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
@@ -231,7 +231,11 @@ function OwnProfile({
   const narrowed = filter !== 'all' || q.trim() !== ''
 
   const { data: summary } = useUserSummary(profile.id)
-  const [annualOpen, setAnnualOpen] = useState(false)
+  // A shared annual link (`/profile?annual=2026`) opens your own annual for
+  // that year.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const sharedYear = Number(searchParams.get('annual')) || undefined
+  const [annualOpen, setAnnualOpen] = useState(sharedYear !== undefined)
   const latestAppearance = matches.find(m => m.viewer_lineup && m.confirmed_score)
   const matches_played = summary ? totalMatches(summary) : 0
   const wins = summary ? totalWins(summary) : 0
@@ -300,7 +304,13 @@ function OwnProfile({
         </div>
       </div>
 
-      <Dialog open={annualOpen} onOpenChange={setAnnualOpen}>
+      <Dialog
+        open={annualOpen}
+        onOpenChange={(open) => {
+          setAnnualOpen(open)
+          if (!open && sharedYear) setSearchParams({}, { replace: true })
+        }}
+      >
         <DialogTrigger className="flex items-center justify-between rounded-xl bg-[#f8edd4] px-5 py-4 text-left text-[#201e1a]">
           <span className="font-display text-xl font-extrabold">
             Matchday <em className="font-serif text-[#ba311b]">Annual</em>
@@ -312,7 +322,7 @@ function OwnProfile({
             <MatchdayAnnual
               userId={profile.id}
               name={profile.name}
-              initialYear={latestAppearance ? new Date(latestAppearance.starts_at).getFullYear() : new Date().getFullYear()}
+              initialYear={sharedYear ?? (latestAppearance ? new Date(latestAppearance.starts_at).getFullYear() : new Date().getFullYear())}
             />
           </Suspense>
         )}

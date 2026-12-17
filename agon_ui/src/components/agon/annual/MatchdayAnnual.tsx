@@ -155,8 +155,8 @@ function Story({ annual, teammate, name }: { annual: Annual; teammate?: string; 
     const blob = await new Promise<Blob | null>((resolve) => poster.current!.toBlob(resolve, 'image/png'))
     if (!blob) return
     const file = new File([blob], `Agon-${annual.year}-${current + 1}-${page.kind}.png`, { type: 'image/png' })
-    const url = window.location.origin
-    const text = `My ${annual.year} on Agon. Check out yours:`
+    const url = `${window.location.origin}/profile?annual=${annual.year}`
+    const text = `My ${annual.year} on Agon. See yours:`
     if (navigator.canShare?.({ files: [file] })) {
       try {
         await navigator.share({ files: [file], title: `My ${annual.year} on Agon`, text, url })

@@ -1,5 +1,9 @@
 # Agon
 
+## Native apps
+
+See [mobile development](docs/mobile.md) for the SwiftUI and Jetpack Compose projects, shared Rust bindings, design tokens and UI tests.
+
 ## Working on the Rust API
 
 Start in [the route registry](agon_service/src/api/mod.rs) to find the

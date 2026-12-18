@@ -81,8 +81,10 @@ pub struct TennisPointEvent {
     /// are the winning player's, faults and errors the losing player's.
     #[cfg_attr(feature = "wasm", tsify(optional))]
     pub player_id: Option<String>,
+    /// Named `point_kind`, not `kind`: the event union's own `kind`
+    /// discriminator would otherwise share this key.
     #[cfg_attr(feature = "wasm", tsify(optional))]
-    pub kind: Option<TennisPointKind>,
+    pub point_kind: Option<TennisPointKind>,
     /// When the point was recorded: always overwritten from the live event
     /// envelope.
     #[cfg_attr(feature = "wasm", tsify(type = "string"))]
@@ -322,7 +324,7 @@ mod tests {
         TennisLiveEvent::Point(TennisPointEvent {
             side_id: side.into(),
             player_id: None,
-            kind: None,
+            point_kind: None,
             occurred_at: None,
         })
     }

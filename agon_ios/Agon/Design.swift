@@ -11,7 +11,11 @@ private extension TextToken {
         let name = switch face {
         case .fraunces: "Fraunces-SemiBoldItalic"
         case .dmSans: "DMSans-Medium"
+        case .dmSansRegular: "DMSans-Regular"
+        case .dmSansSemibold: "DMSans-SemiBold"
+        case .dmSansBold: "DMSans-Bold"
         case .bricolageGrotesque: "BricolageGrotesque-Bold"
+        case .bricolageGrotesqueExtrabold: "BricolageGrotesque-ExtraBold"
         }
         return .custom(name, size: CGFloat(size))
     }
@@ -19,9 +23,15 @@ private extension TextToken {
 
 struct Palette {
     let canvas, card, ink, secondary, rule: Color
+    let bannerBorder, bannerText, bannerAccent, success, successTint: Color
     let primary, onPrimary, blue, blueTint, clay, redKit: Color
 
     init(_ tokens: ColorTokens) {
+        bannerBorder = tokens.bannerBorder.color
+        bannerText = tokens.bannerText.color
+        bannerAccent = tokens.bannerAccent.color
+        success = tokens.success.color
+        successTint = tokens.successTint.color
         canvas = tokens.canvas.color
         card = tokens.card.color
         ink = tokens.ink.color
@@ -49,8 +59,15 @@ enum Design {
     static let xl = CGFloat(tokens.sizes.xl)
     static let cardRadius = CGFloat(tokens.sizes.cardRadius)
     static let buttonRadius = CGFloat(tokens.sizes.buttonRadius)
+    static let pageInset = CGFloat(tokens.sizes.pageInset)
+    static let feedAvatar = CGFloat(tokens.sizes.feedAvatar)
+    static let profileAvatar = CGFloat(tokens.sizes.profileAvatar)
+    static let iconBadge = CGFloat(tokens.sizes.iconBadge)
+    static let dateBadge = CGFloat(tokens.sizes.dateBadge)
+    static let border = CGFloat(tokens.sizes.border)
     static let avatar = CGFloat(tokens.sizes.avatar)
     static let contentWidth = CGFloat(tokens.sizes.contentWidth)
+    static let upcomingWidth = CGFloat(tokens.sizes.upcomingWidth)
     static let brandRing = CGFloat(tokens.sizes.brandRing)
     static let ringStroke = CGFloat(tokens.sizes.ringStroke)
     static let teamDot = CGFloat(tokens.sizes.teamDot)
@@ -58,6 +75,13 @@ enum Design {
     static let brand = tokens.typography.brand.font
     static let title = tokens.typography.title.font
     static let heading = tokens.typography.heading.font
+    static let profileName = tokens.typography.profileName.font
+    static let metric = tokens.typography.metric.font
+    static let tileTitle = tokens.typography.tileTitle.font
+    static let matchTitle = tokens.typography.matchTitle.font
+    static let greeting = tokens.typography.greeting.font
     static let body = tokens.typography.body.font
+    static let detail = tokens.typography.detail.font
     static let caption = tokens.typography.caption.font
+    static let badge = tokens.typography.badge.font
 }

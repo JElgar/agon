@@ -1,6 +1,5 @@
 package app.agon
 
-import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -11,52 +10,38 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import app.agon.core.Player
 import app.agon.core.Team
-import app.agon.core.autoAssign
-import org.json.JSONArray
+import app.agon.core.sampleDraw
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            AgonTheme { colors -> TeamBuilder(colors) }
+            AgonTheme { colors -> HomeScreen(colors) }
         }
-    }
-}
-
-private fun loadRoster(context: Context): List<Player> {
-    val roster = JSONArray(context.assets.open("roster.json").bufferedReader().use { it.readText() })
-    require(roster.length() == 8) { "The sample pitch supports four players per side" }
-    return List(roster.length()) { i ->
-        val player = roster.getJSONObject(i)
-        Player(
-            player.getString("id"), player.getInt("rating"),
-            player.getInt("confidence").toUInt(), player.getInt("matches").toUInt()
-        )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TeamBuilder(colors: Palette) {
+fun TeamBuilder(colors: Palette, back: () -> Unit) {
     var draw by rememberSaveable { mutableLongStateOf(1L) }
     var showInfo by rememberSaveable { mutableStateOf(false) }
-    val context = LocalContext.current
     val teams = remember(draw) {
-        runCatching { autoAssign(loadRoster(context), draw.toULong()) }.getOrNull()
+        runCatching { sampleDraw(draw.toULong()) }.getOrNull()
     }
 
     Scaffold(
@@ -67,6 +52,9 @@ private fun TeamBuilder(colors: Palette) {
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = colors.canvas, titleContentColor = colors.ink
                 ),
+                navigationIcon = {
+                    IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(Design.brandRing).border(Design.ringStroke, colors.blue, CircleShape))

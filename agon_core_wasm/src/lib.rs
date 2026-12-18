@@ -15,3 +15,12 @@ use wasm_bindgen::prelude::*;
 pub fn auto_assign(input: PlanInput) -> Result<PlanOutput, JsError> {
     agon_core::team_builder::plan(&input).map_err(|e| JsError::new(&e.to_string()))
 }
+
+/// The caller keeps the API objects and looks them up by the returned IDs.
+#[wasm_bindgen(js_name = homeSections)]
+pub fn home_sections(
+    input: agon_core::home::HomeInput,
+    now_seconds: f64,
+) -> agon_core::home::HomeSections {
+    agon_core::home::home_sections(input, now_seconds as i64)
+}

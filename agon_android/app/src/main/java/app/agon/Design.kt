@@ -26,12 +26,22 @@ private fun TextToken.style(): TextStyle {
     val resource = when (face) {
         FontFace.FRAUNCES -> R.font.fraunces
         FontFace.DM_SANS -> R.font.dmsans
+        FontFace.DM_SANS_REGULAR -> R.font.dmsans_regular
+        FontFace.DM_SANS_SEMIBOLD -> R.font.dmsans_semibold
+        FontFace.DM_SANS_BOLD -> R.font.dmsans_bold
         FontFace.BRICOLAGE_GROTESQUE -> R.font.bricolagegrotesque
+        FontFace.BRICOLAGE_GROTESQUE_EXTRABOLD -> R.font.bricolagegrotesque_extrabold
     }
-    return TextStyle(fontFamily = FontFamily(Font(resource)), fontSize = size.toInt().sp)
+    return TextStyle(fontFamily = FontFamily(Font(resource)), fontSize = size.toInt().sp,
+        lineHeight = lineHeight.toInt().sp)
 }
 
 class Palette(tokens: ColorTokens) {
+    val bannerBorder = tokens.bannerBorder.color()
+    val bannerText = tokens.bannerText.color()
+    val bannerAccent = tokens.bannerAccent.color()
+    val success = tokens.success.color()
+    val successTint = tokens.successTint.color()
     val canvas = tokens.canvas.color()
     val card = tokens.card.color()
     val ink = tokens.ink.color()
@@ -58,8 +68,15 @@ object Design {
     val xl = tokens.sizes.xl.toInt().dp
     val cardRadius = tokens.sizes.cardRadius.toInt().dp
     val buttonRadius = tokens.sizes.buttonRadius.toInt().dp
+    val pageInset = tokens.sizes.pageInset.toInt().dp
+    val feedAvatar = tokens.sizes.feedAvatar.toInt().dp
+    val profileAvatar = tokens.sizes.profileAvatar.toInt().dp
+    val iconBadge = tokens.sizes.iconBadge.toInt().dp
+    val dateBadge = tokens.sizes.dateBadge.toInt().dp
+    val border = tokens.sizes.border.toInt().dp
     val avatar = tokens.sizes.avatar.toInt().dp
     val contentWidth = tokens.sizes.contentWidth.toInt().dp
+    val upcomingWidth = tokens.sizes.upcomingWidth.toInt().dp
     val brandRing = tokens.sizes.brandRing.toInt().dp
     val ringStroke = tokens.sizes.ringStroke.toInt().dp
     val teamDot = tokens.sizes.teamDot.toInt().dp
@@ -67,8 +84,15 @@ object Design {
     val brand = tokens.typography.brand.style()
     val title = tokens.typography.title.style()
     val heading = tokens.typography.heading.style()
+    val profileName = tokens.typography.profileName.style()
+    val metric = tokens.typography.metric.style()
+    val tileTitle = tokens.typography.tileTitle.style()
+    val matchTitle = tokens.typography.matchTitle.style()
+    val greeting = tokens.typography.greeting.style()
     val body = tokens.typography.body.style()
+    val detail = tokens.typography.detail.style()
     val caption = tokens.typography.caption.style()
+    val badge = tokens.typography.badge.style()
 }
 
 @Composable

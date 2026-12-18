@@ -1,0 +1,24 @@
+appId: app.agon
+name: Review the season and build a match
+---
+- launchApp:
+    clearState: true
+- runFlow:
+    when:
+      platform: Android
+    commands:
+      - startRecording: android-home
+- runFlow:
+    when:
+      platform: iOS
+    commands:
+      - startRecording: ios-home
+- runFlow:
+    file: shared/home.yaml
+    env:
+      TARGET: app.agon
+- runFlow:
+    file: shared/team_builder.yaml
+    env:
+      TARGET: app.agon
+- stopRecording

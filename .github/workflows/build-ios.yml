@@ -46,6 +46,19 @@ jobs:
           xcrun simctl bootstatus "$SIMULATOR_UDID" -b
           xcrun simctl install "$SIMULATOR_UDID" "$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/Agon.app"
           "$RUNNER_TEMP/maestro/bin/maestro" --device "$SIMULATOR_UDID" test agon_mobile_tests/flows --test-output-dir "$RUNNER_TEMP/maestro-results"
+      - name: Compare native screenshots with mobile web
+        run: python3 agon_mobile_tests/compare.py ios "$RUNNER_TEMP/maestro-results" "$RUNNER_TEMP/ios-comparison.html"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/ios-comparison.html
+          archive: false
+          if-no-files-found: error
+      - name: Upload the iOS home video
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/maestro-results/**/ios-home.mp4
+          archive: false
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

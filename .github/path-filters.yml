@@ -49,4 +49,7 @@ tests:
   - 'agon_services_core/**'
   - 'Cargo.toml'
   - 'Cargo.lock'
+  - 'Makefile'
+  - 'openapitools.json'
+  - '.github/actions/setup/**'
   - '.github/workflows/compile-tests.yml'

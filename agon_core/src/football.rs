@@ -21,7 +21,7 @@ use crate::sport::{Sport, two_side_winner};
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
 #[cfg_attr(feature = "openapi", oai(rename = "FootballScoreFields"))]
-pub struct Score {
+pub struct FootballScore {
     /// Goal tally, keyed by side id — exactly one entry per side, so a map
     /// rather than the `Vec<{side_id, ...}>` shape used where order or
     /// repeats matter (e.g. `goals`).
@@ -60,7 +60,7 @@ pub struct Score {
     pub penalty_shootout_score: Option<HashMap<String, u32>>,
 }
 
-impl Score {
+impl FootballScore {
     pub fn new() -> Self {
         Self {
             score: HashMap::new(),
@@ -75,7 +75,7 @@ impl Score {
     }
 }
 
-impl Default for Score {
+impl Default for FootballScore {
     fn default() -> Self {
         Self::new()
     }
@@ -296,19 +296,19 @@ pub struct Format {
 pub struct Football;
 
 impl Sport for Football {
-    type Score = Score;
+    type Score = FootballScore;
     type Format = Format;
     type LiveEvent = LiveEvent;
 
-    fn new_score() -> Score {
-        Score::new()
+    fn new_score() -> FootballScore {
+        FootballScore::new()
     }
 
     /// Every optional field is populated (`Some`, even if empty) once live
     /// scoring starts — only a bare manual entry leaves them `None` — so
     /// this always writes into an existing `Some`.
     fn apply_event(
-        score: &mut Score,
+        score: &mut FootballScore,
         occurred_at: DateTime<Utc>,
         event: &LiveEvent,
         _format: Option<&Format>,
@@ -354,7 +354,7 @@ impl Sport for Football {
     }
 
     /// Level on goals falls back to the penalty-shootout tally.
-    fn winner(score: &Score, side_ids: &[String]) -> Option<String> {
+    fn winner(score: &FootballScore, side_ids: &[String]) -> Option<String> {
         two_side_winner(side_ids, |sid| *score.score.get(sid).unwrap_or(&0) as i64).or_else(|| {
             two_side_winner(side_ids, |sid| {
                 score
@@ -682,7 +682,7 @@ mod tests {
 
         let full = Football::from_events(&events, None);
 
-        let mut incremental = Score::new();
+        let mut incremental = FootballScore::new();
         for (occurred_at, event) in &events {
             Football::apply_event(&mut incremental, *occurred_at, event, None);
         }

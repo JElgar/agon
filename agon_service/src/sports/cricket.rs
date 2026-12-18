@@ -234,7 +234,7 @@ impl Sport for Cricket {
             None => None,
         };
         Some(CricketScore {
-            inner: scoring::Score {
+            inner: scoring::CricketScore {
                 innings,
                 recent_deliveries,
                 next_ball_context,
@@ -268,7 +268,7 @@ impl Sport for Cricket {
 
     fn score_from_record(rec: &CricketScoreRecord) -> CricketScore {
         CricketScore {
-            inner: scoring::Score {
+            inner: scoring::CricketScore {
                 innings: rec.innings.iter().map(score_innings_from_record).collect(),
                 recent_deliveries: rec
                     .recent_deliveries
@@ -448,19 +448,19 @@ pub use agon_core::cricket::{
 #[derive(Object)]
 pub(crate) struct CricketScore {
     #[oai(flatten)]
-    pub(crate) inner: scoring::Score,
+    pub(crate) inner: scoring::CricketScore,
     players: HashMap<String, crate::models::RosterPreviewPlayer>,
 }
 
 impl std::ops::Deref for CricketScore {
-    type Target = scoring::Score;
-    fn deref(&self) -> &scoring::Score {
+    type Target = scoring::CricketScore;
+    fn deref(&self) -> &scoring::CricketScore {
         &self.inner
     }
 }
 
 impl std::ops::DerefMut for CricketScore {
-    fn deref_mut(&mut self) -> &mut scoring::Score {
+    fn deref_mut(&mut self) -> &mut scoring::CricketScore {
         &mut self.inner
     }
 }

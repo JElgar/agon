@@ -10,6 +10,7 @@ use chrono::{DateTime, Utc};
 use poem_openapi::Object;
 
 use agon_core::football as scoring;
+use agon_core::sport::Sport as CoreSport;
 use agon_services_core::sports::football::{
     Football, FootballBestsRecord, FootballSideResultRecord,
 };
@@ -46,11 +47,11 @@ impl Sport for Football {
         event: &scoring::LiveEvent,
         format: Option<&scoring::Format>,
     ) {
-        scoring::apply_event(&mut score.inner, occurred_at, event, format);
+        <scoring::Football as CoreSport>::apply_event(&mut score.inner, occurred_at, event, format);
     }
 
     fn winner(score: &FootballScore, side_ids: &[String]) -> Option<String> {
-        scoring::winner(&score.inner, side_ids)
+        <scoring::Football as CoreSport>::winner(&score.inner, side_ids)
     }
 
     fn side_ids(score: &FootballScore) -> Vec<&str> {

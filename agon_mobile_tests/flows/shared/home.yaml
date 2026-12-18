@@ -2,11 +2,14 @@ appId: ${TARGET}
 ---
 - assertVisible: "Coming up"
 - assertVisible: "(?s).*Parkside 4s.*"
+- takeScreenshot: feed
 - scrollUntilVisible:
     element: "(?s).*Evening kickabout.*"
 - tapOn: "Profile"
 - assertVisible: "@mayaellis"
 - assertVisible: "Your sports"
+- takeScreenshot: profile
 - tapOn: "Create"
 - assertVisible: "What are you creating\\?"
+- takeScreenshot: create
 - tapOn: "(?s)Match.*"

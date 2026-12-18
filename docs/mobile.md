@@ -160,6 +160,35 @@ to choose where Maestro saves its output. Download `android-home.mp4` and `ios-h
 from the GitHub Actions run's artifacts. CI also uploads Maestro diagnostics
 on failure as `maestro-android` or `maestro-ios`.
 
+### Screenshot review
+
+The shared flow captures Feed, Profile and Create before scrolling or
+leaving each screen. Each native CI job publishes a self-contained
+`android-comparison.html` or `ios-comparison.html` alongside the recording.
+Download and open it locally. The report pairs the new device screenshots
+with the checked-in mobile web references. Missing screenshots fail the job.
+The native tests also guard the single-line Create heading and two-column
+tiles at default text size. Other visual differences need human review,
+since controls, status bars and date labels vary between devices.
+
+To compare a local run, use a fresh directory and the corresponding
+platform name (`android` or `ios`).
+
+```sh
+results=$(mktemp -d)
+maestro test agon_mobile_tests/flows --test-output-dir "$results"
+python3 agon_mobile_tests/compare.py android "$results" "$results/comparison.html"
+```
+
+[Web references](../agon_mobile_tests/web) are light-mode Chromium captures
+of the React app at 320 × 640 and 402 × 874 CSS pixels (2× pixel density).
+They use the sample season from `input/home.json` with mock API responses.
+When intentionally refreshing them, capture /feed, /profile and /create
+at the top of each page with the web fonts loaded. Preserve the viewport
+and filenames and review the changed images before committing. If the
+simulator or emulator size changes, update the reference width in
+`compare.py` as well.
+
 ## Design and checks
 
 Edit [the Rust tokens](../agon_design/src/lib.rs) and rerun the platform's
@@ -176,6 +205,11 @@ SwiftUI colors, points and Dynamic Type fonts. These are native adapters.
 Update them when introducing a new token or font face. A value change
 only needs a Rust rebuild and app relaunch.
 
+Separate styles cover page titles, profile names, statistics, section
+headings, tile titles, match names, greetings and supporting text.
+Font faces include the intended weight. Compose uses the shared line
+heights and SwiftUI uses native font metrics with Dynamic Type.
+
 The cream, Agon blue, terracotta, wordmark and 20-point
 cards follow `agon_ui/src/index.css`. The native dark palette uses navy.
 Both launcher icons use the existing [Agon artwork](../agon_garmin_app/resources/drawables/launcher_icon.svg).
@@ -184,8 +218,8 @@ Both apps follow system appearance and stack the teams at large text sizes.
 The static TTFs under `agon_design/res/font` are instances of the Google
 Fonts families [Fraunces](https://github.com/google/fonts/tree/main/ofl/fraunces)
 (italic 600, optical size 32), [DM Sans](https://github.com/google/fonts/tree/main/ofl/dmsans)
-(500, optical size 16) and [Bricolage Grotesque](https://github.com/google/fonts/tree/main/ofl/bricolagegrotesque)
-(700, optical size 32). Both apps package the SIL Open Font Licenses from
+(400, 500, 600 and 700, optical size 16) and [Bricolage Grotesque](https://github.com/google/fonts/tree/main/ofl/bricolagegrotesque)
+(700 at optical size 32 and 800 at optical size 24). Both apps package the SIL Open Font Licenses from
 `agon_design/licenses`.
 
 ## GitHub Actions

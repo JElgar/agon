@@ -25,7 +25,14 @@ targets:
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
-        UIAppFonts: [fraunces.ttf, dmsans.ttf, bricolagegrotesque.ttf]
+        UIAppFonts:
+          - fraunces.ttf
+          - dmsans.ttf
+          - dmsans_regular.ttf
+          - dmsans_semibold.ttf
+          - dmsans_bold.ttf
+          - bricolagegrotesque.ttf
+          - bricolagegrotesque_extrabold.ttf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.agon

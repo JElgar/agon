@@ -2,6 +2,21 @@ import XCTest
 
 final class TeamBuilderTests: XCTestCase {
     @MainActor
+    func testCreateFitsAtDefaultTextSize() {
+        let app = XCUIApplication()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        app.launch()
+        app.tabBars.buttons["Create"].tap()
+        let title = app.staticTexts["What are you creating?"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertLessThan(title.frame.height, 36, "Expected a single line")
+        let match = app.buttons["Match"]
+        let tournament = app.buttons["Tournament"]
+        XCTAssertTrue(match.isHittable && tournament.isHittable)
+        XCTAssertEqual(match.frame.minY, tournament.frame.minY, accuracy: 1)
+    }
+
+    @MainActor
     func testBalancedDrawAndShuffle() throws {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "draws", withExtension: "json"))
         let draws = try JSONDecoder().decode([[[String]]].self, from: Data(contentsOf: url))

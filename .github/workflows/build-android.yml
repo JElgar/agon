@@ -47,6 +47,13 @@ jobs:
             agon_android/gradlew -p agon_android connectedDebugAndroidTest
             adb install -r agon_android/app/build/outputs/apk/debug/app-debug.apk
             "$RUNNER_TEMP/maestro/bin/maestro" test agon_mobile_tests/flows --test-output-dir "$RUNNER_TEMP/maestro-results"
+      - name: Compare native screenshots with mobile web
+        run: python3 agon_mobile_tests/compare.py android "$RUNNER_TEMP/maestro-results" "$RUNNER_TEMP/android-comparison.html"
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/android-comparison.html
+          archive: false
+          if-no-files-found: error
       - name: Upload the Android home video
         uses: actions/upload-artifact@v7
         with:

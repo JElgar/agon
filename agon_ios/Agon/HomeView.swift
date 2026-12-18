@@ -50,9 +50,10 @@ struct HomeView: View {
     private func page<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: Design.lg) { content() }
+                VStack(alignment: .leading, spacing: Design.xl) { content() }
                     .frame(maxWidth: Design.contentWidth, alignment: .leading)
-                    .padding(Design.lg)
+                    .padding(.horizontal, Design.lg)
+                    .padding(.vertical, Design.pageInset)
                     .frame(maxWidth: .infinity)
             }
             .background(colors.canvas)
@@ -87,42 +88,40 @@ struct HomeView: View {
     @ViewBuilder private func season(profile: Bool) -> some View {
         if let home = snapshot {
             if profile {
-                HStack(spacing: Design.md) {
-                    avatar(home)
+                Text("Profile").font(Design.title).accessibilityAddTraits(.isHeader)
+                HStack(spacing: Design.lg) {
+                    avatar(home, profile: true)
                     VStack(alignment: .leading) {
-                        Text(home.name).font(Design.title).accessibilityAddTraits(.isHeader)
-                        Text("@\(home.handle)").foregroundStyle(colors.secondary)
+                        Text(home.name).font(Design.profileName).accessibilityAddTraits(.isHeader)
+                        Text("@\(home.handle)").font(Design.detail).foregroundStyle(colors.secondary)
                     }
                 }
             }
             banner(home, profile: profile)
             if profile && !home.sports.isEmpty {
-                heading("Your sports")
-                VStack(spacing: Design.md) {
-                    ForEach(home.sports, id: \.sport) { sport in
-                        layout {
-                            Text(sport.sport).font(Design.heading)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            Text("\(sport.stats.played) played · \(sport.stats.won) wins")
-                                .foregroundStyle(colors.secondary)
-                        }
-                    }
+                VStack(alignment: .leading, spacing: Design.md) {
+                    heading("Your sports")
+                    sportList(home)
                 }
-                .card(colors.card)
             } else if !profile && !home.upcoming.isEmpty {
-                heading("Coming up")
-                ScrollView(.horizontal) {
-                    HStack(spacing: Design.md) {
-                        ForEach(home.upcoming) { match in
-                            Button { selectedMatch = match } label: {
-                                upcomingCard(match).frame(width: Design.upcomingWidth)
+                VStack(alignment: .leading, spacing: Design.md) {
+                    HStack(spacing: Design.xs) {
+                        heading("Coming up")
+                        Text(String(home.upcoming.count)).font(Design.body).foregroundStyle(colors.secondary)
+                    }
+                    ScrollView(.horizontal) {
+                        HStack(spacing: Design.md) {
+                            ForEach(home.upcoming) { match in
+                                Button { selectedMatch = match } label: {
+                                    upcomingCard(match).frame(width: Design.upcomingWidth)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
-                        }
-                    }.scrollTargetLayout()
+                        }.scrollTargetLayout()
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollTargetBehavior(.viewAligned)
                 }
-                .scrollIndicators(.hidden)
-                .scrollTargetBehavior(.viewAligned)
             }
             if home.activity.isEmpty {
                 ContentUnavailableView {
@@ -133,10 +132,18 @@ struct HomeView: View {
                     Button("Create a match") { tab = .create }.buttonStyle(.borderedProminent)
                 }
             } else {
-                heading(profile ? "Your matches" : "Recent results")
-                ForEach(home.activity) { match in
-                    Button { selectedMatch = match } label: { resultCard(match) }
-                        .buttonStyle(.plain)
+                VStack(alignment: .leading, spacing: Design.md) {
+                    if profile { heading("Your matches") }
+                    ForEach(Array(home.activity.enumerated()), id: \.element.id) { index, match in
+                        if !profile && (index == 0 || !Calendar.current.isDate(
+                            home.activity[index - 1].date, inSameDayAs: match.date
+                        )) {
+                            heading(Calendar.current.isDateInToday(match.date)
+                                    ? "Today" : match.date.formatted(.dateTime.month(.wide).day()))
+                        }
+                        Button { selectedMatch = match } label: { resultCard(match) }
+                            .buttonStyle(.plain)
+                    }
                 }
             }
         } else if failed {
@@ -158,9 +165,35 @@ struct HomeView: View {
         Text(text).font(Design.heading).accessibilityAddTraits(.isHeader)
     }
 
-    private func avatar(_ home: HomeSnapshot) -> some View {
-        Text(home.initials).font(Design.heading).foregroundStyle(colors.onPrimary)
-            .padding(Design.md).background(colors.primary, in: Circle()).accessibilityHidden(true)
+    private func avatar(_ home: HomeSnapshot, profile: Bool = false) -> some View {
+        let diameter = profile ? Design.profileAvatar : Design.feedAvatar
+        return Text(home.initials).font(profile ? Design.profileName : Design.caption)
+            .lineLimit(1).minimumScaleFactor(0.5)
+            .frame(width: diameter, height: diameter)
+            .foregroundStyle(colors.blue)
+            .background(profile ? colors.blueTint : colors.card, in: Circle())
+            .overlay(Circle().strokeBorder(colors.blue, lineWidth: profile ? Design.border * 2 : 0))
+            .accessibilityHidden(true)
+    }
+
+    private func sportList(_ home: HomeSnapshot) -> some View {
+        VStack(spacing: Design.lg) {
+            ForEach(home.sports, id: \.sport) { sport in
+                if sport.sport != home.sports.first?.sport { Divider() }
+                HStack(spacing: Design.md) {
+                    sportIcon(sport.sport)
+                    VStack(alignment: .leading, spacing: Design.xs) {
+                        Text(sport.sport).font(Design.matchTitle)
+                        if let rate = sport.stats.winPercent {
+                            Text("\(sport.stats.played) matches · \(rate)% won")
+                                .font(Design.detail).foregroundStyle(colors.secondary)
+                            ProgressView(value: Double(rate), total: 100)
+                                .tint(colors.blue).accessibilityHidden(true)
+                        }
+                    }
+                }
+            }
+        }.card(colors)
     }
 
     private func banner(_ home: HomeSnapshot, profile: Bool) -> some View {
@@ -170,89 +203,118 @@ struct HomeView: View {
                     HStack(spacing: Design.md) {
                         avatar(home)
                         VStack(alignment: .leading, spacing: Design.xs) {
-                            Text(home.name).font(Design.heading)
-                            Text("Your season so far").foregroundStyle(colors.secondary)
+                            Text("Morning, \(String(home.name.prefix { !$0.isWhitespace }))").font(Design.greeting)
+                            Text("Your season so far").font(Design.detail).foregroundStyle(colors.bannerText)
                         }
                         Spacer()
-                        Image(systemName: "chevron.right").foregroundStyle(colors.blue)
+                        Image(systemName: "chevron.right")
                     }
                 }.buttonStyle(.plain).accessibilityHint("Opens your profile")
             }
             layout {
-                metric(String(home.overall.played), "Matches")
+                metric(String(home.overall.played), profile ? "Matches" : "Matches played")
                 metric(String(home.overall.won), "Wins")
                 metric(home.overall.winPercent.map { "\($0)%" } ?? "–", "Win rate")
             }
-            if !profile && !home.sports.isEmpty {
-                let sports = Array(home.sports.enumerated())
-                GeometryReader { proxy in
-                    HStack(spacing: 0) {
-                        ForEach(sports, id: \.offset) { i, sport in
-                            (i.isMultiple(of: 2) ? colors.blue : colors.clay)
-                                .frame(width: proxy.size.width * CGFloat(sport.stats.played) / CGFloat(max(home.overall.played, 1)))
-                        }
-                    }
-                }.frame(height: Design.sm).clipShape(Capsule()).accessibilityHidden(true)
-                layout {
+            if !profile && home.sports.count > 1 { breakdown(home) }
+        }.card(colors, banner: true)
+    }
+
+    private func breakdown(_ home: HomeSnapshot) -> some View {
+        let sports = Array(home.sports.enumerated())
+        let gap = Design.xs / 2
+        return VStack(alignment: .leading, spacing: Design.sm) {
+            GeometryReader { proxy in
+                let available = max(0, proxy.size.width - gap * CGFloat(sports.count - 1))
+                HStack(spacing: gap) {
                     ForEach(sports, id: \.offset) { i, sport in
-                        HStack(spacing: Design.sm) {
-                            Circle().fill(i.isMultiple(of: 2) ? colors.blue : colors.clay)
-                                .frame(width: Design.sm, height: Design.sm)
-                            Text("\(sport.sport) \(sport.stats.played)").font(Design.caption)
-                        }
+                        Capsule().fill(i.isMultiple(of: 2) ? colors.blue : colors.bannerAccent)
+                            .frame(width: available * CGFloat(sport.stats.played) / CGFloat(max(home.overall.played, 1)))
+                    }
+                }
+            }.frame(height: Design.sm).accessibilityHidden(true)
+            layout {
+                ForEach(sports, id: \.offset) { i, sport in
+                    HStack(spacing: Design.xs) {
+                        Circle().fill(i.isMultiple(of: 2) ? colors.blue : colors.bannerAccent)
+                            .frame(width: Design.sm, height: Design.sm)
+                        Text("\(sport.sport) \(sport.stats.played)").font(Design.detail)
+                            .foregroundStyle(colors.bannerText)
                     }
                 }
             }
-        }.card(colors.blueTint)
+        }
     }
 
     private func metric(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: Design.xs) {
-            Text(value).font(Design.title).foregroundStyle(colors.blue)
-            Text(label).font(Design.caption)
+            Text(value).font(Design.metric)
+            Text(label).font(Design.caption).foregroundStyle(colors.bannerText)
         }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
     }
 
     private func upcomingCard(_ match: MatchPreview) -> some View {
-        HStack(spacing: Design.md) {
-            VStack(spacing: Design.xs) {
-                Text(match.date, format: .dateTime.weekday(.abbreviated)).font(Design.caption)
-                Text(match.date, format: .dateTime.day()).font(Design.heading)
+        layout {
+            VStack(spacing: 0) {
+                Text(match.date, format: .dateTime.weekday(.abbreviated))
+                    .textCase(.uppercase).font(Design.badge).foregroundStyle(colors.blue)
+                Text(match.date, format: .dateTime.day()).font(Design.title)
             }
-            .foregroundStyle(colors.blue).padding(Design.md)
+            .frame(minWidth: Design.dateBadge, minHeight: Design.dateBadge)
             .background(colors.blueTint, in: RoundedRectangle(cornerRadius: Design.buttonRadius))
             VStack(alignment: .leading, spacing: Design.xs) {
-                Text(match.name).font(Design.heading)
+                Text(match.name).font(Design.matchTitle)
                 Text("\(match.date.formatted(date: .omitted, time: .shortened)) · \(match.location)")
-                    .foregroundStyle(colors.secondary)
-                Text("\(match.rsvp) · \(match.totalPlayerCount) going").foregroundStyle(colors.blue)
-            }.font(Design.caption)
-        }.card(colors.card)
+                    .font(Design.detail).foregroundStyle(colors.secondary)
+                    .lineLimit(size.isAccessibilitySize ? nil : 1)
+                Text("\(match.totalPlayerCount) going").font(Design.caption).foregroundStyle(colors.secondary)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            Text(match.attendance == .going ? "✓ Going" : match.rsvp)
+                .font(Design.badge).padding(.horizontal, Design.md).padding(.vertical, Design.sm)
+                .foregroundStyle(match.attendance == .going ? colors.success : colors.blue)
+                .background(match.attendance == .going ? colors.successTint : colors.blueTint, in: Capsule())
+                .fixedSize(horizontal: !size.isAccessibilitySize, vertical: true)
+        }.card(colors)
+    }
+
+    private func iconBadge(_ icon: String) -> some View {
+        Image(systemName: icon).font(Design.heading).foregroundStyle(colors.blue)
+            .frame(width: Design.iconBadge, height: Design.iconBadge)
+            .background(colors.blueTint, in: Circle()).accessibilityHidden(true)
+    }
+
+    private func sportIcon(_ sport: String) -> some View {
+        iconBadge(sport == "Football" ? "soccerball" : sport == "Tennis" ? "tennisball" : "sportscourt")
     }
 
     private func resultCard(_ match: MatchPreview) -> some View {
         VStack(alignment: .leading, spacing: Design.sm) {
-            HStack {
-                Text(match.sport)
-                Spacer()
-                Text(match.date, format: .dateTime.day().month(.abbreviated))
-            }.font(Design.caption).foregroundStyle(colors.secondary)
-            Text(match.name).font(Design.heading)
-            if let result = match.result {
-                Divider()
-                score(result.home, result.homeScore, colors.blue)
-                score(result.away, result.awayScore, colors.clay)
+            HStack(spacing: Design.md) {
+                sportIcon(match.sport)
+                VStack(alignment: .leading, spacing: Design.xs) {
+                    Text(match.name).font(Design.matchTitle)
+                    Text("\(match.sport) · \(match.date.formatted(.dateTime.weekday().month().day()))")
+                        .foregroundStyle(colors.secondary)
+                    Text(match.location).foregroundStyle(colors.secondary)
+                }.font(Design.caption)
             }
-        }.card(colors.card)
+            if let result = match.result {
+                Text("Full time").font(Design.caption).foregroundStyle(colors.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                score(result.home, result.homeScore, colors.blue, muted: result.homeScore < result.awayScore)
+                score(result.away, result.awayScore, colors.clay, muted: result.awayScore < result.homeScore)
+            }
+        }.card(colors)
     }
 
-    private func score(_ name: String, _ points: UInt32, _ color: Color) -> some View {
+    private func score(_ name: String, _ points: UInt32, _ color: Color, muted: Bool) -> some View {
         HStack {
-            Circle().fill(color).frame(width: Design.teamDot, height: Design.teamDot)
-            Text(name)
+            RoundedRectangle(cornerRadius: Design.xs).fill(color)
+                .frame(width: Design.teamDot, height: Design.teamDot)
+            Text(name).font(muted ? Design.body : Design.matchTitle)
             Spacer()
-            Text(String(points)).font(Design.heading)
-        }.accessibilityElement(children: .combine)
+            Text(String(points)).font(Design.metric)
+        }.foregroundStyle(muted ? colors.secondary : colors.ink).accessibilityElement(children: .combine)
     }
 
     private func matchSheet(_ match: MatchPreview) -> some View {
@@ -260,7 +322,6 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: Design.lg) {
                 heading("Match preview")
                 resultCard(match)
-                Label(match.location, systemImage: "mappin.and.ellipse")
                 Label(match.date.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
                 Text("\(match.totalPlayerCount) players")
                 Button("Done") { selectedMatch = nil }.buttonStyle(.borderedProminent)
@@ -277,31 +338,30 @@ struct HomeView: View {
                 NavigationLink {
                     TeamBuilder().toolbar(.hidden, for: .tabBar)
                 } label: {
-                    tile("Match", "Build two balanced football teams", "sportscourt.fill")
+                    tile("Match", "Build two balanced football teams", "sportscourt")
                 }.accessibilityLabel("Match")
                 NavigationLink {
                     tournament
                 } label: {
-                    tile("Tournament", "Explore knockout and league formats", "trophy.fill")
+                    tile("Tournament", "Knockout or league, with teams or players", "trophy")
                 }.accessibilityLabel("Tournament")
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func tile(_ name: String, _ detail: String, _ icon: String) -> some View {
         VStack(alignment: .leading, spacing: Design.md) {
-            Image(systemName: icon).foregroundStyle(colors.blue).padding(Design.md)
-                .background(colors.blueTint, in: Circle())
-            Text(name).font(Design.heading)
+            iconBadge(icon)
+            Text(name).font(Design.tileTitle)
             Text(detail).font(Design.caption).foregroundStyle(colors.secondary)
-        }.card(colors.card)
+        }.frame(maxHeight: .infinity, alignment: .topLeading).card(colors)
     }
 
     private var tournament: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Design.lg) {
                 Text("Tournament formats").font(Design.title).accessibilityAddTraits(.isHeader)
-                tile("Knockout", "Winners advance until the final.", "trophy.fill")
+                tile("Knockout", "Winners advance until the final.", "trophy")
                 tile("League", "Each team plays every other team.", "list.number")
                 Text("Tournament creation is coming soon.").foregroundStyle(colors.secondary)
             }.padding(Design.lg)
@@ -323,8 +383,10 @@ extension MatchPreview: Identifiable {
 }
 
 private extension View {
-    func card(_ color: Color) -> some View {
-        frame(maxWidth: .infinity, alignment: .leading).padding(Design.lg)
-            .background(color, in: RoundedRectangle(cornerRadius: Design.cardRadius))
+    func card(_ colors: Palette, banner: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Design.cardRadius)
+        return frame(maxWidth: .infinity, alignment: .leading).padding(Design.lg)
+            .background(banner ? colors.blueTint : colors.card, in: shape)
+            .overlay(shape.strokeBorder(banner ? colors.bannerBorder : colors.rule, lineWidth: Design.border))
     }
 }

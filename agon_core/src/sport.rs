@@ -47,3 +47,18 @@ pub trait Sport {
     /// from the score.
     fn winner(score: &Self::Score, side_ids: &[String]) -> Option<String>;
 }
+
+/// The side with the higher score, for a two-sided match; `None` for a tie
+/// or any other number of sides.
+pub fn two_side_winner(side_ids: &[String], score_for: impl Fn(&str) -> i64) -> Option<String> {
+    let [a_id, b_id] = side_ids else { return None };
+    let a = score_for(a_id);
+    let b = score_for(b_id);
+    if a == b {
+        None
+    } else if a > b {
+        Some(a_id.clone())
+    } else {
+        Some(b_id.clone())
+    }
+}

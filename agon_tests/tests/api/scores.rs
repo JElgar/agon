@@ -22,6 +22,7 @@ fn simple_score_points(score: &models::Score) -> Vec<(String, i32)> {
         models::Score::Cricket(_) => panic!("expected a simple score"),
         models::Score::Football(_) => panic!("expected a simple score"),
         models::Score::Netball(_) => panic!("expected a simple score"),
+        models::Score::Tennis(_) => panic!("expected a simple score"),
     };
     points.sort_by(|a, b| a.0.cmp(&b.0));
     points

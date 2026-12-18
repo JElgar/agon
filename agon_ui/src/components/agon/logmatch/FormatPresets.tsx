@@ -136,7 +136,7 @@ export function FormatPresets({
             <CricketFields value={current} onChange={(v: CricketFormat) => onChange({ sport: 'Cricket', ...v })} />
           ) : current.sport === 'Netball' ? (
             <NetballFields value={current} onChange={(v: NetballFormat) => onChange({ sport: 'Netball', ...v })} />
-          ) : (
+          ) : current.sport === 'Tennis' ? null : (
             <FootballFields value={current} onChange={(v: FootballFormat) => onChange({ sport: 'Football', ...v })} />
           )}
         </div>

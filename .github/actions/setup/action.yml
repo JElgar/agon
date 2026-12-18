@@ -1,5 +1,9 @@
 name: 'Setup'
 description: 'Setup project (toolchain, cache, OpenAPI schema)'
+inputs:
+  openapi:
+    description: 'OpenAPI output to generate (none, schema, or client)'
+    default: 'client'
 runs:
   using: 'composite'
   steps:
@@ -17,11 +21,17 @@ runs:
       with:
         shared-key: "rust-cache"
 
-    - run: npm install @openapitools/openapi-generator-cli -g
+    - if: inputs.openapi == 'client'
+      run: npm install @openapitools/openapi-generator-cli -g
       shell: bash
 
     - run: cp .env.example .env
       shell: bash
 
-    - run: make generate-schema
+    - if: inputs.openapi == 'schema'
+      run: cargo run -p agon_service -- generate-schema
+      shell: bash
+
+    - if: inputs.openapi == 'client'
+      run: make generate-schema
       shell: bash

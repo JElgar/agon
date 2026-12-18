@@ -50,3 +50,7 @@ tests:
   - 'Cargo.toml'
   - 'Cargo.lock'
   - '.github/workflows/compile-tests.yml'
+build_ci:
+  - '.github/actions/setup/**'
+  - '.github/workflows/build-service.yml'
+  - '.github/workflows/build-ui.yml'

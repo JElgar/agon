@@ -195,8 +195,7 @@ pub(crate) fn build_invited_player(
     (player, invitation)
 }
 
-/// The roster entry stores the proposed role. Its embedded invitation shares
-/// an ID with the inbox invitation so acceptance can link the two.
+/// Only the standalone invitation carries the proposed role until acceptance.
 fn build_invited_team_member(
     team_id: &str,
     team_name: &str,
@@ -248,7 +247,7 @@ fn build_invited_team_member(
         membership_id,
         user_id: user_id.clone(),
         display_name: display_name.clone(),
-        role: role.to_string(),
+        role: None,
         invitation: Some(embedded),
         created_at: now.to_string(),
     };
@@ -263,6 +262,7 @@ fn build_invited_team_member(
         context: dao::records::InvitationContextRecord::Team {
             team_id: team_id.to_string(),
             team_name: team_name.to_string(),
+            proposed_role: role.to_string(),
         },
         invited_at: now.to_string(),
         responded_at: None,

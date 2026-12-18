@@ -24,7 +24,7 @@ fn member(team_id: &str, user_id: &str) -> TeamMemberRecord {
         membership_id: format!("{team_id}-{user_id}"),
         user_id: Some(user_id.into()),
         display_name: None,
-        role: "member".into(),
+        role: Some("member".into()),
         invitation: None,
         created_at: "2026-11-16T10:00:00Z".into(),
     }

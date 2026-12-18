@@ -270,7 +270,7 @@ async fn team_owner_cannot_be_removed_or_have_their_role_changed() {
     let owner_role = members_after
         .iter()
         .find_map(|m| match &*m.member {
-            models::Member::User(u) if u.id == owner_membership_id => Some(m.role),
+            models::Member::User(u) if u.id == owner_membership_id => m.role,
             _ => None,
         })
         .expect("owner still on the roster");
@@ -405,7 +405,7 @@ async fn member_and_admin_can_leave_but_owner_must_transfer_first() {
     let new_owner_role = after_transfer
         .iter()
         .find_map(|m| match &*m.member {
-            models::Member::User(u) if u.id == admin_membership_id => Some(m.role),
+            models::Member::User(u) if u.id == admin_membership_id => m.role,
             _ => None,
         })
         .expect("former admin still on roster");
@@ -413,7 +413,7 @@ async fn member_and_admin_can_leave_but_owner_must_transfer_first() {
     let former_owner_role = after_transfer
         .iter()
         .find_map(|m| match &*m.member {
-            models::Member::User(u) if u.id == owner_membership_id => Some(m.role),
+            models::Member::User(u) if u.id == owner_membership_id => m.role,
             _ => None,
         })
         .expect("former owner still on roster");
@@ -517,7 +517,7 @@ async fn transfer_ownership_rejects_non_owner_self_and_pending_targets() {
     let owner_role = members_after
         .iter()
         .find_map(|m| match &*m.member {
-            models::Member::User(u) if u.id == owner_membership_id => Some(m.role),
+            models::Member::User(u) if u.id == owner_membership_id => m.role,
             _ => None,
         })
         .expect("owner still on roster");

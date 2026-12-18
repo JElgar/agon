@@ -235,7 +235,7 @@ impl StartTournamentApi {
                     membership_id: new_id(),
                     user_id: member.user_id(),
                     display_name: member.guest_name.clone(),
-                    role: "member".into(),
+                    role: Some("member".into()),
                     invitation: None,
                     created_at: now.clone(),
                 })

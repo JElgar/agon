@@ -1,4 +1,4 @@
-use crate::support::assertions::assert_not_found;
+use crate::support::assertions::{assert_forbidden, assert_not_found};
 use crate::support::auth::new_user;
 use crate::support::matches::match_between;
 use crate::support::teams::{all_team_members, member_ids, membership_id_for};
@@ -337,6 +337,7 @@ async fn team_created_with_initial_invite_can_be_accepted() {
             models::Member::External(_) => false,
         })
         .expect("invitee's membership row");
+    assert_eq!(member.role, Some(models::TeamRole::Member));
     match &*member.member {
         models::Member::User(u) => {
             let invitation = u
@@ -352,13 +353,8 @@ async fn team_created_with_initial_invite_can_be_accepted() {
     }
 }
 
-/// `CreateTeamInput.invited_role` sets the role every bundled invitee lands
-/// with — checked before acceptance, since `build_invited_team_member`
-/// stamps it onto the pending roster slot immediately, not just onto the
-/// membership once accepted. Covers both a user invitee and an external
-/// (token) one, since only one of those is ever linked to a real account.
 #[tokio::test]
-async fn initial_invitees_land_with_the_requested_role() {
+async fn pending_user_and_external_invitees_have_no_role() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
@@ -383,7 +379,7 @@ async fn initial_invitees_land_with_the_requested_role() {
             _ => None,
         })
         .expect("user invitee on roster");
-    assert_eq!(invitee_role, models::TeamRole::Admin);
+    assert_eq!(invitee_role, None);
     let external_role = members
         .iter()
         .find_map(|m| match &*m.member {
@@ -391,16 +387,13 @@ async fn initial_invitees_land_with_the_requested_role() {
             _ => None,
         })
         .expect("external invitee on roster");
-    assert_eq!(external_role, models::TeamRole::Admin);
+    assert_eq!(external_role, None);
 }
 
-/// Same as above but via the standalone `POST /teams/:id/invitations`
-/// endpoint — `AddInvitationsInput.role`, the shared invite input's
-/// team-only field (mirroring `side_id`'s match-only one).
 #[tokio::test]
-async fn invitations_endpoint_honors_requested_role() {
+async fn admin_role_is_assigned_only_on_acceptance() {
     let (owner_config, _owner) = new_user().await;
-    let (_invitee_config, invitee) = new_user().await;
+    let (invitee_config, invitee) = new_user().await;
 
     let team = teams_post(
         &owner_config,
@@ -415,7 +408,7 @@ async fn invitations_endpoint_honors_requested_role() {
     .await
     .expect("create team");
 
-    teams_team_id_invitations_post(
+    let invitations = teams_team_id_invitations_post(
         &owner_config,
         &team.id,
         models::AddInvitationsInput {
@@ -430,6 +423,30 @@ async fn invitations_endpoint_honors_requested_role() {
     .expect("invite as admin");
 
     let members = all_team_members(&owner_config, &team.id).await;
+    let id = membership_id_for(&members, &invitee.profile.id).unwrap();
+    assert_forbidden(
+        teams_team_id_members_member_id_patch(
+            &owner_config,
+            &team.id,
+            &id,
+            models::UpdateTeamMemberRoleInput {
+                role: models::AssignableTeamRole::Member,
+            },
+        )
+        .await,
+    );
+    invitations_invitation_id_respond_post(
+        &invitee_config,
+        &invitations[0].id,
+        models::RespondToInvitationInput {
+            response: models::InvitationResponse::Accepted,
+            side_id: None,
+        },
+    )
+    .await
+    .expect("accept admin invitation");
+
+    let members = all_team_members(&owner_config, &team.id).await;
     let role = members
         .iter()
         .find_map(|m| match &*m.member {
@@ -437,7 +454,7 @@ async fn invitations_endpoint_honors_requested_role() {
             _ => None,
         })
         .expect("invitee on roster");
-    assert_eq!(role, models::TeamRole::Admin);
+    assert_eq!(role, Some(models::TeamRole::Admin));
 }
 
 /// A total stranger — not a member, not invited, nothing — can still view a

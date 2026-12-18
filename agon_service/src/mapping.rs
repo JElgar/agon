@@ -1182,12 +1182,12 @@ pub fn invitation_context_from_record(
                 rating_ladder: current.and_then(rating_ladder),
             })
         }
-        InvitationContextRecord::Team { team_id, team_name } => {
-            InvitationContext::Team(InvitationTeamContext {
-                team_id: team_id.clone(),
-                team_name: team_name.clone(),
-            })
-        }
+        InvitationContextRecord::Team {
+            team_id, team_name, ..
+        } => InvitationContext::Team(InvitationTeamContext {
+            team_id: team_id.clone(),
+            team_name: team_name.clone(),
+        }),
         InvitationContextRecord::Tournament {
             tournament_id,
             tournament_name,
@@ -1304,7 +1304,7 @@ pub fn team_member_from_record(rec: &TeamMemberRecord) -> TeamMember {
             rec.display_name.as_deref(),
             rec.invitation.as_ref(),
         ),
-        role: team_role_from_str(&rec.role),
+        role: rec.role.as_deref().map(team_role_from_str),
     }
 }
 

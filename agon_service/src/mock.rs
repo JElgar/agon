@@ -508,7 +508,7 @@ fn mock_team_member_page() -> TeamMemberPage {
                     name: String::from("Alex Kim"),
                     avatar_url: None,
                 }),
-                role: TeamRole::Admin,
+                role: Some(TeamRole::Admin),
             },
             // An external invitee who has not yet accepted / linked an account.
             TeamMember {
@@ -527,7 +527,7 @@ fn mock_team_member_page() -> TeamMemberPage {
                         reserve_spot: false,
                     }),
                 }),
-                role: TeamRole::Member,
+                role: None,
             },
         ],
         next_cursor: None,

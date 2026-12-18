@@ -168,11 +168,17 @@ pub enum InvitationContextRecord {
     Team {
         team_id: String,
         team_name: String,
+        #[serde(default = "default_team_role")]
+        proposed_role: String,
     },
     Tournament {
         tournament_id: String,
         tournament_name: String,
     },
+}
+
+fn default_team_role() -> String {
+    "member".into()
 }
 
 /// The invitation state embedded on a membership (team member / match player).
@@ -385,12 +391,23 @@ pub struct TeamMemberRecord {
     /// Display name for an external member (None once linked to a user).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    /// `admin` | `member`.
-    pub role: String,
+    /// Assigned on direct addition or acceptance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
     /// The invitation state, if the member was invited (vs added ad-hoc).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invitation: Option<EmbeddedInvitationRecord>,
     pub created_at: String,
+}
+
+impl TeamMemberRecord {
+    pub fn is_accepted(&self) -> bool {
+        self.user_id.is_some()
+            && self
+                .invitation
+                .as_ref()
+                .is_none_or(|i| i.status == "accepted")
+    }
 }
 
 /// `MATCH#<matchId>` / `#META` — match metadata + resolved scores + social

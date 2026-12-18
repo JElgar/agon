@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { MatchCard } from '@/components/agon/MatchCard'
+import { TournamentFeedCard } from '@/components/agon/TournamentFeedCard'
 import { StatBanner } from '@/components/agon/StatBanner'
 import { UpcomingMatchCard } from '@/components/agon/UpcomingMatchCard'
 import { Button } from '@/components/ui/button'
@@ -19,11 +20,21 @@ import {
 
 type FeedPageData = components['schemas']['FeedPage']
 type FeedMatch = components['schemas']['FeedMatch']
+type FeedTournament = components['schemas']['FeedTournament']
 type Match = components['schemas']['Match']
 /** A server feed item (`FeedMatch`) or a viewer's own just-created `Match`,
  *  shown in the pending overlay until the async fan-out lands it in
  *  `GET /feed` (see `usePendingMatches`). `MatchCard` renders either. */
 type FeedCardItem = FeedMatch | Match
+
+/** One tile in the feed list: a match, or a tournament standing in for its
+ *  matches on its first day. `starts_at` is its place in the day grouping. */
+type FeedEntry =
+  | { kind: 'match'; item: FeedCardItem; starts_at: string }
+  | { kind: 'tournament'; item: FeedTournament; starts_at: string }
+
+/** How far ahead a tournament that hasn't started shows in the feed. */
+const TOURNAMENT_LOOKAHEAD_MS = 7 * 24 * 60 * 60 * 1000
 
 /** Page size for the feed. The API caps at 50; 20 matches its default. */
 const PAGE_SIZE = 20
@@ -73,7 +84,10 @@ export function FeedPage() {
   // Matches the viewer just created, shown on top of the fetched feed until the
   // async fan-out lands them in `GET /feed` (see usePendingMatches).
   const pending = usePendingMatches()
-  const serverItems = (query.data?.pages ?? []).flatMap((page) => page.items)
+  const feedItems = (query.data?.pages ?? []).flatMap((page) => page.items)
+  const serverItems = feedItems.filter(
+    (item): item is Extract<typeof item, { type: 'Match' }> => item.type === 'Match',
+  )
 
   // Once the server feed contains a pending match, drop it from the overlay so
   // it isn't rendered twice. Done in an effect — it mutates the query cache.
@@ -186,15 +200,31 @@ export function FeedPage() {
   // that's in both — mid-reconciliation — renders once, from the server copy).
   const serverIds = new Set(serverItems.map((i) => i.id))
   const pendingItems: Match[] = pending.filter((m) => !serverIds.has(m.id))
-  const mergedItems: FeedCardItem[] = [...pendingItems, ...serverItems]
+  const entries: FeedEntry[] = [
+    ...pendingItems.map((item): FeedEntry => ({ kind: 'match', item, starts_at: item.starts_at })),
+    ...feedItems.map((item): FeedEntry =>
+      item.type === 'Match'
+        ? { kind: 'match', item, starts_at: item.starts_at }
+        : {
+            kind: 'tournament',
+            item,
+            starts_at: item.tournament.first_round_starts_at,
+          },
+    ),
+  ]
 
   // The day-grouped feed itself only shows games "scheduled soon" — a
   // scheduled match starting more than 24h from now belongs in "Coming up"/
   // "See all scheduled games" instead, not the main activity list (in_progress
   // and completed matches are unaffected).
   const feedSoonCutoff = Date.now() + 24 * 60 * 60 * 1000
-  const items = mergedItems.filter(
-    (item) => item.status !== 'scheduled' || new Date(item.starts_at).getTime() <= feedSoonCutoff,
+  const tournamentCutoff = Date.now() + TOURNAMENT_LOOKAHEAD_MS
+  const items = entries.filter((entry) =>
+    entry.kind === 'tournament'
+      ? entry.item.tournament.status !== 'open' ||
+        new Date(entry.starts_at).getTime() <= tournamentCutoff
+      : entry.item.status !== 'scheduled' ||
+        new Date(entry.starts_at).getTime() <= feedSoonCutoff,
   )
 
   if (items.length === 0) {
@@ -213,14 +243,21 @@ export function FeedPage() {
     )
   }
 
-  const renderCard = (item: FeedCardItem) => (
-    <MatchCard
-      key={item.id}
-      match={item}
-      currentUserId={currentUserId}
-      onOpen={() => navigate(`/matches/${item.id}`)}
-    />
-  )
+  const renderCard = (entry: FeedEntry) =>
+    entry.kind === 'tournament' ? (
+      <TournamentFeedCard
+        key={`tournament-${entry.item.id}`}
+        tile={entry.item}
+        onOpen={() => navigate(`/tournaments/${entry.item.id}`)}
+      />
+    ) : (
+      <MatchCard
+        key={entry.item.id}
+        match={entry.item}
+        currentUserId={currentUserId}
+        onOpen={() => navigate(`/matches/${entry.item.id}`)}
+      />
+    )
 
   const loadMore = query.hasNextPage && (
     <Button
@@ -238,8 +275,9 @@ export function FeedPage() {
   // pulls live matches into their own "Live now" section above the day
   // groups instead, since the two-column layout has room for it.
   if (isDesktop) {
-    const liveItems = items.filter((item) => item.status === 'in_progress')
-    const otherItems = items.filter((item) => item.status !== 'in_progress')
+    const isLive = (entry: FeedEntry) => entry.kind === 'match' && entry.item.status === 'in_progress'
+    const liveItems = items.filter(isLive)
+    const otherItems = items.filter((entry) => !isLive(entry))
     const sections = groupByDay(otherItems)
 
     return (
@@ -294,9 +332,9 @@ export function FeedPage() {
  * not re-sort anything.
  */
 function groupByDay(
-  items: FeedCardItem[],
-): { label: string; items: FeedCardItem[] }[] {
-  const sections: { label: string; items: FeedCardItem[] }[] = []
+  items: FeedEntry[],
+): { label: string; items: FeedEntry[] }[] {
+  const sections: { label: string; items: FeedEntry[] }[] = []
   for (const item of items) {
     const label = dayLabel(item.starts_at)
     const last = sections[sections.length - 1]

@@ -1,7 +1,7 @@
 use crate::match_format::MatchFormat;
 use crate::models::{
     ConfirmedScore, Location, MatchSide, MatchSocial, MatchStatus, MatchTournamentInfo, MatchType,
-    PendingScore, Photo, UserProfile,
+    PendingScore, Photo, Tournament, TournamentMatchSummary, UserProfile,
 };
 use poem_openapi::{Enum, Object, Union};
 
@@ -11,6 +11,31 @@ use poem_openapi::{Enum, Object, Union};
 #[oai(one_of, discriminator_name = "type")]
 pub(crate) enum FeedItem {
     Match(FeedMatch),
+    Tournament(FeedTournament),
+}
+
+/// A tournament as it appears in the feed: one tile standing in for the
+/// tournament's matches that start on its first day (and for every round of a
+/// rotating tournament). Matches on later days are separate `FeedMatch`
+/// items carrying a `tournament` strip. Built on read from the tournament and
+/// its matches, so it is never stale.
+#[derive(Object)]
+pub(crate) struct FeedTournament {
+    /// The tournament's id.
+    pub(crate) id: String,
+    pub(crate) tournament: Tournament,
+    /// The round being played: the earliest with an unfinished match, else
+    /// the last one (so a finished knockout shows its final). Empty while the
+    /// tournament is still open.
+    pub(crate) matches: Vec<TournamentMatchSummary>,
+    /// The round after `matches`, at most 3 fixtures, for a knockout.
+    pub(crate) upcoming: Vec<TournamentMatchSummary>,
+    /// 0-based round of `matches`, if any.
+    pub(crate) current_round: Option<u32>,
+    /// How many rounds the tournament has so far.
+    pub(crate) round_count: u32,
+    pub(crate) total_matches: u32,
+    pub(crate) completed_matches: u32,
 }
 
 /// A match as it appears in the feed — everything [`Match`] has except the

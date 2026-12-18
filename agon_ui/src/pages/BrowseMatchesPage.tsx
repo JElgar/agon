@@ -359,7 +359,9 @@ function ScheduledTab({ currentUserId, navigate }: TabProps) {
       // "soonest first" still holds within what's been loaded so far.
       return {
         ...data,
-        items: [...data.items].sort(
+        items: data.items
+          .filter((item): item is typeof item & { type: 'Match' } => item.type === 'Match')
+          .sort(
           (a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime(),
         ),
       }

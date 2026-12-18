@@ -1,15 +1,16 @@
 use crate::access::{AuthSchema, require_uid};
 use crate::assets::Assets;
+use crate::hydrate::hydrate_side_team;
 use crate::hydrate::{
     batch_team_metas, hydrate_confirmed_pending_score_players, hydrate_sides_from_cache,
     tournaments_for_matches,
 };
 use crate::mapping::{
     dao_internal, feed_match_from_records, match_status_str, match_type_tag,
-    user_profile_from_record,
+    tournament_from_record, tournament_match_summary_from_record, user_profile_from_record,
 };
 use crate::media::sign_feed_match_headers;
-use crate::models::{FeedItem, FeedMatch, FeedPage, MatchStatus, MatchType};
+use crate::models::{FeedItem, FeedMatch, FeedPage, FeedTournament, MatchStatus, MatchType};
 use crate::pagination::{feed_page_limit, within_range};
 use agon_services_core::dao;
 use poem::Result;
@@ -108,16 +109,25 @@ impl FeedApi {
             viewer_can_join_side_ids: Vec<String>,
         }
         let mut eligible: Vec<EligibleEntry> = Vec::with_capacity(page.items.len());
+        // The page's entries in feed order, so tournament tiles and matches
+        // interleave as stored.
+        let mut order: Vec<FeedEntryRef> = Vec::with_capacity(page.items.len());
+        let mut tournament_entries: Vec<String> = Vec::new();
         for entry in &page.items {
             // Apply the optional date range on the entry's start time (cheap;
             // avoids hydrating matches outside the window).
             if !within_range(&entry.starts_at, from, to) {
                 continue;
             }
-            // Currently every feed entry references a match.
-            if entry.ref_type != "match" {
+            if entry.ref_type == dao::feed::REF_TOURNAMENT {
+                tournament_entries.push(entry.ref_id.clone());
+                order.push(FeedEntryRef::Tournament(entry.ref_id.clone()));
                 continue;
             }
+            if entry.ref_type != dao::feed::REF_MATCH {
+                continue;
+            }
+            order.push(FeedEntryRef::Match(entry.ref_id.clone()));
             eligible.push(EligibleEntry {
                 match_id: entry.ref_id.clone(),
                 known_player_ids: entry.known_player_ids.clone(),
@@ -179,6 +189,17 @@ impl FeedApi {
                 if summary.match_.status == "cancelled" {
                     continue;
                 }
+                // A match shown inside its tournament's tile has no tile of
+                // its own, even if an entry for it predates the tile.
+                if let Some(t) = summary
+                    .match_
+                    .tournament_id
+                    .as_ref()
+                    .and_then(|id| tournaments.get(id))
+                    && t.folds_match_into_feed(&summary.match_.starts_at)
+                {
+                    continue;
+                }
                 if let Some(s) = &status
                     && summary.match_.status != match_status_str(s)
                 {
@@ -225,11 +246,147 @@ impl FeedApi {
             .collect();
         hydrate_confirmed_pending_score_players(dao, &mut score_refs).await?;
 
-        let items = built.into_iter().map(FeedItem::Match).collect();
+        let mut tiles =
+            build_tournament_tiles(dao, &tournament_entries, status, match_type).await?;
+        let mut built: std::collections::HashMap<String, FeedMatch> =
+            built.into_iter().map(|m| (m.id.clone(), m)).collect();
+        let items = order
+            .into_iter()
+            .filter_map(|r| match r {
+                FeedEntryRef::Match(id) => built.remove(&id).map(FeedItem::Match),
+                FeedEntryRef::Tournament(id) => tiles.remove(&id).map(FeedItem::Tournament),
+            })
+            .collect();
 
         Ok(GetFeedResponse::Feed(Json(FeedPage {
             items,
             next_cursor: page.next_cursor,
         })))
+    }
+}
+
+/// One feed entry's place in the page, in stored order.
+enum FeedEntryRef {
+    Match(String),
+    Tournament(String),
+}
+
+/// Build the tournament tiles for a page of feed entries. A tournament that
+/// no longer exists or was cancelled has no tile. The `status` and
+/// `match_type` filters apply to the tournament itself: `scheduled` matches
+/// an open tournament, `in_progress` a running one, `completed` a finished one.
+async fn build_tournament_tiles(
+    dao: &dao::Dao,
+    ids: &[String],
+    status: Option<MatchStatus>,
+    match_type: Option<MatchType>,
+) -> Result<std::collections::HashMap<String, FeedTournament>> {
+    let mut tiles = std::collections::HashMap::new();
+    if ids.is_empty() {
+        return Ok(tiles);
+    }
+    let tournaments = dao.batch_get_tournaments(ids).await.map_err(dao_internal)?;
+    for (id, tournament) in tournaments {
+        if tournament.status == "cancelled" {
+            continue;
+        }
+        if let Some(mt) = &match_type
+            && tournament.match_type != match_type_tag(mt)
+        {
+            continue;
+        }
+        if let Some(s) = &status {
+            let tile_status = match tournament.status.as_str() {
+                "open" => "scheduled",
+                other => other,
+            };
+            if tile_status != match_status_str(s) {
+                continue;
+            }
+        }
+        let page = dao
+            .list_tournament_matches(&id, None, TILE_MATCH_LIMIT)
+            .await
+            .map_err(dao_internal)?;
+        let team_ids: Vec<String> = page
+            .items
+            .iter()
+            .flat_map(|m| m.sides.values().filter_map(|s| s.team_id.clone()))
+            .collect();
+        let team_metas = batch_team_metas(dao, &team_ids).await?;
+        let mut tile = tournament_tile(&tournament, &page.items);
+        for m in tile.matches.iter_mut().chain(tile.upcoming.iter_mut()) {
+            for side in &mut m.sides {
+                hydrate_side_team(side, &team_metas);
+            }
+        }
+        tiles.insert(id, tile);
+    }
+    Ok(tiles)
+}
+
+/// How many of a tournament's matches one tile reads.
+const TILE_MATCH_LIMIT: u32 = 200;
+
+/// The most fixtures listed under "later" on a tile.
+const TILE_UPCOMING_LIMIT: usize = 3;
+
+/// Pick what a tournament's tile shows from its matches: the round being
+/// played, and for a knockout the round after it.
+fn tournament_tile(
+    tournament: &dao::records::TournamentRecord,
+    matches: &[dao::records::MatchRecord],
+) -> FeedTournament {
+    use dao::records::TournamentFormatRecord;
+    let round_of = |m: &dao::records::MatchRecord| m.tournament_round.map_or(0, |r| r.round);
+    let mut rounds: Vec<u32> = matches.iter().map(round_of).collect();
+    rounds.sort_unstable();
+    rounds.dedup();
+    let unfinished =
+        |m: &&dao::records::MatchRecord| m.status != "completed" && m.status != "cancelled";
+    let current = match tournament.format {
+        TournamentFormatRecord::Rotating => rounds.last().copied(),
+        _ => matches
+            .iter()
+            .filter(unfinished)
+            .map(round_of)
+            .min()
+            .or_else(|| rounds.last().copied()),
+    };
+    let mut in_round = |round: u32| {
+        let mut ms: Vec<&dao::records::MatchRecord> =
+            matches.iter().filter(|m| round_of(m) == round).collect();
+        ms.sort_by(|a, b| {
+            a.starts_at.cmp(&b.starts_at).then_with(|| {
+                let slot = |m: &dao::records::MatchRecord| m.tournament_round.map_or(0, |r| r.slot);
+                slot(a).cmp(&slot(b))
+            })
+        });
+        ms.into_iter()
+            .map(tournament_match_summary_from_record)
+            .collect::<Vec<_>>()
+    };
+    let current_matches = current.map(&mut in_round).unwrap_or_default();
+    let upcoming = match (tournament.format, current) {
+        (TournamentFormatRecord::Knockout, Some(round)) => rounds
+            .iter()
+            .find(|r| **r > round)
+            .map(|r| {
+                let mut next = in_round(*r);
+                next.truncate(TILE_UPCOMING_LIMIT);
+                next
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    FeedTournament {
+        id: tournament.id.clone(),
+        tournament: tournament_from_record(tournament),
+        matches: current_matches,
+        upcoming,
+        current_round: current,
+        round_count: rounds.len() as u32,
+        total_matches: matches.len() as u32,
+        completed_matches: matches.iter().filter(|m| m.status == "completed").count() as u32,
     }
 }

@@ -431,7 +431,7 @@ pub use agon_core::cricket::{
     CricketDeliveryWicket, CricketDismissal, CricketDismissalKind, CricketExtraKind, CricketExtras,
     CricketFallOfWicket, CricketFormat, CricketInningsEndEvent, CricketInningsStartEvent,
     CricketLiveEvent, CricketRetireEvent, CricketScoreInnings, InningsEndReason, NextBallContext,
-    Overs, RECENT_DELIVERIES_LIMIT, balls_to_overs,
+    Overs, balls_to_overs,
 };
 
 /// A cricket score: the shared score plus live name/avatar for every player

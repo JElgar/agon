@@ -52,17 +52,17 @@ pub enum FoldInput {
 #[serde(tag = "sport", rename_all = "snake_case")]
 pub enum FoldOutput {
     Football {
-        score: football::Score,
+        score: football::FootballScore,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
     },
     Cricket {
-        score: cricket::Score,
+        score: cricket::CricketScore,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
     },
     Netball {
-        score: netball::Score,
+        score: netball::NetballScore,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
     },

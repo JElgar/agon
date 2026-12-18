@@ -215,7 +215,7 @@ impl std::str::FromStr for NetballPeriod {
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", oai(rename = "NetballScoreFields"))]
-pub struct Score {
+pub struct NetballScore {
     /// Goal tally, keyed by side id — exactly one entry per side, same
     /// "map, not a list" convention as `FootballScore.score`. In
     /// event-by-event mode this is folded from `goals`; in quarter-only mode
@@ -298,12 +298,12 @@ pub struct NetballPeriodEvent {
 pub struct Netball;
 
 impl Sport for Netball {
-    type Score = Score;
+    type Score = NetballScore;
     type Format = NetballFormat;
     type LiveEvent = NetballLiveEvent;
 
-    fn new_score() -> Score {
-        Score {
+    fn new_score() -> NetballScore {
+        NetballScore {
             score: HashMap::new(),
             goals: Some(Vec::new()),
             fouls: Some(Vec::new()),
@@ -314,7 +314,7 @@ impl Sport for Netball {
     }
 
     fn apply_event(
-        score: &mut Score,
+        score: &mut NetballScore,
         occurred_at: DateTime<Utc>,
         event: &NetballLiveEvent,
         _format: Option<&NetballFormat>,
@@ -355,7 +355,7 @@ impl Sport for Netball {
         }
     }
 
-    fn winner(score: &Score, side_ids: &[String]) -> Option<String> {
+    fn winner(score: &NetballScore, side_ids: &[String]) -> Option<String> {
         two_side_winner(side_ids, |sid| *score.score.get(sid).unwrap_or(&0) as i64)
     }
 }

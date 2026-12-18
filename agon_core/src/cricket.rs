@@ -424,7 +424,7 @@ impl CricketScoreInnings {
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", oai(rename = "CricketScoreFields"))]
-pub struct Score {
+pub struct CricketScore {
     pub innings: Vec<CricketScoreInnings>,
     /// The current/most recent innings' recent-ball window, for a "this
     /// over"/recent-balls read. `None` once there isn't a current innings
@@ -748,12 +748,12 @@ pub fn format_args(format: Option<&CricketFormat>) -> (u32, bool, bool) {
 pub struct Cricket;
 
 impl Sport for Cricket {
-    type Score = Score;
+    type Score = CricketScore;
     type Format = CricketFormat;
     type LiveEvent = CricketLiveEvent;
 
-    fn new_score() -> Score {
-        Score {
+    fn new_score() -> CricketScore {
+        CricketScore {
             innings: Vec::new(),
             recent_deliveries: None,
             next_ball_context: None,
@@ -763,7 +763,7 @@ impl Sport for Cricket {
 
     /// Only `Delivery` reads `occurred_at` (see `CricketDelivery::occurred_at`).
     fn apply_event(
-        score: &mut Score,
+        score: &mut CricketScore,
         occurred_at: DateTime<Utc>,
         event: &CricketLiveEvent,
         format: Option<&CricketFormat>,
@@ -875,7 +875,7 @@ impl Sport for Cricket {
     }
 
     /// Compares summed match totals (two-innings formats add up both).
-    fn winner(score: &Score, side_ids: &[String]) -> Option<String> {
+    fn winner(score: &CricketScore, side_ids: &[String]) -> Option<String> {
         let mut totals: HashMap<&str, u32> = HashMap::new();
         for i in &score.innings {
             *totals.entry(i.batting_side_id.as_str()).or_insert(0) += i.runs;

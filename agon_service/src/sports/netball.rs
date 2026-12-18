@@ -130,7 +130,7 @@ impl Sport for Netball {
             None => None,
         };
         Some(NetballScore {
-            inner: scoring::Score {
+            inner: scoring::NetballScore {
                 score,
                 goals,
                 fouls,
@@ -181,7 +181,7 @@ impl Sport for Netball {
 
     fn score_from_record(rec: &NetballScoreRecord) -> NetballScore {
         NetballScore {
-            inner: scoring::Score {
+            inner: scoring::NetballScore {
                 score: rec.score.clone(),
                 goals: rec
                     .goals
@@ -287,19 +287,19 @@ pub use agon_core::netball::{
 #[derive(Object)]
 pub(crate) struct NetballScore {
     #[oai(flatten)]
-    pub(crate) inner: scoring::Score,
+    pub(crate) inner: scoring::NetballScore,
     players: HashMap<String, crate::models::RosterPreviewPlayer>,
 }
 
 impl std::ops::Deref for NetballScore {
-    type Target = scoring::Score;
-    fn deref(&self) -> &scoring::Score {
+    type Target = scoring::NetballScore;
+    fn deref(&self) -> &scoring::NetballScore {
         &self.inner
     }
 }
 
 impl std::ops::DerefMut for NetballScore {
-    fn deref_mut(&mut self) -> &mut scoring::Score {
+    fn deref_mut(&mut self) -> &mut scoring::NetballScore {
         &mut self.inner
     }
 }
@@ -666,7 +666,7 @@ mod tests {
         let full = Netball::from_events(&events, None);
 
         let mut incremental = NetballScore {
-            inner: scoring::Score {
+            inner: scoring::NetballScore {
                 score: HashMap::new(),
                 goals: Some(Vec::new()),
                 fouls: Some(Vec::new()),
@@ -745,7 +745,7 @@ mod tests {
             // A manually-entered / quarter-only-scored netball result: goal
             // tally only, no goal-by-goal detail.
             Score::Netball(NetballScore {
-                inner: scoring::Score {
+                inner: scoring::NetballScore {
                     score: HashMap::from([
                         ("kestrels".to_string(), 45),
                         ("harriers".to_string(), 38),
@@ -776,7 +776,7 @@ mod tests {
             // A live-scored (event-by-event) netball result: full goal/foul
             // detail.
             Score::Netball(NetballScore {
-                inner: scoring::Score {
+                inner: scoring::NetballScore {
                     score: HashMap::from([
                         ("kestrels".to_string(), 2),
                         ("harriers".to_string(), 1),

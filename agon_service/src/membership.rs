@@ -229,9 +229,12 @@ pub enum MatchPlayerRole {
 #[derive(Object)]
 pub struct JoinLink {
     pub id: String,
-    pub match_id: String,
+    /// What the link joins: a match or a tournament.
+    pub context: InvitationContext,
     pub token: String,
-    pub scope: JoinLinkScope,
+    /// Which side(s)/unassigned a match link may join. Absent for a
+    /// tournament link.
+    pub scope: Option<JoinLinkScope>,
     pub created_by_user_id: String,
     pub created_at: chrono::DateTime<chrono::Utc>,
     /// Set once the link has been revoked — a revoked link can no longer be

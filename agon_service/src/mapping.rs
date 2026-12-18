@@ -27,8 +27,8 @@ use crate::models::{
     ScoreConfirmation, ScoreResponseKind, ScoreSubmission, ScoreSubmissionResponse,
     ScoreSubmissionStatus, SearchMatch, SetsScore, SimpleScore, SquadLabel, Tournament,
     TournamentEntry, TournamentEntryAudience, TournamentFormat, TournamentGenerationInput,
-    TournamentGenerationManualInput, TournamentGenerationRoundRobinInput, TournamentJoinLink,
-    TournamentMatchSummary, TournamentSeeding, UserProfile, UserStats,
+    TournamentGenerationManualInput, TournamentGenerationRoundRobinInput, TournamentMatchSummary,
+    TournamentSeeding, UserProfile, UserStats,
 };
 use crate::models::{LadderPlacement, LadderRating, RatingHistoryPoint};
 use crate::notification::{
@@ -1399,42 +1399,17 @@ pub fn join_link_scope_to_record(scope: &JoinLinkScope) -> JoinLinkScopeRecord {
     }
 }
 
-/// Build the API `JoinLink` from a match join link's record. Only called
-/// with match links (tournament links map through
-/// [`tournament_join_link_from_record`]); `match_id` falls back to empty for
-/// any other context rather than panicking on a read path.
-pub fn join_link_from_record(rec: &JoinLinkRecord) -> JoinLink {
-    let match_id = match &rec.context {
-        InvitationContextRecord::Match { match_id, .. } => match_id.clone(),
-        InvitationContextRecord::Team { .. } | InvitationContextRecord::Tournament { .. } => {
-            String::new()
-        }
-    };
+/// Build the API `JoinLink` from its record. `matches` supplies a match
+/// link's current match, as for [`invitation_context_from_record`].
+pub fn join_link_from_record(
+    rec: &JoinLinkRecord,
+    matches: &std::collections::HashMap<String, MatchRecord>,
+) -> JoinLink {
     JoinLink {
         id: rec.id.clone(),
-        match_id,
+        context: invitation_context_from_record(&rec.context, matches),
         token: rec.token.clone(),
-        scope: join_link_scope_from_record(&rec.scope),
-        created_by_user_id: rec.created_by_user_id.clone(),
-        created_at: parse_ts(&rec.created_at),
-        revoked_at: parse_ts_opt(&rec.revoked_at),
-    }
-}
-
-/// Build the API `TournamentJoinLink` from a tournament join link's record.
-/// `tournament_id` falls back to empty for any other context, same as
-/// [`join_link_from_record`].
-pub fn tournament_join_link_from_record(rec: &JoinLinkRecord) -> TournamentJoinLink {
-    let tournament_id = match &rec.context {
-        InvitationContextRecord::Tournament { tournament_id, .. } => tournament_id.clone(),
-        InvitationContextRecord::Match { .. } | InvitationContextRecord::Team { .. } => {
-            String::new()
-        }
-    };
-    TournamentJoinLink {
-        id: rec.id.clone(),
-        tournament_id,
-        token: rec.token.clone(),
+        scope: rec.scope.as_ref().map(join_link_scope_from_record),
         created_by_user_id: rec.created_by_user_id.clone(),
         created_at: parse_ts(&rec.created_at),
         revoked_at: parse_ts_opt(&rec.revoked_at),

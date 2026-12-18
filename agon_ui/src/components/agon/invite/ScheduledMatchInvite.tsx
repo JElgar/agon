@@ -44,6 +44,7 @@ import { InvitationResponseDialog } from '@/components/agon/InvitationResponseDi
 import { LeaveMatchDialog } from '@/components/agon/invite/LeaveMatchDialog'
 import { WaitlistSection } from '@/components/agon/WaitlistSection'
 import { MatchJoinSettingsEditor } from '@/components/agon/MatchJoinSettingsEditor'
+import { MatchResultEditor } from '@/components/agon/MatchResultEditor'
 import { ConvertScheduledMatch } from '@/components/agon/ConvertScheduledMatch'
 import { useJoinMatch } from '@/hooks/useJoinMatch'
 import { MatchRosterEditor } from '@/components/agon/MatchRosterEditor'
@@ -54,6 +55,7 @@ import { useSetMatchPlayerRole } from '@/hooks/useSetMatchPlayerRole'
 import {
   inviteLink,
   memberAvatarUrl,
+  isHeadToHead,
   memberInviteToken,
   memberName,
   myPendingInvitation,
@@ -218,6 +220,7 @@ export function ScheduledMatchInvite({
   const [action, setAction] = useState<'accept' | 'decline' | null>(null)
   const [editingRoster, setEditingRoster] = useState(false)
   const [inviting, setInviting] = useState(false)
+  const [addingResult, setAddingResult] = useState(false)
   const [commentsOpen, setCommentsOpen] = useState(false)
 
   // Team self-join (no invitation, no token — just an accepted member of a
@@ -403,6 +406,16 @@ export function ScheduledMatchInvite({
                 )}
               </Card>
 
+              {canEdit && !isLiveScoredSport(match.match_type) && !addingResult && (
+                <Button
+                  className="h-12 gap-2 rounded-2xl bg-foreground text-base font-bold text-background hover:opacity-90"
+                  onClick={() => setAddingResult(true)}
+                >
+                  <Pencil className="size-5" /> Add result
+                </Button>
+              )}
+              {canEdit && addingResult && <MatchResultEditor match={match} onDone={() => setAddingResult(false)} />}
+
               {canEdit && isLiveScoredSport(match.match_type) && (
                 <Link
                   to={liveEntryPath}
@@ -517,7 +530,7 @@ export function ScheduledMatchInvite({
               <WaitlistSection match={match} currentUserId={currentUserId} canManage={canEdit} />
 
               {canEdit && <MatchJoinSettingsEditor match={match} canManage={canEdit} />}
-              {canEdit && !match.series_id && !match.tournament && (
+              {canEdit && !match.series_id && !match.tournament && !isHeadToHead(match) && (
                 <ConvertScheduledMatch match={match} />
               )}
 

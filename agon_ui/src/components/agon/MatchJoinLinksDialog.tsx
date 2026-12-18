@@ -4,6 +4,7 @@ import { Link2, Trash2 } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
+import { isHeadToHead } from '@/lib/members'
 import {
   Dialog,
   DialogContent,
@@ -188,6 +189,8 @@ export function MatchJoinLinksDialog({
         <div className="flex flex-col gap-3 rounded-lg border p-3">
           <p className="text-sm font-medium">New link</p>
 
+          {!isHeadToHead(match) && (
+            <>
           <div className="flex flex-col gap-1.5">
             <label className="flex items-center gap-2 text-sm">
               <input
@@ -253,6 +256,8 @@ export function MatchJoinLinksDialog({
               />
               Also allow joining unassigned
             </label>
+          )}
+            </>
           )}
 
           {createMutation.isError && (

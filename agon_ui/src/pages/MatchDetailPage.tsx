@@ -915,7 +915,11 @@ function MatchDetail({
         />
       )}
 
-      <MatchTabBar tabs={isCricket ? CRICKET_TABS : isLiveSport ? FOOTBALL_TABS : BASIC_TABS} value={matchTab} onChange={setMatchTab} />
+      {/* A finished singles match is already shown as its two players on the
+          hero, so a separate roster tab would only repeat them. */}
+      {!(singles && !isLiveSport && matchView === 'finished') && (
+        <MatchTabBar tabs={isCricket ? CRICKET_TABS : isLiveSport ? FOOTBALL_TABS : BASIC_TABS} value={matchTab} onChange={setMatchTab} />
+      )}
 
       {matchTab === 'summary' && (
         <>

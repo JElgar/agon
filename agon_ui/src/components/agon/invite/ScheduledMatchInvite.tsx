@@ -475,16 +475,6 @@ export function ScheduledMatchInvite({
               </Card>
               )}
 
-              {canEdit && !isLiveScoredSport(match.match_type) && !addingResult && (
-                <Button
-                  className="h-12 gap-2 rounded-2xl bg-foreground text-base font-bold text-background hover:opacity-90"
-                  onClick={() => setAddingResult(true)}
-                >
-                  <Pencil className="size-5" /> Add result
-                </Button>
-              )}
-              {canEdit && addingResult && <MatchResultEditor match={match} onDone={() => setAddingResult(false)} />}
-
               {canEdit && isLiveScoredSport(match.match_type) && (
                 <Link
                   to={liveEntryPath}
@@ -493,6 +483,20 @@ export function ScheduledMatchInvite({
                   <Radio className="size-5" /> Start scoring
                 </Link>
               )}
+              {canEdit && !addingResult && (
+                <Button
+                  variant={isLiveScoredSport(match.match_type) ? 'outline' : 'default'}
+                  className={
+                    isLiveScoredSport(match.match_type)
+                      ? 'h-12 gap-2 rounded-2xl text-base font-bold'
+                      : 'h-12 gap-2 rounded-2xl bg-foreground text-base font-bold text-background hover:opacity-90'
+                  }
+                  onClick={() => setAddingResult(true)}
+                >
+                  <Pencil className="size-5" /> Add result
+                </Button>
+              )}
+              {canEdit && addingResult && <MatchResultEditor match={match} onDone={() => setAddingResult(false)} />}
 
               {going.length > 0 && !(isHeadToHead(match) && match.sides.length === 2) && (
                 <Card className="flex flex-col p-0">

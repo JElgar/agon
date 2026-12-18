@@ -485,6 +485,23 @@ mod tests {
     }
 
     #[test]
+    fn a_point_kind_survives_beside_the_event_discriminator() {
+        let event = TennisLiveEvent::Point(TennisPointEvent {
+            side_id: "a".into(),
+            player_id: Some("p1".into()),
+            point_kind: Some(TennisPointKind::Ace),
+            occurred_at: None,
+        });
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["kind"], "Point");
+        assert_eq!(json["point_kind"], "ace");
+        assert_eq!(
+            serde_json::from_value::<TennisLiveEvent>(json).unwrap(),
+            event
+        );
+    }
+
+    #[test]
     fn points_are_stamped_and_counted() {
         let f = TennisFormat::default();
         let s = play(&f, &["a", "b", "a"]);

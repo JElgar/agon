@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::sport::Sport;
+use crate::sport::{Sport, two_side_winner};
 
 /// A football match's result: the goal tally, plus optional richer detail.
 /// Every optional field is populated (`Some`, even if empty) once live
@@ -365,19 +365,6 @@ impl Sport for Football {
                     .unwrap_or(0) as i64
             })
         })
-    }
-}
-
-fn two_side_winner(side_ids: &[String], score_for: impl Fn(&str) -> i64) -> Option<String> {
-    let [a_id, b_id] = side_ids else { return None };
-    let a = score_for(a_id);
-    let b = score_for(b_id);
-    if a == b {
-        None
-    } else if a > b {
-        Some(a_id.clone())
-    } else {
-        Some(b_id.clone())
     }
 }
 

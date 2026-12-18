@@ -4,6 +4,7 @@
 //! Plain data in, data out — no DAO/API types, so a backend crate maps its
 //! own wire types onto these to use them (see `agon_service::sports`).
 
+pub mod cricket;
 pub mod fold;
 pub mod football;
 pub mod sport;

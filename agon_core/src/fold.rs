@@ -5,6 +5,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::cricket::{self, Cricket};
 use crate::football::{self, Football};
 use crate::sport::Sport;
 
@@ -29,6 +30,12 @@ pub enum FoldInput {
         #[cfg_attr(feature = "wasm", tsify(optional))]
         format: Option<football::Format>,
     },
+    Cricket {
+        events: Vec<Timed<cricket::CricketLiveEvent>>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
+        format: Option<cricket::CricketFormat>,
+    },
 }
 
 /// The folded score and its winner, tagged by sport.
@@ -39,6 +46,11 @@ pub enum FoldInput {
 pub enum FoldOutput {
     Football {
         score: football::Score,
+        #[cfg_attr(feature = "wasm", tsify(optional))]
+        winner: Option<String>,
+    },
+    Cricket {
+        score: cricket::Score,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
     },
@@ -56,6 +68,15 @@ pub fn fold(input: FoldInput, side_ids: &[String]) -> FoldOutput {
             let score = Football::from_events(&events, format.as_ref());
             let winner = Football::winner(&score, side_ids);
             FoldOutput::Football { score, winner }
+        }
+        FoldInput::Cricket { events, format } => {
+            let events: Vec<_> = events
+                .into_iter()
+                .map(|t| (t.occurred_at, t.event))
+                .collect();
+            let score = Cricket::from_events(&events, format.as_ref());
+            let winner = Cricket::winner(&score, side_ids);
+            FoldOutput::Cricket { score, winner }
         }
     }
 }
@@ -88,8 +109,26 @@ mod tests {
             },
             &["a".to_string(), "b".to_string()],
         );
-        let FoldOutput::Football { score, winner } = out;
+        let FoldOutput::Football { score, winner } = out else {
+            panic!("expected football")
+        };
         assert_eq!(score.score["a"], 2);
+        assert_eq!(winner.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn folds_a_cricket_innings() {
+        let input: FoldInput = serde_json::from_str(
+            r#"{"sport":"cricket","events":[
+            {"occurred_at":"2023-11-14T22:13:20Z","event":{"kind":"InningsStart","batting_side_id":"a","bowling_side_id":"b"}},
+            {"occurred_at":"2023-11-14T22:14:20Z","event":{"kind":"Delivery","over":0,"ball":1,
+              "bowler_player_id":"p","striker_player_id":"s","non_striker_player_id":"n","runs_off_bat":4}}]}"#,
+        )
+        .unwrap();
+        let FoldOutput::Cricket { score, winner } = fold(input, &["a".into(), "b".into()]) else {
+            panic!("expected cricket")
+        };
+        assert_eq!(score.innings[0].runs, 4);
         assert_eq!(winner.as_deref(), Some("a"));
     }
 
@@ -100,7 +139,9 @@ mod tests {
             "event":{"kind":"Period","period":"kick_off"}}]}"#,
         )
         .unwrap();
-        let FoldInput::Football { events, .. } = input;
+        let FoldInput::Football { events, .. } = input else {
+            panic!("expected football")
+        };
         assert_eq!(events.len(), 1);
     }
 }

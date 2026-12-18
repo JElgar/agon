@@ -79,6 +79,8 @@ export function TennisLiveScoringPage({ match }: { match: Match }) {
   const columns = setColumns(state)
   const decided = !!state?.winner_side_id
   const started = (state?.points.length ?? 0) > 0
+  const winnerId = state?.winner_side_id
+  const winnerIndex = winnerId ? ids.indexOf(winnerId) : -1
 
   const award = (sideId: string | undefined) => {
     if (!sideId || decided) return
@@ -152,7 +154,7 @@ export function TennisLiveScoringPage({ match }: { match: Match }) {
       {decided ? (
         <>
           <p className="text-center text-sm font-medium">
-            {sideName(match, ids.indexOf(state?.winner_side_id), 'The winner')} wins
+            {sideName(match, winnerIndex, 'The winner')} wins
           </p>
           <Button size="lg" disabled={finishMatch.isPending} onClick={() => finishMatch.mutate()}>
             {finishMatch.isPending ? 'Finishing…' : 'Finish match'}

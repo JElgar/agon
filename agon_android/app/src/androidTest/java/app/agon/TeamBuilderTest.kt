@@ -2,15 +2,15 @@ package app.agon
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.unit.dp
-import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONArray
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -40,7 +40,7 @@ class TeamBuilderTest {
         if (config.fontScale > 1f || config.screenWidthDp < 320) return
         compose.onNodeWithContentDescription("Create").performClick()
         val title = compose.onNodeWithText("What are you creating?").getUnclippedBoundsInRoot()
-        assertTrue("Expected a single line at the default font scale", title.height < 36.dp)
+        assertTrue("Expected a single line at the default font scale", title.bottom - title.top < 36.dp)
         val match = compose.onNodeWithText("Match").getUnclippedBoundsInRoot()
         val tournament = compose.onNodeWithText("Tournament").getUnclippedBoundsInRoot()
         assertTrue("Both tiles should fit on one row", match.top == tournament.top)

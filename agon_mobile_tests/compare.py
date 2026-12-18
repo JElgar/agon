@@ -28,7 +28,7 @@ html = f"""<!doctype html>
 <title>Agon · Web and {platform}</title>
 <style>
 body {{ margin: 32px auto; max-width: {width * 2 + 24}px; padding: 0 16px; color: #16171a; font: 16px system-ui }}
-section {{ display: grid; grid-template-columns: repeat(2, 1fr); gap: 24px; break-inside: avoid }}
+section {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; break-inside: avoid }}
 figure {{ margin: 0 }}
 figcaption {{ color: #2952d9; margin-bottom: 12px; font-weight: 600 }}
 img {{ width: 100%; outline: 1px solid #ebe6dc }}

@@ -2021,6 +2021,7 @@ pub fn search_match_from_records(
             })
             .collect(),
         outcome: outcome.map(match_outcome_from_search),
+        viewer_lineup: None,
         confirmed_score: rec
             .confirmed_score
             .as_ref()

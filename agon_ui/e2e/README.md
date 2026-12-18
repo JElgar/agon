@@ -264,8 +264,8 @@ server) still need to be up first.
   selecting a *real* registered user (not just tagging a guest) from
   `PlayerSideEditor`'s combobox, then confirming the invite actually landed.
   Uses the secondary account above.
-- `tests/match-join-link.spec.ts` — minting a general ("any side, or
-  unassigned") join link from a match's "Join links" dialog, then landing on
+- `tests/match-join-link.spec.ts` — getting a general ("any team, or
+  unassigned") join link from a match's share sheet, then landing on
   it as a different real account and joining unassigned. Uses the secondary
   account above.
 

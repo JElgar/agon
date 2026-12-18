@@ -36,7 +36,7 @@ class MetricUploader {
     //! Cumulative distance at the previous sample, `null` before the first.
     var _lastDistanceM as Float or Null;
     //! Batches that failed once and are waiting for their one re-send:
-    //! `{"metric" => .., "body" => ..}`.
+    //! `{"match" => .., "metric" => .., "body" => ..}`.
     var _retries as Array;
     var _currentMetric as String or Null;
     var _currentBody as Dictionary or Null;
@@ -143,11 +143,12 @@ class MetricUploader {
         if (samples.size() == 0) {
             return;
         }
-        send(metric, { "metric" => metric, "started_at" => startedIso, "samples" => samples });
+        send(_liveApi._matchId, metric, { "metric" => metric, "started_at" => startedIso, "samples" => samples });
     }
 
-    function send(metric as String, body as Dictionary) as Void {
-        var matchId = _liveApi._matchId;
+    //! `matchId` is the match the samples were taken in, which is not
+    //! necessarily the one open by the time a re-send happens.
+    function send(matchId as String?, metric as String, body as Dictionary) as Void {
         if (matchId == null) {
             return;
         }
@@ -160,7 +161,7 @@ class MetricUploader {
             },
             :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
         };
-        _retries = _retries.add({ "metric" => metric, "body" => body, "sent" => false });
+        _retries = _retries.add({ "match" => matchId, "metric" => metric, "body" => body, "sent" => false });
         _liveApi.enqueueRequest(url, body, options, method(:onBatchResponse));
     }
 
@@ -177,7 +178,7 @@ class MetricUploader {
         var ok = responseCode >= 200 && responseCode < 300;
         if (!ok && !(entry.get("sent") as Boolean) && responseCode != 400 && responseCode != 404) {
             var body = entry.get("body") as Dictionary;
-            send(entry.get("metric") as String, body);
+            send(entry.get("match") as String, entry.get("metric") as String, body);
             (_retries[_retries.size() - 1] as Dictionary).put("sent", true);
         }
     }

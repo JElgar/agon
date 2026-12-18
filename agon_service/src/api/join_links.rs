@@ -113,6 +113,23 @@ enum LeaveMatchResponse {
     NotFound(PlainText<String>),
 }
 
+/// Whether two scopes allow the same joins: same sides (order aside) and the
+/// same unassigned setting.
+fn same_join_scope(
+    a: &dao::records::JoinLinkScopeRecord,
+    b: &dao::records::JoinLinkScopeRecord,
+) -> bool {
+    let sorted = |ids: &Option<Vec<String>>| {
+        ids.as_ref().map(|v| {
+            let mut v = v.clone();
+            v.sort();
+            v.dedup();
+            v
+        })
+    };
+    a.allow_unassigned == b.allow_unassigned && sorted(&a.side_ids) == sorted(&b.side_ids)
+}
+
 pub(super) struct JoinLinksApi;
 
 #[OpenApi]
@@ -123,7 +140,8 @@ impl JoinLinksApi {
     /// `POST /matches/:id/invitations` (single-use, pre-bound to one named
     /// person), the same link's token may be used by any number of different
     /// people, bounded only by the match's own capacity — see
-    /// `POST /matches/:id/join`.
+    /// `POST /matches/:id/join`. If an active link with the same scope
+    /// already exists it is returned instead of creating another.
     #[oai(path = "/matches/:match_id/join-links", method = "post")]
     async fn create_join_link(
         &self,
@@ -176,6 +194,24 @@ impl JoinLinksApi {
             }
         }
 
+        // Sharing asks for "a link with these settings": hand back the
+        // existing active one rather than minting a duplicate each time.
+        let wanted = join_link_scope_to_record(&input.scope);
+        let existing = dao
+            .list_match_join_links(&match_id, None, 100)
+            .await
+            .map_err(dao_internal)?;
+        if let Some(found) = existing
+            .items
+            .iter()
+            .find(|l| l.revoked_at.is_none() && same_join_scope(&l.match_scope(), &wanted))
+        {
+            let matches = std::collections::HashMap::from([(match_id.clone(), agg.match_.clone())]);
+            return Ok(CreateJoinLinkResponse::JoinLink(Json(
+                join_link_from_record(found, &matches),
+            )));
+        }
+
         let now = now_iso();
         let link = dao::records::JoinLinkRecord {
             id: new_id(),
@@ -184,7 +220,7 @@ impl JoinLinksApi {
                 match_id: match_id.clone(),
                 match_name: agg.match_.name.clone(),
             },
-            scope: Some(join_link_scope_to_record(&input.scope)),
+            scope: Some(wanted),
             created_by_user_id: uid,
             created_at: now,
             revoked_at: None,

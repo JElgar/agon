@@ -18,6 +18,8 @@ class agonApp extends Application.AppBase {
     var liveApiClient as LiveApiClient;
     //! Uploads heart rate and distance while recording.
     var metricUploader as MetricUploader;
+    //! Moves to the tournament's next match as matches end.
+    var tournamentFollower as TournamentFollower;
 
     function initialize() {
         AppBase.initialize();
@@ -26,6 +28,7 @@ class agonApp extends Application.AppBase {
         liveApiClient = new LiveApiClient();
         score = new FootballScore(liveApiClient);
         metricUploader = new MetricUploader(liveApiClient);
+        tournamentFollower = new TournamentFollower();
     }
 
     // onStart() is called on application start up

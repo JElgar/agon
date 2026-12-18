@@ -1,18 +1,16 @@
 import { useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Link2, Pencil, Trash2, X } from 'lucide-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Check, Pencil, X } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Avatar } from '@/components/agon/Avatar'
-import { CopyInviteButton } from '@/components/agon/CopyInviteButton'
 import { CARD, FormSection } from '@/components/agon/logmatch/parts'
 import { tournamentJoinSummary } from '@/lib/tournaments'
 
 type Tournament = components['schemas']['Tournament']
 type TournamentEntry = components['schemas']['TournamentEntry']
-type JoinLink = components['schemas']['JoinLink']
 
 /** Who may enter without an admin adding them, as the editor offers it. */
 type JoinMode = 'private' | 'open' | 'approval'
@@ -138,91 +136,6 @@ export function TournamentWhoCanJoin({ tournament }: { tournament: Tournament })
           Cancel
         </Button>
       </div>
-    </div>
-  )
-}
-
-/**
- * A tournament's shareable join links, for its admins: make a link, copy or
- * share it, revoke it. Anyone with a link can join while the tournament is
- * open, whatever "Who can join" says.
- */
-export function TournamentJoinLinks({ tournament }: { tournament: Tournament }) {
-  const queryClient = useQueryClient()
-  const queryKey = ['tournament', tournament.id, 'join-links']
-
-  const links = useQuery({
-    queryKey,
-    queryFn: async (): Promise<JoinLink[]> => {
-      const { data, error } = await fetchClient.GET('/tournaments/{tournament_id}/join-links', {
-        params: { path: { tournament_id: tournament.id } },
-      })
-      if (error || !data) throw new Error('Could not load join links')
-      return data
-    },
-  })
-
-  const create = useMutation({
-    mutationFn: async () => {
-      const { error } = await fetchClient.POST('/tournaments/{tournament_id}/join-links', {
-        params: { path: { tournament_id: tournament.id } },
-      })
-      if (error) throw new Error(typeof error === 'string' ? error : 'Could not create a join link')
-    },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
-  })
-
-  const revoke = useMutation({
-    mutationFn: async (linkId: string) => {
-      const { error } = await fetchClient.DELETE(
-        '/tournaments/{tournament_id}/join-links/{join_link_id}',
-        { params: { path: { tournament_id: tournament.id, join_link_id: linkId } } },
-      )
-      if (error) throw new Error('Could not revoke that link')
-    },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
-  })
-
-  const active = (links.data ?? []).filter((l) => !l.revoked_at)
-
-  return (
-    <div className="rounded-xl border bg-card p-4">
-      <div className="mb-2 flex items-center justify-between">
-        <div>
-          <p className="text-sm font-medium">Join links</p>
-          <p className="text-xs text-muted-foreground">Anyone with a link can join until it starts</p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 gap-1"
-          disabled={create.isPending}
-          onClick={() => create.mutate()}
-        >
-          <Link2 className="size-3.5" /> New link
-        </Button>
-      </div>
-      {active.length === 0 && !links.isLoading && (
-        <p className="text-xs text-muted-foreground">No links yet.</p>
-      )}
-      {active.map((link, i) => (
-        <div key={link.id} className="flex items-center gap-2 border-t py-2 first:border-t-0">
-          <span className="flex-1 truncate text-sm">Link {active.length - i}</span>
-          <CopyInviteButton token={link.token} kind="join-tournament" />
-          <button
-            type="button"
-            aria-label="Revoke link"
-            className="flex size-7 items-center justify-center rounded-full text-muted-foreground hover:text-destructive"
-            disabled={revoke.isPending}
-            onClick={() => revoke.mutate(link.id)}
-          >
-            <Trash2 className="size-3.5" />
-          </button>
-        </div>
-      ))}
-      {(create.error ?? revoke.error) && (
-        <p className="mt-2 text-xs text-destructive">{(create.error ?? revoke.error)?.message}</p>
-      )}
     </div>
   )
 }

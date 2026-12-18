@@ -31,12 +31,7 @@ async fn jwt_checker(req: &Request, bearer: Bearer) -> Result<JwtClaims, poem::e
     })
 }
 
-/// Same as `require_uid`, but also accepts a token whose `device_scope`
-/// is exactly `allowed_scope` — for the small set of endpoints a paired
-/// device is actually meant to call (see `check_scope`). A full,
-/// unscoped credential still passes too, same as `require_uid` — this
-/// only ever *widens* what's accepted, never narrows it below a normal
-/// login.
+/// Also allow paired devices with exactly the required scope.
 pub(crate) async fn require_uid_scoped(
     dao: &dao::Dao,
     device_touch: &DeviceTouchCache,
@@ -53,16 +48,7 @@ pub(crate) async fn require_uid_scoped(
     Ok(uid)
 }
 
-/// Checks a caller's token against what an endpoint requires, via
-/// `JwtClaims::device_scope` (see its own doc comment). `allowed_scope:
-/// None` means the endpoint needs a full, unscoped credential — a normal
-/// login — and rejects any scoped one outright; `allowed_scope: Some(s)`
-/// additionally accepts a token scoped to exactly `s`. An unscoped token
-/// always passes either way: it can do anything a scoped one can, plus
-/// more, so there's nothing for scope to narrow. Used by
-/// `require_uid`/`require_uid_scoped` (the usual call sites) and directly
-/// by the couple of handlers — `get_match_score` among them — that don't
-/// otherwise need `require_uid`'s uid resolution at all.
+/// Full credentials always pass. Device tokens require an explicit, exact scope match.
 pub(crate) fn check_scope(jwt: &JwtClaims, allowed_scope: Option<&str>) -> Result<()> {
     match &jwt.device_scope {
         None => Ok(()),
@@ -74,14 +60,9 @@ pub(crate) fn check_scope(jwt: &JwtClaims, allowed_scope: Option<&str>) -> Resul
     }
 }
 
-/// How often a paired device's `last_used_at` is refreshed.
 const DEVICE_TOUCH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
-/// Devices this node has stamped within `DEVICE_TOUCH_INTERVAL`, injected
-/// via `.data(..)`. Entries expire on their own and the size is capped
-/// (least-recently-used go first), so it can't grow without bound. A hit
-/// means "don't even try to write"; the conditional update in the DAO still
-/// guards against several nodes stamping the same device.
+/// Suppress repeat writes on this node. The conditional database update handles other nodes.
 #[derive(Clone)]
 pub(crate) struct DeviceTouchCache(moka::sync::Cache<String, ()>);
 
@@ -96,8 +77,7 @@ impl DeviceTouchCache {
     }
 }
 
-/// Best-effort: stamps a paired device's `last_used_at` (at most every few
-/// minutes). Never fails the request.
+/// A failed device timestamp update must never fail the request.
 pub(crate) async fn touch_device_last_used(
     dao: &dao::Dao,
     cache: &DeviceTouchCache,
@@ -117,18 +97,8 @@ pub(crate) async fn touch_device_last_used(
     }
 }
 
-/// Resolve the authenticated caller's stable internal user id from their JWT
-/// `sub` (via the `AUTH#<sub>` mapping). This is the id everything downstream
-/// keys off — never the raw `sub`, so the auth provider can change without
-/// touching stored data. Returns 401 if the `sub` maps to no user (i.e. the
-/// caller is authenticated but hasn't completed signup via `POST /users`).
-///
-/// Requires a *full* credential — a paired device's `device_scope`d token
-/// (see `auth::DeviceTokenSigner`) is rejected here with a 403, same as
-/// every endpoint except the handful a device actually needs (those call
-/// `require_uid_scoped` instead). This is the default specifically so a
-/// new endpoint is closed to devices unless someone deliberately opens
-/// it, not the other way around.
+/// Resolve the JWT subject to a stable user ID. Incomplete signup returns 401.
+/// Reject device tokens with 403 unless the endpoint opts in via `require_uid_scoped`.
 pub(crate) async fn require_uid(dao: &dao::Dao, jwt: &JwtClaims) -> Result<String> {
     check_scope(jwt, None)?;
     dao.get_user_id_by_sub(&jwt.sub)

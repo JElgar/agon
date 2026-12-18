@@ -79,6 +79,13 @@ creds, or uncomment `AWS_ENDPOINT_URL` in `.env` for DynamoDB Local (see
 make generate-schema  # Generates schema.json and rebuilds openapi_client
 ```
 
+### Frontend Changes
+Any change to `agon_ui` must come with screenshots of every screen it
+touches, at phone width (390px). Put them in the PR description, or share
+them in the session when they can't be uploaded. Without a backend, run
+`npx vite` and mock `/api/*` (and the Supabase session) with Playwright's
+`page.route`, then screenshot from that.
+
 ## Key Implementation Details
 
 ### Authentication Flow

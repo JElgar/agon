@@ -233,6 +233,36 @@ impl TeamsApi {
         })))
     }
 
+    /// The teams the caller follows, paginated. Tournament squad teams are
+    /// left out (they can't be followed through the team endpoints).
+    #[oai(path = "/users/me/followed-teams", method = "get")]
+    async fn list_my_followed_teams(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(jwt_data): AuthSchema,
+        /// Opaque cursor from the previous page's `next_cursor`.
+        Query(cursor): Query<Option<String>>,
+        /// Maximum number of items to return (defaults to 20, capped at 50).
+        Query(limit): Query<Option<u32>>,
+    ) -> Result<ListTeamsResponse> {
+        let uid = require_uid(dao, &jwt_data).await?;
+        let page = dao
+            .list_followed_teams(&uid, cursor.as_deref(), page_limit(limit))
+            .await
+            .map_err(dao_internal)?;
+        let ids: Vec<String> = page.items.iter().map(|f| f.team_id.clone()).collect();
+        let teams = batch_team_metas(dao, &ids).await?;
+        // Follow-edge order, not the batch read's.
+        let mut items = ordered_team_items(&ids, &teams);
+        for item in &mut items {
+            item.is_followed_by_me = true;
+        }
+        Ok(ListTeamsResponse::Teams(Json(TeamPage {
+            items,
+            next_cursor: page.next_cursor,
+        })))
+    }
+
     #[oai(path = "/teams/search", method = "get")]
     async fn search_teams(
         &self,

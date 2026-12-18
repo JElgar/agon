@@ -317,6 +317,7 @@ impl TournamentJoiningApi {
     ///
     /// Admin only, players tournaments only. A many-use link: anyone who
     /// opens it can join while the tournament is open, up to `max_teams`.
+    /// Returns the existing active link if there is one.
     #[oai(path = "/tournaments/:tournament_id/join-links", method = "post")]
     async fn create_tournament_join_link(
         &self,
@@ -344,6 +345,16 @@ impl TournamentJoiningApi {
             return Ok(CreateTournamentJoinLinkResponse::ValidationError(
                 PlainText(reason),
             ));
+        }
+        // One link is enough: hand back the active one if there is one.
+        let existing = dao
+            .list_tournament_join_links(&tournament_id, None, 100)
+            .await
+            .map_err(dao_internal)?;
+        if let Some(found) = existing.items.iter().find(|l| l.revoked_at.is_none()) {
+            return Ok(CreateTournamentJoinLinkResponse::JoinLink(Json(
+                join_link_from_record(found, &Default::default()),
+            )));
         }
         let link = dao::records::JoinLinkRecord {
             id: new_id(),
@@ -597,9 +608,9 @@ impl TournamentJoiningApi {
             Ok(()) => Ok(JoinTournamentResponse::Entry(Json(
                 tournament_entry_from_record(&entry),
             ))),
-            Err(dao::DaoError::Conflict(_)) => Ok(JoinTournamentResponse::Conflict(PlainText(
-                "you're already in this tournament".into(),
-            ))),
+            Err(dao::DaoError::Conflict(msg)) => {
+                Ok(JoinTournamentResponse::Conflict(PlainText(msg)))
+            }
             Err(e) => Err(dao_internal(e)),
         }
     }
@@ -702,6 +713,9 @@ impl TournamentJoiningApi {
             .await
         {
             Ok(()) => {}
+            Err(dao::DaoError::Conflict(msg)) => {
+                return Ok(ApproveTournamentEntryResponse::Conflict(PlainText(msg)));
+            }
             Err(dao::DaoError::NotFound(_)) => {
                 return Ok(ApproveTournamentEntryResponse::NotFound(PlainText(
                     "no request to join from this player".into(),

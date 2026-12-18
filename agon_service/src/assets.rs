@@ -1,23 +1,6 @@
-//! Object-storage integration for uploadable assets (profile / team / match
-//! images).
-//!
-//! Two halves, matching the asset lifecycle:
-//!   - **Upload**: the client asks for an `Asset` (`POST /assets`), and we hand
-//!     back a short-lived **S3 presigned PUT** it replays to upload the bytes
-//!     directly to the private bucket. The API never proxies the bytes.
-//!   - **Process**: the upload lands under the private `originals/` prefix.
-//!     The storage-event worker renders resized, metadata-free WebP variants
-//!     of it under `{purpose}/{id}/{size}.webp` (see
-//!     `agon_worker/src/image_variants.rs`); the original is never served.
-//!   - **Serve**: once the worker flips the asset to `Uploaded`, it stores the
-//!     largest variant's canonical CDN URL. Profile/team images are served
-//!     through a *public* CloudFront behaviour (returned verbatim); match-header
-//!     images are served through a *signed* behaviour, so the URL is minted with
-//!     a short expiry at read time — this is where future per-match visibility
-//!     (e.g. followers-only) is enforced, without changing the upload path.
-//!
-//! The bucket itself stays fully private (Origin Access Control): CloudFront is
-//! the only reader. See `agon_infra/index.ts`.
+//! Clients upload directly to private S3 storage. The worker serves only resized,
+//! metadata-free WebP variants through CloudFront. Profile and team images are public.
+//! Match headers use short-lived signed URLs when signing is configured.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,53 +11,31 @@ use openssl::sign::Signer;
 
 use crate::models::{UploadHeader, UploadTarget};
 
-/// How long a presigned upload URL is valid. Short — the client uploads
-/// immediately after creating the asset, and re-reading the asset regenerates a
-/// fresh target (the retry mechanism).
+/// A fresh asset read renews an expired upload URL.
 const UPLOAD_URL_TTL: Duration = Duration::from_secs(15 * 60);
 
-/// How long a signed match-header GET URL is valid. Long enough to render a feed
-/// / detail page comfortably, short enough that a leaked URL expires.
 const SIGNED_GET_TTL: Duration = Duration::from_secs(60 * 60);
 
-/// CloudFront key-pair signer for private (signed-URL) serving. Present only when
-/// the signing config is supplied; absent in local/dev, where signing falls back
-/// to the plain CDN URL.
 struct CloudFrontSigner {
     key_pair_id: String,
     private_key: PKey<Private>,
 }
 
-/// Storage integration handle: presigned PUT generation (S3) + serving-URL
-/// construction (CloudFront public/signed). Cheap to clone (the S3 client is an
-/// `Arc` internally); injected into handlers via poem `.data(..)`.
+/// Presign S3 uploads and build public or signed CloudFront URLs.
 #[derive(Clone)]
 pub struct Assets {
     s3: aws_sdk_s3::Client,
     bucket: String,
     /// CloudFront base URL, no trailing slash, e.g. `https://cdn.get-agon.com`.
     cdn_base: String,
-    /// Present when CloudFront URL signing is configured (prod). `Arc` so `Assets`
-    /// stays `Clone` even though `PKey` is not.
     signer: Option<std::sync::Arc<CloudFrontSigner>>,
 }
 
 impl Assets {
-    /// Build from the ambient AWS config (same creds as the DAO) plus the asset
-    /// env vars:
-    ///   - `AGON_ASSETS_BUCKET` — the private S3 bucket (required).
-    ///   - `AGON_ASSETS_CDN_URL` — CloudFront base URL for serving. When unset
-    ///     (dev), serving URLs are relative to an empty base — only meaningful
-    ///     once set in prod.
-    ///   - `AGON_CLOUDFRONT_KEY_PAIR_ID` + `AGON_CLOUDFRONT_PRIVATE_KEY` (PEM) —
-    ///     enable signed match-header URLs. Both must be present to sign;
-    ///     otherwise serving falls back to the plain CDN URL (dev).
-    ///   - `AGON_ASSETS_S3_FORCE_PATH_STYLE` — local dev only, unset in every
-    ///     real deployment. Real S3 presigned URLs are virtual-hosted-style
-    ///     (`<bucket>.<endpoint>/<key>`); a local S3-compatible target (MinIO
-    ///     — see local/README.md) has no wildcard DNS for that, so the
-    ///     client's own presigned PUT would 404/DNS-fail on replay unless
-    ///     path-style (`<endpoint>/<bucket>/<key>`) is forced instead.
+    /// `AGON_ASSETS_BUCKET` defaults to `agon-assets`. Set `AGON_ASSETS_CDN_URL` for absolute URLs.
+    /// Signing needs both `AGON_CLOUDFRONT_KEY_PAIR_ID` and a valid PEM `AGON_CLOUDFRONT_PRIVATE_KEY`.
+    /// Without them, URLs stay unsigned. Set `AGON_ASSETS_S3_FORCE_PATH_STYLE` for local stores
+    /// without wildcard DNS.
     pub async fn from_env() -> Self {
         let config = aws_config::load_from_env().await;
         let force_path_style = std::env::var("AGON_ASSETS_S3_FORCE_PATH_STYLE").is_ok();
@@ -120,12 +81,8 @@ impl Assets {
         }
     }
 
-    /// Generate a short-lived presigned PUT the client replays to upload bytes.
-    /// The `Content-Type` and exact `Content-Length` are baked into the signature,
-    /// so the client must send the same header and a file of exactly that size —
-    /// S3 rejects any mismatch. Provider-agnostic on the wire: the client just
-    /// replays `method` + `headers` against `upload_url`. A non-positive
-    /// `content_length` omits the constraint (legacy assets predating the field).
+    /// Clients must replay the signed content type and exact byte length.
+    /// Legacy uploads with nonpositive lengths omit the length constraint.
     pub async fn presign_put(
         &self,
         storage_key: &str,
@@ -166,20 +123,13 @@ impl Assets {
         })
     }
 
-    /// The canonical, public CloudFront URL for an object. Used both by profile/
-    /// team image serving (returned as-is) and as the base the match-header signer
-    /// signs. `AGON_ASSETS_CDN_URL` must be set for this to be reachable.
+    /// Canonical URL before signing. Requires a configured CDN base to be absolute.
     pub fn public_url(&self, storage_key: &str) -> String {
         format!("{}/{}", self.cdn_base, storage_key)
     }
 
-    /// Sign an already-canonical CDN URL for private (match-header) serving. When
-    /// no signer is configured (dev/local) the URL is returned unchanged, so the
-    /// contract is identical — only the enforcement differs by environment.
-    ///
-    /// Uses a CloudFront **canned policy** (single resource, expiry only), which
-    /// is RSA-SHA1 over the policy document, base64'd with CloudFront's URL-safe
-    /// alphabet.
+    /// Sign a single resource with an expiry-only CloudFront canned policy.
+    /// Without a signer, return the original URL.
     pub fn sign_get(&self, url: &str) -> String {
         let Some(signer) = &self.signer else {
             return url.to_string();
@@ -197,7 +147,6 @@ impl Assets {
     }
 }
 
-/// Build a CloudFront canned-policy signed URL.
 fn sign_canned(signer: &CloudFrontSigner, url: &str, ttl: Duration) -> Result<String, String> {
     let expiry = (SystemTime::now() + ttl)
         .duration_since(UNIX_EPOCH)

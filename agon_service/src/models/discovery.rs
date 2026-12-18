@@ -109,13 +109,15 @@ pub(crate) enum MatchOutcome {
     Draw,
 }
 
-/// A match as it appears in discovery/search results — the same trimmed
-/// shape as the feed's `FeedMatch` (no full roster; `MatchSide.roster_preview`
-/// covers "show players directly" for small sides), minus the feed-specific
-/// `known_participants` (a per-viewer fan-out concept that doesn't apply to
-/// a generic search hit) and `viewer_side_id` (no per-viewer audience to
-/// source it from cheaply here — see `outcome` below for what a `participant`
-/// filter *can* get for free instead).
+/// Participation in a confirmed match when searching your own history.
+/// No pending or declined invites, even on sides too large for a roster preview.
+#[derive(Object)]
+pub(crate) struct ViewerLineup {
+    pub(crate) side_id: String,
+    pub(crate) teammate_user_ids: Vec<String>,
+}
+
+/// A trimmed match for discovery, without the full roster.
 #[derive(Object)]
 pub(crate) struct SearchMatch {
     pub(crate) id: String,
@@ -131,6 +133,8 @@ pub(crate) struct SearchMatch {
     /// no `participant` filter was supplied, or if the match has no
     /// confirmed result yet (not a draw, just undecided).
     pub(crate) outcome: Option<MatchOutcome>,
+    /// Only available when participant is the authenticated user.
+    pub(crate) viewer_lineup: Option<ViewerLineup>,
     pub(crate) confirmed_score: Option<ConfirmedScore>,
     pub(crate) pending_score: Option<PendingScore>,
     pub(crate) social: MatchSocial,

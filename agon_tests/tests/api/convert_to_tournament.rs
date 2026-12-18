@@ -937,3 +937,194 @@ async fn a_rotating_tournament_can_cap_its_pool() {
     .await;
     assert!(third.is_err(), "the pool is full");
 }
+
+/// An existing pool has two entries. Only the new guest needs a place.
+async fn convert_with_guest(capacity: i32) {
+    let (owner, user) = new_user().await;
+    let (opponent, other) = new_user().await;
+    let mut input = models::CreateTournamentInput::new(
+        models::MatchType::Netball,
+        "Pool".into(),
+        String::new(),
+        models::TournamentFormat::Rotating,
+        models::TournamentEntryAudience::Players,
+        2,
+        crate::support::matches::iso_offset_hours(24),
+        "Europe/London".into(),
+        models::TournamentSeeding::Random,
+    );
+    input.max_teams = Some(capacity);
+    let id = tournaments_post(&owner, input).await.unwrap().id;
+    add_to_pool(&owner, &id, &[&user.profile.id, &other.profile.id]).await;
+    tournaments_tournament_id_start_post(&owner, &id)
+        .await
+        .unwrap();
+    let mut input = match_between("Round", &[&user.profile.id], &[&other.profile.id]);
+    input.tournament_id = Some(id.clone());
+    input.match_type = models::MatchType::Netball;
+    let original = matches_post(&owner, input).await.unwrap();
+    accept_match_invitation(&opponent, &original.id).await;
+    let side = side_id_for_user(&original, &user.profile.id);
+    let mut guest = models::AddMatchPlayerInput::new();
+    guest.display_name = Some("Sam".into());
+    guest.side_id = Some(side.clone());
+    let mut patch = models::UpdateMatchInput::new();
+    patch.added_players = Some(vec![guest]);
+    matches_match_id_patch(&owner, &original.id, patch)
+        .await
+        .unwrap();
+    score_goals(&owner, &original.id, 0, &[(&side, 1)]).await;
+    let result = matches_match_id_convert_to_tournament_post(
+        &owner,
+        &original.id,
+        models::ConvertMatchToTournamentInput::new(vec![]),
+    )
+    .await;
+    let rounds = tournaments_tournament_id_matches_get(&owner, &id, None, None)
+        .await
+        .unwrap()
+        .items;
+    let entries = tournaments_tournament_id_entries_get(&owner, &id, None, None)
+        .await
+        .unwrap()
+        .items;
+    let saved = tournaments_tournament_id_get(&owner, &id).await.unwrap();
+    if capacity == 2 {
+        assert_status(result, reqwest::StatusCode::CONFLICT);
+        assert_eq!(
+            get(&owner, &original.id).await.status,
+            models::MatchStatus::InProgress
+        );
+        assert_eq!(rounds.len(), 1);
+        assert_eq!(entries.len(), 2);
+    } else {
+        let next = result.expect("two existing entrants must not consume new places");
+        assert_eq!(next.tournament.as_ref().unwrap().round, 1);
+        assert_eq!(rounds.len(), 2);
+        assert_eq!(entries.len(), 3);
+        assert!(
+            entries
+                .iter()
+                .any(|e| e.entrant_id == guest_player_id(&next, "Sam"))
+        );
+    }
+    assert_eq!(saved.entry_count, entries.len() as i32);
+}
+
+#[tokio::test]
+async fn full_pool_rejects_conversion_without_starting_or_ending_a_round() {
+    convert_with_guest(2).await;
+}
+
+#[tokio::test]
+async fn conversion_only_adds_missing_players_to_the_pool() {
+    convert_with_guest(3).await;
+}
+
+/// Converting a match that hasn't started makes an open tournament with no
+/// rounds whose pool is the match's joined players (guests keep their match
+/// player id), and cancels the match. Players who are only invited stay out.
+#[tokio::test]
+async fn converting_a_scheduled_match_opens_a_tournament_with_no_rounds() {
+    let (owner, owner_user) = new_user().await;
+    let (joined, joined_user) = new_user().await;
+    let (_invited, invited_user) = new_user().await;
+    let mut input = match_between(
+        "Tuesday netball",
+        &[&owner_user.profile.id],
+        &[&joined_user.profile.id, &invited_user.profile.id],
+    );
+    input.match_type = models::MatchType::Netball;
+    let created = matches_post(&owner, input).await.expect("create match");
+    accept_match_invitation(&joined, &created.id).await;
+    let side_b = side_id_for_user(&created, &joined_user.profile.id);
+    let mut guest = models::AddMatchPlayerInput::new();
+    guest.display_name = Some("Dave".to_string());
+    guest.side_id = Some(side_b);
+    let mut update = models::UpdateMatchInput::new();
+    update.added_players = Some(vec![guest]);
+    matches_match_id_patch(&owner, &created.id, update)
+        .await
+        .expect("add guest");
+    let match_ = get(&owner, &created.id).await;
+
+    let tournament = matches_match_id_convert_to_open_tournament_post(&owner, &match_.id)
+        .await
+        .expect("convert scheduled match");
+    assert_eq!(tournament.name, "Tuesday netball");
+    assert_eq!(tournament.status, "open");
+    assert_eq!(tournament.format, models::TournamentFormat::Rotating);
+
+    let entries = tournaments_tournament_id_entries_get(&owner, &tournament.id, None, None)
+        .await
+        .expect("entries")
+        .items;
+    assert_eq!(entries.len(), 3);
+    for id in [&owner_user.profile.id, &joined_user.profile.id] {
+        assert!(entries.iter().any(|e| &e.entrant_id == id));
+    }
+    assert!(
+        !entries
+            .iter()
+            .any(|e| e.entrant_id == invited_user.profile.id)
+    );
+    let dave = entries
+        .iter()
+        .find(|e| e.display_name.as_deref() == Some("Dave"))
+        .expect("guest in the pool");
+    assert_eq!(dave.entrant_id, guest_player_id(&match_, "Dave"));
+
+    let rounds = tournaments_tournament_id_matches_get(&owner, &tournament.id, None, None)
+        .await
+        .expect("tournament matches");
+    assert!(rounds.items.is_empty());
+    assert_eq!(
+        get(&owner, &match_.id).await.status,
+        models::MatchStatus::Cancelled
+    );
+}
+
+/// Only an owner or admin can convert, and only a match that hasn't started.
+#[tokio::test]
+async fn converting_a_scheduled_match_is_refused_for_a_player_or_a_started_match() {
+    let t = FourPlayerMatch::start().await;
+    let (player, player_user) = new_user().await;
+    let _ = player_user;
+    let res = matches_match_id_convert_to_open_tournament_post(&player, &t.match_.id).await;
+    assert_status(res, reqwest::StatusCode::FORBIDDEN);
+
+    let side_a = side_id_for_user(&t.match_, &t.ids[0]);
+    score_goals(&t.owner, &t.match_.id, 0, &[(&side_a, 1)]).await;
+    let res = matches_match_id_convert_to_open_tournament_post(&t.owner, &t.match_.id).await;
+    assert_status_with_content(res, reqwest::StatusCode::BAD_REQUEST, "hasn't started");
+}
+
+/// Ending a rotating tournament completes it and stops further rounds; a plain
+/// player can't end it.
+#[tokio::test]
+async fn ending_a_rotating_tournament_completes_it() {
+    let t = FourPlayerMatch::start().await;
+    let [owner, p1, p2, _p3] = &t.ids;
+    let side_a = side_id_for_user(&t.match_, owner);
+    let side_b = side_id_for_user(&t.match_, p2);
+    score_goals(&t.owner, &t.match_.id, 0, &[(&side_a, 2), (&side_b, 1)]).await;
+    let round2 = convert(&t.owner, &t.match_, &[(p1, &side_b), (p2, &side_a)]).await;
+    let tournament_id = round2.tournament.expect("round 2 is in a tournament").tournament_id;
+
+    let (stranger, _) = new_user().await;
+    let res = tournaments_tournament_id_end_post(&stranger, &tournament_id).await;
+    assert_status(res, reqwest::StatusCode::FORBIDDEN);
+
+    let ended = tournaments_tournament_id_end_post(&t.owner, &tournament_id)
+        .await
+        .expect("end tournament");
+    assert_eq!(ended.status, "completed");
+
+    let again = tournaments_tournament_id_end_post(&t.owner, &tournament_id).await;
+    assert_status(again, reqwest::StatusCode::BAD_REQUEST);
+
+    let saved = tournaments_tournament_id_get(&t.owner, &tournament_id)
+        .await
+        .expect("read back ended tournament");
+    assert_eq!(saved.status, "completed");
+}

@@ -265,9 +265,8 @@ impl TournamentsApi {
                 "max_teams can't be less than min_teams".to_string(),
             )));
         }
-        // `generation` only applies to League — Knockout always
-        // auto-generates its bracket, so there's nothing for it to choose
-        // (James, 2026-11-09: "for knockout we can keep it as is").
+        // Only leagues support configurable match generation.
+        // Knockout tournaments always generate their brackets automatically.
         let generation = match (format, &input.generation) {
             (dao::records::TournamentFormatRecord::Rotating, _) => unreachable!(
                 "rotating tournaments are handled by `create_rotating_tournament` earlier in this function and never reach this point"

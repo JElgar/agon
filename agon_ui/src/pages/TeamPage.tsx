@@ -36,6 +36,7 @@ import { InvitationResponseDialog } from '@/components/agon/InvitationResponseDi
 import { InvitePromptDialog } from '@/components/agon/InvitePromptDialog'
 import { respondToInvitation } from '@/lib/invitations'
 import { MatchCard } from '@/components/agon/MatchCard'
+import { TeamInvitesBanner } from '@/components/agon/TeamInvites'
 import { TeamCompetitions } from '@/components/agon/team/TeamCompetitions'
 import { TeamForm } from '@/components/agon/team/TeamForm'
 import { TeamNextUp } from '@/components/agon/team/TeamNextUp'
@@ -350,6 +351,8 @@ export function TeamPage() {
       {/* Respond to a pending invite, if the viewer has one — same
           accept/decline pattern as a match page's `InviteBanner`. */}
       <TeamInviteBanner teamId={team.id} name={team.name} members={members} currentUserId={currentUserId} />
+
+      {canManage && <TeamInvitesBanner teamId={team.id} />}
 
       {/* Stats, competitions and people stack on mobile; from `md:` up they
           sit in columns (`lg:` widens to three, with recent matches on the

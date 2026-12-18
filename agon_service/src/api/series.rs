@@ -380,6 +380,7 @@ impl SeriesApi {
                 side_id.clone(),
                 dao::records::MatchSideRecord {
                     side_id,
+                    invited_team_id: None,
                     team_id: Some(side.team_id.clone()),
                     name: side.name.clone(),
                     colour: side.colour.clone(),

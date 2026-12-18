@@ -635,6 +635,27 @@ function describe(kind: Kind): NotificationView {
         href: `/matches/${kind.match_id}`,
         actions: { viewLabel: 'View match' },
       }
+    case 'TeamEntryInvitation': {
+      // Same discriminant erasure as `context` above.
+      const invited = kind.target as components['schemas']['TeamInviteTarget']
+      const target = invited.type === 'MatchSide' ? invited.match_name : invited.tournament_name
+      return {
+        actorName: kind.inviter.name,
+        actorImage: kind.inviter.profile_image?.image_url,
+        message: (
+          <>
+            <strong className="font-medium">{kind.inviter.name}</strong> invited{' '}
+            <strong className="font-medium">{kind.team_name}</strong> to{' '}
+            {invited.type === 'MatchSide' ? 'play in' : 'enter'}{' '}
+            <strong className="font-medium">{target}</strong>.
+          </>
+        ),
+        badgeIcon: Users,
+        badgeClass: 'bg-primary',
+        href: `/teams/${kind.team_id}/invites`,
+        actions: { viewLabel: 'Review' },
+      }
+    }
   }
 }
 

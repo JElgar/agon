@@ -184,6 +184,7 @@ impl AgonActivities {
                 side_id.clone(),
                 agon_services_core::dao::records::MatchSideRecord {
                     side_id,
+                    invited_team_id: None,
                     team_id: Some(side.team_id.clone()),
                     name: side.name.clone(),
                     colour: side.colour.clone(),

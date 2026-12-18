@@ -1000,6 +1000,60 @@ pub struct TournamentEntryRecord {
     pub created_at: String,
 }
 
+/// `TEAMINVITE#<id>` / `#META`: a team invited to play as a match side or
+/// to enter a tournament, by someone who doesn't admin that team. Any current
+/// owner/admin of the team accepts or declines it; the inviter (or another
+/// admin of the match/tournament) can cancel it.
+///
+/// Projects to GSI1 as `TEAMINVITES#<teamId>` / `<status>#<invited_at>#<id>`,
+/// the team's inbox, and to GSI2 as `TARGETINVITES#<matchOrTournamentId>` /
+/// `<invited_at>#<id>`, so a match or tournament can list what it's sent.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TeamInviteRecord {
+    pub id: String,
+    pub team_id: String,
+    pub team_name: String,
+    pub target: TeamInviteTargetRecord,
+    /// `"pending"` | `"accepted"` | `"declined"` | `"cancelled"`.
+    pub status: String,
+    pub invited_by_user_id: String,
+    pub invited_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responded_by_user_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub responded_at: Option<String>,
+}
+
+impl TeamInviteRecord {
+    /// The match or tournament id the invite is to.
+    pub fn target_id(&self) -> &str {
+        match &self.target {
+            TeamInviteTargetRecord::MatchSide { match_id, .. } => match_id,
+            TeamInviteTargetRecord::Tournament { tournament_id, .. } => tournament_id,
+        }
+    }
+}
+
+/// What a `TeamInviteRecord` invites the team to.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TeamInviteTargetRecord {
+    /// Play as one side of a match.
+    MatchSide {
+        match_id: String,
+        match_name: String,
+        side_id: String,
+    },
+    /// Enter a teams tournament. `seed` is the seed the entry gets, for a
+    /// manually seeded tournament.
+    Tournament {
+        tournament_id: String,
+        tournament_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seed: Option<u32>,
+    },
+}
+
 /// `TOURNAMENT#<id>` / `BRACKET#<matchId>` — knockout only. Written once, at
 /// bracket-generation time, for every non-final match: the whole mechanism
 /// that lets a confirmed score propagate the winner into the next round (see
@@ -1033,6 +1087,11 @@ pub struct MatchSideRecord {
     pub side_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_id: Option<String>,
+    /// A team invited to play as this side that hasn't accepted yet (see
+    /// `TeamInviteRecord`). Until it does, the side is an ad-hoc one named
+    /// after the team; accepting moves this into `team_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invited_team_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// This side's own colour (a hex string, e.g. `"#2952D9"`), for an ad-hoc
@@ -1787,6 +1846,16 @@ pub enum NotificationKindRecord {
         team_name: String,
         match_id: String,
         match_name: String,
+    },
+    /// A team you own or admin was invited to play as a match side or to
+    /// enter a tournament (see `TeamInviteRecord`). Accept/Decline act on the
+    /// referenced team invite.
+    TeamEntryInvitation {
+        actor_user_id: String,
+        team_invite_id: String,
+        team_id: String,
+        team_name: String,
+        target: TeamInviteTargetRecord,
     },
     /// A scheduled reminder that a match is coming up — sent a fixed time
     /// before `starts_at` (see `agon_worker`'s `MatchReminder` workflow).

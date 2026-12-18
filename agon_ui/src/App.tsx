@@ -17,6 +17,7 @@ import { CreateProfileForm } from '@/components/auth/CreateProfileForm'
 import { InvitePreviewBanner } from '@/components/auth/InvitePreviewBanner'
 import { IosInstallBanner } from '@/components/IosInstallBanner'
 import { OfflineBanner } from '@/components/OfflineBanner'
+import { UpdateBanner } from '@/components/UpdateBanner'
 import { PullToRefresh } from '@/components/PullToRefresh'
 import { MobileBottomNav } from '@/components/MobileBottomNav'
 import { DesktopNav } from '@/components/DesktopNav'
@@ -458,6 +459,7 @@ function App() {
     <ThemeProvider defaultTheme="system" storageKey="agon-ui-theme">
       <BrowserRouter>
         <OfflineBanner />
+        <UpdateBanner />
         <Routes>
           <Route
             path="/privacy"

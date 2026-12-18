@@ -21,12 +21,8 @@
 //!   everyone else was already rated for, and their first rating is applied
 //!   here like anyone's. A replay cannot stand in for it: it walks *stored*
 //!   history, so it can correct a contribution but never create a missing one.
-//! - **A change to a rating already applied is only *detected* here.** A
-//!   re-score, a reschedule, a roster change that moved a side's strength, or a
-//!   match played before one already rated all need the player's ladder
-//!   replayed, which is `RepairRatings`' job and not built yet. This handler
-//!   classifies and hands off through [`note_repair_needed`], the one place
-//!   that replay will be started from.
+//! - **Corrections propagate through the history stream.** See `replay`.
+//!   Every changed movement is a durable trigger for the next match.
 //! - **"Has anything changed?" is answered from the stored contributions, not
 //!   from the players' current ratings.** `dao::rating`'s module header spells
 //!   out the double count the obvious version walks into, and this handler is
@@ -80,31 +76,63 @@ use agon_services_core::rating::{
 };
 
 use crate::error::{WorkerError, WorkerResult};
-use crate::event::ChangeEvent;
+use crate::event::{ChangeEvent, ChangeKind};
 
-/// Handle a rating-relevant change event: any non-remove write to a match's
-/// `#META`. Everything else is ignored.
+mod replay;
+
 pub async fn handle(dao: &Dao, ev: &ChangeEvent, now: &str) -> WorkerResult<()> {
+    if let (
+        Pk::User(uid),
+        Sk::Rating {
+            ladder, match_id, ..
+        },
+    ) = (&ev.pk, &ev.sk)
+    {
+        // An ordinary append writes the profile in the same transaction.
+        // Verify the incoming rating in constant space. Delayed inserts,
+        // rescores and withdrawals take the full reconciliation path.
+        if matches!(ev.kind, ChangeKind::Insert)
+            && replay::valid_append(&dao.latest_rating_pair(uid, ladder).await?, match_id)
+        {
+            return Ok(());
+        }
+        return replay::history_changed(dao, uid, ladder, now).await;
+    }
     if ev.kind.is_remove() {
         return Ok(());
     }
     let (Pk::Match(match_id), Sk::Meta) = (&ev.pk, &ev.sk) else {
         return Ok(());
     };
-    let done = reconcile_match_rating(dao, match_id, now).await?;
-    // Only a delivery that wrote something is worth a line. Rating a match
-    // happens once per player per match, so this is quiet; the deliveries
-    // that write nothing (every like on every match) say nothing.
-    if !done.applied.is_empty() || !done.withdrawn.is_empty() {
+    let done = process_match(dao, match_id, now).await?;
+    if !done.applied.is_empty() || !done.withdrawn.is_empty() || !done.repairs.is_empty() {
         tracing::info!(
             match_id,
             applied = ?done.applied,
             withdrawn = ?done.withdrawn,
-            repairs_needed = done.repairs.len(),
+            repair_triggers = done.repairs.len(),
             "match ratings reconciled"
         );
     }
     Ok(())
+}
+
+async fn process_match(
+    store: &impl replay::ReplayStore,
+    id: &str,
+    now: &str,
+) -> WorkerResult<Reconciled> {
+    let done = reconcile_match_rating(store, id, now).await?;
+    if done
+        .repairs
+        .iter()
+        .any(|r| r.trigger != RepairTrigger::Withdrawn)
+    {
+        replay::repair_match(store, id, now).await?;
+    }
+    // Withdrawals are handled by the history REMOVE event, even if the
+    // original message is retried after the contribution has disappeared.
+    Ok(done)
 }
 
 /// Reconcile a match's rating contributions with its current state.
@@ -314,27 +342,15 @@ async fn reconcile_match_rating<S: RatingStore>(
         done.applied.push(user_id.to_string());
     }
 
-    // Out-of-order and re-rated players are flagged only once every apply
-    // above has committed. While the flag is a log line the order changes
-    // nothing, but it is chosen for the replay that replaces it, which reads
-    // the history collection as it stands when it runs: the history entry an
-    // out-of-order match is about is written by the loop above, so starting
-    // the replay first would routinely hand it a history without that match,
-    // and it would find nothing to fix. Withdrawals are the opposite way round
-    // (see `Reconciled::withdraw`), deliberately.
+    // Apply missing players before replay so each has a history row.
     for user_id in out_of_order {
-        done.repair(RepairTrigger::OutOfOrder, match_id, user_id, ladder);
+        done.repair(RepairTrigger::OutOfOrder, user_id, ladder);
     }
     // Every affected player is flagged, not just the first: a re-score moves
     // both sides, and a replay is per player per ladder. The stored ladder,
     // because that is the pool holding the movement a replay has to undo.
     for previous in rerated {
-        done.repair(
-            RepairTrigger::Rerated,
-            match_id,
-            &previous.user_id,
-            &previous.ladder,
-        );
+        done.repair(RepairTrigger::Rerated, &previous.user_id, &previous.ladder);
     }
 
     Ok(done)
@@ -343,9 +359,6 @@ async fn reconcile_match_rating<S: RatingStore>(
 /// What one delivery did: who it applied, who it withdrew, and which ladders
 /// it found in need of a replay.
 ///
-/// Returned rather than only logged so the tests can assert what was
-/// *detected*. The repair seam is a log line until `RepairRatings` exists, and
-/// a log line is not something `cargo test` can see.
 #[derive(Debug, Default)]
 struct Reconciled {
     /// Players given a rating for this match by this delivery.
@@ -355,7 +368,7 @@ struct Reconciled {
     repairs: Vec<RepairNeeded>,
 }
 
-/// One ladder [`note_repair_needed`] was told about.
+/// A detected correction, grouped by ladder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RepairNeeded {
     trigger: RepairTrigger,
@@ -364,30 +377,16 @@ struct RepairNeeded {
 }
 
 impl Reconciled {
-    /// Flag a player's ladder for a replay, and record that it was flagged.
-    /// The only caller of [`note_repair_needed`], so replacing that is one
-    /// change.
-    fn repair(&mut self, trigger: RepairTrigger, match_id: &str, user_id: &str, ladder: &str) {
+    fn repair(&mut self, trigger: RepairTrigger, user_id: &str, ladder: &str) {
         let need = RepairNeeded {
             trigger,
             user_id: user_id.to_string(),
             ladder: ladder.to_string(),
         };
-        note_repair_needed(need.trigger, match_id, &need.user_id, &need.ladder);
         self.repairs.push(need);
     }
 
-    /// Withdraw one stored contribution, flagging its ladder first.
-    ///
-    /// Flag first, delete second. While the flag is a log line that is
-    /// harmless either way; once it starts a replay it is load-bearing, and
-    /// the opposite of the order out-of-order and re-rated players use. A
-    /// replay started *after* the delete would be lost outright if starting it
-    /// failed: the message redelivers, finds the contribution already gone,
-    /// and has nothing left to flag, so the rating would keep this match's
-    /// effect for good. Starting first costs nothing, because a replay decides
-    /// what counts from the match itself, which is already committed as not
-    /// counting.
+    /// Deleting the history row durably triggers replay for this player.
     async fn withdraw<S: RatingStore>(
         &mut self,
         store: &S,
@@ -396,7 +395,6 @@ impl Reconciled {
     ) -> WorkerResult<()> {
         self.repair(
             RepairTrigger::Withdrawn,
-            match_id,
             &contribution.user_id,
             &contribution.ladder,
         );
@@ -730,37 +728,6 @@ enum RepairTrigger {
     Withdrawn,
 }
 
-/// Record that a player's rating on a ladder needs replaying.
-///
-/// **This is the seam `RepairRatings` plugs into.** It will start that
-/// workflow, keyed per player and ladder, so a deterministic workflow id makes
-/// a duplicate trigger a no-op — which is why this is free to be called more
-/// than once for one player and match, as every redelivery of a changed match
-/// does until the replay has run.
-///
-/// It deliberately does not stub a workflow, write a "pending repair" item or
-/// half-start anything. An inert stub reads as working machinery, and a
-/// pending-repair item would be a storage shape the design has no key for,
-/// which would then have to be migrated away from. A structured log line is the
-/// honest amount of state for a pipeline that can detect but not yet repair,
-/// and it goes out at `warn` so the condition is visible rather than only in a
-/// debugger.
-///
-/// The repair it will start is **first-order**: replaying A's ladder corrects
-/// A, but B, who played A, got a slightly wrong movement from that match too,
-/// and so on transitively. Chasing the closure would mean recomputing the whole
-/// graph on every correction. σ damps the error at each hop, so first-order is
-/// the trade.
-fn note_repair_needed(trigger: RepairTrigger, match_id: &str, user_id: &str, ladder: &str) {
-    tracing::warn!(
-        trigger = ?trigger,
-        match_id,
-        user_id,
-        ladder,
-        "rating repair needed; RepairRatings is not built yet"
-    );
-}
-
 /// The reads and writes [`reconcile_match_rating`] makes, as a seam.
 ///
 /// The gate and the projection are pure functions and are tested as such. The
@@ -810,7 +777,7 @@ trait RatingStore {
 /// thing and the regressions it guards have stopped being guarded.
 impl RatingStore for Dao {
     async fn get_match(&self, match_id: &str) -> DaoResult<Option<MatchAggregate>> {
-        Dao::get_match(self, match_id).await
+        Dao::get_match_consistent(self, match_id).await
     }
 
     async fn list_rating_contributions(
@@ -1978,5 +1945,197 @@ mod tests {
                 "{user_id}: history in played order"
             );
         }
+    }
+
+    impl replay::ReplayStore for FakeStore {
+        async fn profile(&self, uid: &str, ladder: &str) -> DaoResult<Option<RatingRecord>> {
+            assert_eq!(ladder, "squash");
+            Ok(self.rating(uid))
+        }
+        async fn history(&self, uid: &str, ladder: &str) -> DaoResult<Vec<RatingHistoryRecord>> {
+            assert_eq!(ladder, "squash");
+            Ok(self.history_of(uid))
+        }
+        async fn replace_profile(
+            &self,
+            uid: &str,
+            ladder: &str,
+            old: Option<&RatingRecord>,
+            new: Option<&RatingRecord>,
+        ) -> DaoResult<()> {
+            let mut users = self.users.borrow_mut();
+            let ratings = &mut users.get_mut(uid).unwrap().ratings;
+            assert_eq!(ratings.get(ladder), old);
+            if let Some(r) = new {
+                ratings.insert(ladder.into(), r.clone());
+            } else {
+                ratings.remove(ladder);
+            }
+            self.writes.set(self.writes.get() + 1);
+            Ok(())
+        }
+    }
+
+    fn season() -> FakeStore {
+        let store = FakeStore::with_match(match_record(), singles(), &["u1", "u2", "u3"]);
+        let mut later = match_record();
+        later.id = "m2".into();
+        later.starts_at = "2026-06-08T10:00:00.000Z".into();
+        let mut players = singles();
+        players[1].user_id = Some("u3".into());
+        store.put_match(later, players);
+        store
+    }
+
+    fn flip(store: &FakeStore) {
+        store.edit_match("m1", |m| {
+            m.confirmed_score.as_mut().unwrap().winner_side_id = Some("b".into())
+        });
+    }
+
+    fn deliver_history(store: &FakeStore, uid: &str) {
+        futures::executor::block_on(replay::history_changed(
+            store,
+            uid,
+            "squash",
+            LATER_DELIVERY,
+        ))
+        .unwrap();
+    }
+
+    fn check_season(actual: &FakeStore, expected: &FakeStore) {
+        for uid in ["u1", "u2", "u3"] {
+            assert_eq!(actual.rating(uid), expected.rating(uid), "{uid}");
+            let movements = |s: &FakeStore| {
+                s.history_of(uid)
+                    .into_iter()
+                    .map(|r| (r.match_id, r.movement))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(movements(actual), movements(expected), "{uid}");
+        }
+    }
+
+    #[test]
+    fn correction_reaches_later_opponents_and_redelivery_is_a_noop() {
+        let store = season();
+        run(&store, "m1", FIRST_DELIVERY);
+        run(&store, "m2", FIRST_DELIVERY);
+        flip(&store);
+        futures::executor::block_on(process_match(&store, "m1", LATER_DELIVERY)).unwrap();
+        deliver_history(&store, "u1");
+        let clean = season();
+        flip(&clean);
+        run(&clean, "m1", FIRST_DELIVERY);
+        run(&clean, "m2", FIRST_DELIVERY);
+        check_season(&store, &clean);
+        let writes = store.writes.get();
+        futures::executor::block_on(process_match(&store, "m1", LATER_DELIVERY)).unwrap();
+        for uid in ["u1", "u2", "u3"] {
+            deliver_history(&store, uid);
+        }
+        assert_eq!(store.writes.get(), writes);
+    }
+
+    #[test]
+    fn late_result_converges_even_after_a_crash_before_repair() {
+        let store = season();
+        run(&store, "m2", FIRST_DELIVERY);
+        run(&store, "m1", LATER_DELIVERY);
+        // Only history events survive a crash after the inserts.
+        deliver_history(&store, "u1");
+        deliver_history(&store, "u1");
+        let clean = season();
+        run(&clean, "m1", FIRST_DELIVERY);
+        run(&clean, "m2", FIRST_DELIVERY);
+        check_season(&store, &clean);
+    }
+
+    #[test]
+    fn cancellation_clears_last_rating_and_repairs_next_match() {
+        let store = season();
+        run(&store, "m1", FIRST_DELIVERY);
+        run(&store, "m2", FIRST_DELIVERY);
+        store.edit_match("m1", |m| m.status = "cancelled".into());
+        run(&store, "m1", LATER_DELIVERY);
+        deliver_history(&store, "u1");
+        deliver_history(&store, "u2");
+        let clean = season();
+        run(&clean, "m2", FIRST_DELIVERY);
+        check_season(&store, &clean);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an initialized DynamoDB Local table"]
+    async fn replay_dynamo_correction_and_withdrawal() {
+        use agon_services_core::id::new_id;
+        let endpoint = std::env::var("AWS_ENDPOINT_URL").unwrap();
+        assert!(
+            endpoint.starts_with("http://127.0.0.1:") || endpoint.starts_with("http://localhost:")
+        );
+        let dao = Dao::from_env(std::env::var("AGON_TABLE_NAME").unwrap()).await;
+        let mut game = match_record();
+        game.id = new_id();
+        let mut players = singles();
+        for p in &mut players {
+            let uid = new_id();
+            dao.create_user(&uid, &user(&uid)).await.unwrap();
+            p.user_id = Some(uid);
+        }
+        let uid = players[0].user_id.as_deref().unwrap();
+        game.created_by_user_id = uid.to_owned();
+        dao.create_match(&game, &players).await.unwrap();
+        process_match(&dao, &game.id, FIRST_DELIVERY).await.unwrap();
+        assert!(dao.get_rating(uid, "squash").await.unwrap().unwrap().mu > INITIAL_MU);
+        let pair = dao.latest_rating_pair(uid, "squash").await.unwrap();
+        assert!(replay::valid_append(&pair, &game.id));
+        assert!(!replay::valid_append(&pair, "old-match"));
+        let corrected = ConfirmedScoreRecord {
+            score: ScoreRecord::Simple {
+                entries: HashMap::from([("a".into(), 1), ("b".into(), 3)]),
+            },
+            winner_side_id: Some("b".into()),
+        };
+        dao.update_match_meta(
+            &game.id,
+            None,
+            None,
+            None,
+            None,
+            Some(corrected),
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
+        process_match(&dao, &game.id, LATER_DELIVERY).await.unwrap();
+        assert!(dao.get_rating(uid, "squash").await.unwrap().unwrap().mu < INITIAL_MU);
+        dao.update_match_meta(
+            &game.id,
+            None,
+            None,
+            Some("cancelled"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
+        process_match(&dao, &game.id, LATER_DELIVERY).await.unwrap();
+        replay::history_changed(&dao, uid, "squash", LATER_DELIVERY)
+            .await
+            .unwrap();
+        assert!(dao.get_rating(uid, "squash").await.unwrap().is_none());
     }
 }

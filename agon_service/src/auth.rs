@@ -24,35 +24,16 @@ pub struct JwtClaims {
     pub role: Option<String>,
     pub email: Option<String>,
     #[serde(default)]
-    pub device_scope: Option<ScopeClaim>,
+    pub device_scope: Option<Vec<String>>,
     /// Set by the authorization server on a token it issued to an OAuth
     /// client acting for the user. Unless the client is one of Agon's own
     /// (`AGON_FIRST_PARTY_CLIENT_IDS`), the token is restricted to the Agon
     /// scopes the user approved (see `JwtClaims::granted_scopes`).
     #[serde(default)]
     pub client_id: Option<String>,
-    /// OAuth scopes the user approved for the client, as a space-delimited
-    /// string or a list depending on the authorization server.
+    /// OAuth scopes the user approved for the client.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub scope: Option<ScopeClaim>,
-}
-
-/// The `scope` claim: RFC 9068 specifies a space-delimited string, and
-/// Authorizer issues a list.
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum ScopeClaim {
-    Delimited(String),
-    List(Vec<String>),
-}
-
-impl ScopeClaim {
-    fn names(&self) -> Vec<&str> {
-        match self {
-            ScopeClaim::Delimited(s) => s.split_whitespace().collect(),
-            ScopeClaim::List(v) => v.iter().map(String::as_str).collect(),
-        }
-    }
+    pub scope: Option<Vec<String>>,
 }
 
 impl JwtClaims {
@@ -63,11 +44,7 @@ impl JwtClaims {
     /// `openid`, grant nothing, so a client approved for none can call nothing.
     pub fn granted_scopes(&self) -> Option<Vec<Scope>> {
         if let Some(device) = &self.device_scope {
-            let mut scopes: Vec<Scope> = device
-                .names()
-                .into_iter()
-                .filter_map(Scope::parse)
-                .collect();
+            let mut scopes: Vec<Scope> = device.iter().filter_map(|s| Scope::parse(s)).collect();
             // Tokens minted before a device was given `matches:read` hold
             // `live_scoring` alone; scoring a match includes reading it.
             if scopes.contains(&Scope::LiveScoring) && !scopes.contains(&Scope::MatchesRead) {
@@ -78,11 +55,9 @@ impl JwtClaims {
         let _ = self.client_id.as_ref()?;
         Some(
             self.scope
-                .as_ref()
-                .map(ScopeClaim::names)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(Scope::parse)
+                .iter()
+                .flatten()
+                .filter_map(|s| Scope::parse(s))
                 .collect(),
         )
     }
@@ -333,10 +308,10 @@ impl DeviceTokenSigner {
             aud: Some(self.audience.clone()),
             role: None,
             email: None,
-            device_scope: Some(ScopeClaim::List(vec![
+            device_scope: Some(vec![
                 Scope::LiveScoring.as_str().to_string(),
                 Scope::MatchesRead.as_str().to_string(),
-            ])),
+            ]),
             client_id: None,
             scope: None,
         };
@@ -489,7 +464,7 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
         );
     }
 
-    fn client_claims(scope: Option<ScopeClaim>) -> JwtClaims {
+    fn client_claims(scope: Option<Vec<String>>) -> JwtClaims {
         let mut c = claims(FUTURE, Some("authenticated"));
         c.client_id = Some("some-mcp-client".into());
         c.scope = scope;
@@ -498,50 +473,42 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
 
     #[test]
     fn a_client_holds_only_the_agon_scopes_it_was_approved_for() {
-        let granted = |scope: Option<ScopeClaim>| {
+        let granted = |scope: Option<Vec<String>>| {
             client_claims(scope).granted_scopes().map(|v| {
                 v.into_iter()
                     .map(|s| s.as_str().to_string())
                     .collect::<Vec<_>>()
             })
         };
-        // Space-delimited (RFC 9068) and list (Authorizer) forms both work,
-        // and scopes Agon doesn't define grant nothing.
+        // Scopes Agon doesn't define grant nothing.
         assert_eq!(
-            granted(Some(ScopeClaim::Delimited(
-                "openid email matches:read matches:write other".into()
-            ))),
+            granted(Some(vec![
+                "openid".into(),
+                "email".into(),
+                "matches:read".into(),
+                "matches:write".into(),
+                "other".into()
+            ])),
             Some(vec![
                 "matches:read".to_string(),
                 "matches:write".to_string()
             ])
         );
         assert_eq!(
-            granted(Some(ScopeClaim::List(vec![
-                "openid".into(),
-                "matches:write".into()
-            ]))),
+            granted(Some(vec!["openid".into(), "matches:write".into()])),
             Some(vec!["matches:write".to_string()])
         );
-        assert_eq!(
-            granted(Some(ScopeClaim::Delimited("openid".into()))),
-            Some(vec![])
-        );
+        assert_eq!(granted(Some(vec!["openid".into()])), Some(vec![]));
         assert_eq!(granted(None), Some(vec![]));
     }
 
     #[test]
-    fn the_scope_claim_parses_as_a_string_or_a_list() {
+    fn the_scope_claim_parses_as_a_list() {
         let c: JwtClaims = serde_json::from_str(
             r#"{"sub":"u","exp":1,"scope":["openid","matches:read"],"client_id":"c"}"#,
         )
         .unwrap();
         assert_eq!(c.granted_scopes(), Some(vec![Scope::MatchesRead]));
-        let c: JwtClaims = serde_json::from_str(
-            r#"{"sub":"u","exp":1,"scope":"openid matches:write","client_id":"c"}"#,
-        )
-        .unwrap();
-        assert_eq!(c.granted_scopes(), Some(vec![Scope::MatchesWrite]));
     }
 
     #[tokio::test]

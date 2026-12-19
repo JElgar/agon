@@ -119,7 +119,6 @@ pub(crate) async fn require_uid(dao: &dao::Dao, jwt: &JwtClaims) -> Result<Strin
 #[cfg(test)]
 mod scope_tests {
     use super::*;
-    use crate::auth::ScopeClaim;
     use agon_core::scope::Scope;
 
     fn claims(device_scope: Option<&str>) -> JwtClaims {
@@ -130,7 +129,7 @@ mod scope_tests {
             aud: None,
             role: None,
             email: None,
-            device_scope: device_scope.map(|s| ScopeClaim::Delimited(s.to_string())),
+            device_scope: device_scope.map(|s| vec![s.to_string()]),
             client_id: None,
             scope: None,
         }
@@ -160,7 +159,7 @@ mod scope_tests {
     fn an_oauth_client_token_passes_only_the_scopes_it_was_approved_for() {
         let mut jwt = claims(None);
         jwt.client_id = Some("client".into());
-        jwt.scope = Some(ScopeClaim::Delimited("openid matches:write".into()));
+        jwt.scope = Some(vec!["openid".into(), "matches:write".into()]);
         assert!(check_scope(&jwt, None).is_err());
         assert!(check_scope(&jwt, Some(Scope::LiveScoring)).is_err());
         assert!(check_scope(&jwt, Some(Scope::MatchesRead)).is_err());
@@ -171,7 +170,7 @@ mod scope_tests {
     fn an_oauth_client_approved_for_nothing_can_call_nothing() {
         let mut jwt = claims(None);
         jwt.client_id = Some("client".into());
-        jwt.scope = Some(ScopeClaim::Delimited("openid email".into()));
+        jwt.scope = Some(vec!["openid".into(), "email".into()]);
         assert!(check_scope(&jwt, Some(Scope::MatchesRead)).is_err());
         assert!(check_scope(&jwt, Some(Scope::MatchesWrite)).is_err());
     }
@@ -188,10 +187,7 @@ mod scope_tests {
     #[test]
     fn a_device_token_listing_both_scopes_passes_both_and_nothing_else() {
         let mut jwt = claims(None);
-        jwt.device_scope = Some(ScopeClaim::List(vec![
-            "live_scoring".into(),
-            "matches:read".into(),
-        ]));
+        jwt.device_scope = Some(vec!["live_scoring".into(), "matches:read".into()]);
         assert!(check_scope(&jwt, Some(Scope::LiveScoring)).is_ok());
         assert!(check_scope(&jwt, Some(Scope::MatchesRead)).is_ok());
         assert!(check_scope(&jwt, Some(Scope::MatchesWrite)).is_err());

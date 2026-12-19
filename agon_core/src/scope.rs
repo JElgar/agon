@@ -6,11 +6,12 @@
 //! description lives in one place.
 
 use serde::{Deserialize, Serialize};
+use strum::IntoEnumIterator;
 
 /// Something a credential is allowed to do. Paired devices hold
 /// [`Scope::LiveScoring`]; a third-party app holds the scopes the user
 /// approved for it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, strum::EnumIter)]
 pub enum Scope {
     #[serde(rename = "matches:read")]
     MatchesRead,
@@ -34,8 +35,11 @@ pub struct ScopeInfo {
 }
 
 impl Scope {
-    /// Every scope, in the order a consent screen lists them.
-    pub const ALL: [Scope; 3] = [Scope::MatchesRead, Scope::MatchesWrite, Scope::LiveScoring];
+    /// Every scope, in declaration order, which is the order a consent screen
+    /// lists them.
+    pub fn all() -> impl Iterator<Item = Scope> {
+        Scope::iter()
+    }
 
     /// The wire name, as in a token's `scope` claim.
     pub const fn as_str(self) -> &'static str {
@@ -44,7 +48,7 @@ impl Scope {
 
     /// The scope with this wire name, if Agon defines one.
     pub fn parse(name: &str) -> Option<Scope> {
-        Scope::ALL.into_iter().find(|s| s.as_str() == name)
+        Scope::all().find(|s| s.as_str() == name)
     }
 
     pub const fn info(self) -> ScopeInfo {
@@ -70,7 +74,7 @@ impl Scope {
 
 /// The metadata of every scope, for rendering.
 pub fn all_scopes() -> Vec<ScopeInfo> {
-    Scope::ALL.iter().map(|s| s.info()).collect()
+    Scope::all().map(Scope::info).collect()
 }
 
 #[cfg(test)]
@@ -79,7 +83,7 @@ mod tests {
 
     #[test]
     fn wire_names_round_trip() {
-        for scope in Scope::ALL {
+        for scope in Scope::all() {
             assert_eq!(Scope::parse(scope.as_str()), Some(scope));
             let json = serde_json::to_string(&scope).unwrap();
             assert_eq!(json, format!("\"{}\"", scope.as_str()));

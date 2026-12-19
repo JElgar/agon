@@ -92,6 +92,25 @@ pub struct TennisPointEvent {
     pub occurred_at: Option<DateTime<Utc>>,
 }
 
+/// A first serve that missed: the next serve is a second serve.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
+#[cfg_attr(feature = "openapi", oai(rename = "TennisFaultEvent"))]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+pub struct TennisFaultEvent {
+    /// The side that is serving.
+    pub side_id: String,
+    /// The serving player, when the scorer says.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
+    pub player_id: Option<String>,
+    /// When the fault was recorded: always overwritten from the live event
+    /// envelope.
+    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
+    #[cfg_attr(feature = "wasm", tsify(optional))]
+    pub occurred_at: Option<DateTime<Utc>>,
+}
+
 /// Tennis live-scoring events, discriminated by `kind`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Union))]
@@ -104,6 +123,9 @@ pub struct TennisPointEvent {
 #[serde(tag = "kind")]
 pub enum TennisLiveEvent {
     Point(TennisPointEvent),
+    /// A first serve missed. A fault while already on a second serve is
+    /// ignored: that is a double fault, recorded as a point to the receiver.
+    Fault(TennisFaultEvent),
 }
 
 /// A tennis match's score, derived from its points.
@@ -132,6 +154,14 @@ pub struct TennisScore {
     pub points_won: HashMap<String, u32>,
     /// Every point recorded, in order.
     pub points: Vec<TennisPointEvent>,
+    /// Whether the next serve is a second serve: a fault has been recorded
+    /// since the last point.
+    #[serde(default)]
+    pub second_serve: bool,
+    /// The side serving the second serve, while `second_serve` is set.
+    #[serde(default)]
+    #[cfg_attr(feature = "wasm", tsify(optional))]
+    pub server_side_id: Option<String>,
     /// Set once a side has won the match.
     #[cfg_attr(feature = "wasm", tsify(optional))]
     pub winner_side_id: Option<String>,
@@ -146,6 +176,8 @@ impl TennisScore {
             tiebreak: false,
             points_won: HashMap::new(),
             points: Vec::new(),
+            second_serve: false,
+            server_side_id: None,
             winner_side_id: None,
         }
     }
@@ -198,10 +230,21 @@ impl Sport for Tennis {
         event: &TennisLiveEvent,
         format: Option<&TennisFormat>,
     ) {
-        let TennisLiveEvent::Point(point) = event;
         if score.winner_side_id.is_some() {
             return;
         }
+        let point = match event {
+            TennisLiveEvent::Fault(fault) => {
+                if !score.second_serve {
+                    score.second_serve = true;
+                    score.server_side_id = Some(fault.side_id.clone());
+                }
+                return;
+            }
+            TennisLiveEvent::Point(point) => point,
+        };
+        score.second_serve = false;
+        score.server_side_id = None;
         let default = TennisFormat::default();
         let format = format.unwrap_or(&default);
         let side = point.side_id.as_str();
@@ -327,6 +370,48 @@ mod tests {
             point_kind: None,
             occurred_at: None,
         })
+    }
+
+    fn fault(side: &str) -> TennisLiveEvent {
+        TennisLiveEvent::Fault(TennisFaultEvent {
+            side_id: side.into(),
+            player_id: None,
+            occurred_at: None,
+        })
+    }
+
+    #[test]
+    fn a_fault_puts_the_next_serve_on_second_and_a_point_clears_it() {
+        let f = TennisFormat::default();
+        let s = Tennis::from_events(&[(at(), fault("a"))], Some(&f));
+        assert!(s.second_serve);
+        assert_eq!(s.server_side_id.as_deref(), Some("a"));
+        assert!(s.points.is_empty());
+        let s = Tennis::from_events(&[(at(), fault("a")), (at(), point("a"))], Some(&f));
+        assert!(!s.second_serve);
+        assert_eq!(s.server_side_id, None);
+        assert_eq!(s.game_points["a"], 1);
+    }
+
+    #[test]
+    fn a_second_fault_is_ignored() {
+        let f = TennisFormat::default();
+        let s = Tennis::from_events(&[(at(), fault("a")), (at(), fault("b"))], Some(&f));
+        assert_eq!(s.server_side_id.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_fault_after_the_match_is_decided_is_ignored() {
+        let f = TennisFormat {
+            sets_to_win: 1,
+            games_per_set: 1,
+            ..TennisFormat::default()
+        };
+        let mut ev: Vec<_> = rep("a", 8).iter().map(|s| (at(), point(s))).collect();
+        ev.push((at(), fault("b")));
+        let s = Tennis::from_events(&ev, Some(&f));
+        assert!(s.winner_side_id.is_some());
+        assert!(!s.second_serve);
     }
 
     fn play(format: &TennisFormat, points: &[&str]) -> TennisScore {

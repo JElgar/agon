@@ -25,6 +25,10 @@ pub struct TennisScoreRecord {
     /// Every point recorded, in order.
     #[serde(default)]
     pub points: Vec<TennisPointEventRecord>,
+    #[serde(default)]
+    pub second_serve: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_side_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winner_side_id: Option<String>,
 }
@@ -45,6 +49,17 @@ pub struct TennisFormatRecord {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TennisLiveEventRecord {
     Point(TennisPointEventRecord),
+    Fault(TennisFaultEventRecord),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct TennisFaultEventRecord {
+    pub side_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player_id: Option<String>,
+    /// RFC3339, same string convention as `LiveEventRecord::occurred_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub occurred_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -242,6 +257,8 @@ mod tests {
             tiebreak: false,
             points_won: HashMap::new(),
             points,
+            second_serve: false,
+            server_side_id: None,
             winner_side_id: None,
         }
     }

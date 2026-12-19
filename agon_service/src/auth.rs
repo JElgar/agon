@@ -24,30 +24,69 @@ pub struct JwtClaims {
     pub email: Option<String>,
     #[serde(default)]
     pub device_scope: Option<String>,
-    /// Set by Supabase's OAuth server on a token it issued to a third-party
-    /// client (an API integration or MCP client) acting for the user. Absent
-    /// on a direct login. Such a token is restricted to the endpoints that
-    /// accept `SCOPE_MATCHES_API` (see `JwtClaims::scope`).
+    /// Set by the authorization server on a token it issued to an OAuth
+    /// client acting for the user. Unless the client is one of Agon's own
+    /// (`AGON_FIRST_PARTY_CLIENT_IDS`), the token is restricted to the Agon
+    /// scopes the user approved (see `JwtClaims::granted_scopes`).
     #[serde(default)]
     pub client_id: Option<String>,
+    /// OAuth scopes the user approved for the client, as a space-delimited
+    /// string or a list depending on the authorization server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ScopeClaim>,
 }
 
-impl JwtClaims {
-    /// The restriction this credential carries, if any: a paired device's
-    /// `device_scope`, or `SCOPE_MATCHES_API` for an OAuth client token.
-    /// `None` is a full login.
-    pub fn scope(&self) -> Option<&str> {
-        match (&self.device_scope, &self.client_id) {
-            (Some(s), _) => Some(s.as_str()),
-            (None, Some(_)) => Some(SCOPE_MATCHES_API),
-            (None, None) => None,
+/// The `scope` claim: RFC 9068 specifies a space-delimited string, and
+/// Authorizer issues a list.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ScopeClaim {
+    Delimited(String),
+    List(Vec<String>),
+}
+
+impl ScopeClaim {
+    fn names(&self) -> Vec<&str> {
+        match self {
+            ScopeClaim::Delimited(s) => s.split_whitespace().collect(),
+            ScopeClaim::List(v) => v.iter().map(String::as_str).collect(),
         }
     }
 }
 
-/// The scope of an OAuth client token: creating and reading matches, on
-/// behalf of the user who authorized the client.
-pub const SCOPE_MATCHES_API: &str = "matches_api";
+impl JwtClaims {
+    /// What this credential may do, as a list of Agon scopes: `None` is a
+    /// full login. A paired device holds its `device_scope`. A token issued to
+    /// a third-party client holds the Agon scopes (`AGON_SCOPES`) the user
+    /// approved for it; scopes Agon doesn't define, such as `openid`, grant
+    /// nothing, so a client that was approved for none can call nothing.
+    pub fn granted_scopes(&self) -> Option<Vec<&str>> {
+        if let Some(s) = &self.device_scope {
+            return Some(vec![s.as_str()]);
+        }
+        let _ = self.client_id.as_ref()?;
+        Some(
+            self.scope
+                .as_ref()
+                .map(ScopeClaim::names)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|s| AGON_SCOPES.contains(s))
+                .collect(),
+        )
+    }
+}
+
+/// Read matches the user can see.
+pub const SCOPE_MATCHES_READ: &str = "matches:read";
+
+/// Create matches as the user.
+pub const SCOPE_MATCHES_WRITE: &str = "matches:write";
+
+/// The scopes a third-party client can be granted. They are Agon's own:
+/// clients ask for them in the authorization request and the user approves
+/// them on the consent screen; the API enforces them per endpoint.
+pub const AGON_SCOPES: [&str; 2] = [SCOPE_MATCHES_READ, SCOPE_MATCHES_WRITE];
 
 /// Paired watches may call only endpoints that opt into live scoring.
 pub const SCOPE_LIVE_SCORING: &str = "live_scoring";
@@ -299,6 +338,7 @@ impl DeviceTokenSigner {
             email: None,
             device_scope: Some(SCOPE_LIVE_SCORING.to_string()),
             client_id: None,
+            scope: None,
         };
 
         let mut header = Header::new(Algorithm::ES256);
@@ -357,6 +397,7 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
             email: Some("user-1@example.com".into()),
             device_scope: None,
             client_id: None,
+            scope: None,
         }
     }
 
@@ -432,14 +473,67 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
             sign_with(&c, Some("agon-test"), Algorithm::ES256)
         };
         let v = static_verifier();
-        assert!(v.verify(&sign("agon-web")).await.unwrap().scope().is_none());
+        assert!(
+            v.verify(&sign("agon-web"))
+                .await
+                .unwrap()
+                .granted_scopes()
+                .is_none()
+        );
         assert!(
             v.verify(&sign("some-mcp-client"))
                 .await
                 .unwrap()
-                .scope()
+                .granted_scopes()
                 .is_some()
         );
+    }
+
+    fn client_claims(scope: Option<ScopeClaim>) -> JwtClaims {
+        let mut c = claims(FUTURE, Some("authenticated"));
+        c.client_id = Some("some-mcp-client".into());
+        c.scope = scope;
+        c
+    }
+
+    #[test]
+    fn a_client_holds_only_the_agon_scopes_it_was_approved_for() {
+        let granted = |scope: Option<ScopeClaim>| {
+            client_claims(scope)
+                .granted_scopes()
+                .map(|v| v.into_iter().map(str::to_string).collect::<Vec<_>>())
+        };
+        // Space-delimited (RFC 9068) and list (Authorizer) forms both work,
+        // and scopes Agon doesn't define grant nothing.
+        assert_eq!(
+            granted(Some(ScopeClaim::Delimited(
+                "openid email matches:read matches:write other".into()
+            ))),
+            Some(vec!["matches:read".to_string(), "matches:write".to_string()])
+        );
+        assert_eq!(
+            granted(Some(ScopeClaim::List(vec![
+                "openid".into(),
+                "matches:write".into()
+            ]))),
+            Some(vec!["matches:write".to_string()])
+        );
+        assert_eq!(granted(Some(ScopeClaim::Delimited("openid".into()))), Some(vec![]));
+        assert_eq!(granted(None), Some(vec![]));
+    }
+
+    #[test]
+    fn the_scope_claim_parses_as_a_string_or_a_list() {
+        let c: JwtClaims = serde_json::from_str(
+            r#"{"sub":"u","exp":1,"scope":["openid","matches:read"],"client_id":"c"}"#,
+        )
+        .unwrap();
+        assert_eq!(c.granted_scopes(), Some(vec!["matches:read"]));
+        let c: JwtClaims = serde_json::from_str(
+            r#"{"sub":"u","exp":1,"scope":"openid matches:write","client_id":"c"}"#,
+        )
+        .unwrap();
+        assert_eq!(c.granted_scopes(), Some(vec!["matches:write"]));
     }
 
     #[tokio::test]

@@ -13,9 +13,15 @@ import { LinkLandingCard } from '@/components/agon/LinkLandingCard'
  * after the client starts an authorization; approving or denying sends the
  * browser on to the client's redirect URL.
  *
- * What an approved client can do is fixed by the API rather than negotiated
- * here: it can create matches and read them, nothing else.
+ * What an approved client can do is the Agon scopes it asked for (see
+ * `AGON_SCOPES` in the API); anything else it asks for, such as `openid`,
+ * grants nothing.
  */
+const SCOPE_LABELS: Record<string, string> = {
+  'matches:read': 'View matches you can see',
+  'matches:write': 'Create matches for you',
+}
+
 export function OAuthConsentPage() {
   const [searchParams] = useSearchParams()
   const authorizationId = searchParams.get('authorization_id')
@@ -70,6 +76,9 @@ export function OAuthConsentPage() {
 
   const { client, user } = details.data
   const busy = decide.isPending || redirecting
+  const requested = (details.data.scope ?? '')
+    .split(/[\s,]+/)
+    .filter((scope) => scope in SCOPE_LABELS)
 
   return (
     <LinkLandingCard
@@ -77,10 +86,17 @@ export function OAuthConsentPage() {
       heading={`Connect ${client.name}?`}
       description={`${client.name} wants to act as ${user.email} on Agon.`}
     >
-      <ul className="mb-6 w-full list-disc space-y-1 pl-5 text-left text-sm">
-        <li>Create matches for you</li>
-        <li>View matches you can see</li>
-      </ul>
+      {requested.length > 0 ? (
+        <ul className="mb-6 w-full list-disc space-y-1 pl-5 text-left text-sm">
+          {requested.map((scope) => (
+            <li key={scope}>{SCOPE_LABELS[scope]}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mb-6 text-left text-sm">
+          It won't be able to do anything in Agon.
+        </p>
+      )}
       <p className="mb-6 text-xs text-muted-foreground">
         It will be sent back to {new URL(details.data.redirect_uri).host}. You
         can only approve apps you trust.

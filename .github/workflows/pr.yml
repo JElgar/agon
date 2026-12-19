@@ -31,6 +31,21 @@ jobs:
     uses: ./.github/workflows/build-garmin.yml
     secrets: inherit
 
+  build-mobile-shared:
+    needs: changes
+    if: needs.changes.outputs.mobile_shared == 'true'
+    uses: ./.github/workflows/build-mobile-shared.yml
+
+  build-android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    uses: ./.github/workflows/build-android.yml
+
+  build-ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    uses: ./.github/workflows/build-ios.yml
+
   # The integration tests only run after deploy (against staging), so a
   # compile error or drift from the generated openapi_client would otherwise
   # surface only after merge. The setup action regenerates the client from the

@@ -213,7 +213,9 @@ impl MatchesApi {
         let sports: Vec<&str> = match_types.iter().map(match_type_tag).collect();
         let team_id_refs: Vec<&str> = team_ids.iter().map(String::as_str).collect();
         let status_tag = status.as_ref().map(match_status_str);
+        let own_history = participant.as_deref() == Some(caller_uid.as_str());
         let filters = agon_services_core::opensearch::matches::MatchFilters {
+            include_lineup: own_history,
             q: query.as_deref(),
             sports: &sports,
             status: status_tag,
@@ -285,6 +287,17 @@ impl MatchesApi {
                     i_liked,
                     &tournaments,
                 );
+                if own_history && m.confirmed_score.is_some() {
+                    m.viewer_lineup = hit.lineup.as_ref().map(|side| crate::models::ViewerLineup {
+                        side_id: side.side_id.clone(),
+                        teammate_user_ids: side
+                            .player_ids
+                            .iter()
+                            .filter(|id| *id != &caller_uid)
+                            .cloned()
+                            .collect(),
+                    });
+                }
                 hydrate_sides_from_cache(&mut m.sides, &team_metas);
                 sign_search_match_headers(assets, &mut m);
                 items.push(m);
@@ -355,15 +368,61 @@ impl MatchesApi {
             .await
     }
 
+    /// Turns a match that hasn't started into an open rotating tournament
+    /// with no rounds. Everyone who has joined the match (guests included)
+    /// becomes an entry in the tournament's pool. The match is cancelled.
+    /// Players who are only invited are not carried over.
+    ///
+    /// Owner or admin only. Rejects a match that has started, one in a
+    /// series, or one already in a tournament.
+    #[oai(
+        path = "/matches/:match_id/convert-to-open-tournament",
+        method = "post"
+    )]
+    async fn convert_scheduled_match_to_tournament(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        AuthSchema(jwt_data): AuthSchema,
+        Path(match_id): Path<String>,
+    ) -> Result<convert_to_tournament::ConvertScheduledMatchResponse> {
+        convert_to_tournament::convert_scheduled_match_to_tournament(dao, jwt_data, match_id).await
+    }
+
     #[oai(path = "/matches/:match_id", method = "patch")]
     async fn update_match(
         &self,
         Data(dao): Data<&dao::Dao>,
+        Data(device_touch): Data<&DeviceTouchCache>,
         Data(assets): Data<&Assets>,
         AuthSchema(jwt_data): AuthSchema,
         Path(match_id): Path<String>,
         input: Json<UpdateMatchInput>,
     ) -> Result<UpdateMatchResponse> {
-        update::update_match(dao, assets, jwt_data, match_id, input.0).await
+        update::update_match(dao, assets, device_touch, jwt_data, match_id, input.0).await
+    }
+
+    /// Finish a match: the same as `PATCH /matches/:match_id` with `status:
+    /// completed`, for clients that can't send a PATCH (the Garmin watch
+    /// app). A paired device may call this and nothing else on the match.
+    /// For a live-scored match the score is derived from its live events.
+    #[oai(path = "/matches/:match_id/finish", method = "post")]
+    async fn finish_match(
+        &self,
+        Data(dao): Data<&dao::Dao>,
+        Data(device_touch): Data<&DeviceTouchCache>,
+        Data(assets): Data<&Assets>,
+        AuthSchema(jwt_data): AuthSchema,
+        Path(match_id): Path<String>,
+    ) -> Result<UpdateMatchResponse> {
+        use poem_openapi::types::ParseFromJSON;
+        let input =
+            UpdateMatchInput::parse_from_json(Some(serde_json::json!({ "status": "completed" })))
+                .map_err(|e| {
+                poem::Error::from_string(
+                    e.into_message(),
+                    poem::http::StatusCode::INTERNAL_SERVER_ERROR,
+                )
+            })?;
+        update::update_match(dao, assets, device_touch, jwt_data, match_id, input).await
     }
 }

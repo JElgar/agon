@@ -1,5 +1,6 @@
 //! Page limits, search offsets and search error handling.
 
+use chrono::{DateTime, Utc};
 use poem::Result;
 use poem::http::StatusCode;
 use tracing::error;
@@ -8,26 +9,16 @@ use tracing::error;
 /// so formatting errors do not silently hide items.
 pub(crate) fn within_range(
     starts_at: &str,
-    from: Option<chrono::DateTime<chrono::Utc>>,
-    to: Option<chrono::DateTime<chrono::Utc>>,
+    from: Option<DateTime<Utc>>,
+    to: Option<DateTime<Utc>>,
 ) -> bool {
     if from.is_none() && to.is_none() {
         return true;
     }
-    let Ok(ts) = starts_at.parse::<chrono::DateTime<chrono::Utc>>() else {
+    let Ok(ts) = starts_at.parse::<DateTime<Utc>>() else {
         return true;
     };
-    if let Some(from) = from
-        && ts < from
-    {
-        return false;
-    }
-    if let Some(to) = to
-        && ts > to
-    {
-        return false;
-    }
-    true
+    from.is_none_or(|start| ts >= start) && to.is_none_or(|end| ts <= end)
 }
 
 const DEFAULT_PAGE_LIMIT: u32 = 20;

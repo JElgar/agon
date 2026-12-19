@@ -119,7 +119,11 @@ export function CreateTournamentPage() {
         match_format: matchFormat ?? undefined,
         entry_audience: isRotating ? 'players' : entryAudience,
         team_formation: isTeamless ? 'manual' : undefined,
-        squad_size: isTeamless ? Number(squadSize) : undefined,
+        squad_size: isTeamless
+          ? Number(squadSize)
+          : isRotating && squadSize.trim()
+            ? Number(squadSize)
+            : undefined,
         min_teams: isRotating ? 2 : Number(minTeams),
         max_teams: maxTeams.trim() ? Number(maxTeams) : undefined,
         location: location?.text.trim() ? { ...location, text: location.text.trim() } : undefined,
@@ -237,6 +241,20 @@ export function CreateTournamentPage() {
               value={maxTeams}
               onChange={(e) => setMaxTeams(e.target.value)}
             />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="players-per-side">Players per side (optional)</Label>
+            <Input
+              id="players-per-side"
+              type="number"
+              min={1}
+              value={squadSize}
+              onChange={(e) => setSquadSize(e.target.value)}
+              placeholder="Everyone plays"
+            />
+            <p className="text-xs text-muted-foreground">
+              Each new round starts with this many on a side, and the rest sit out.
+            </p>
           </div>
         </FormSection>
       )}

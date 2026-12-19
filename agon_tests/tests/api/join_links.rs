@@ -685,3 +685,43 @@ async fn leaving_releases_both_public_caps_for_a_replacement() {
         .await
         .expect("both public spots freed");
 }
+
+#[tokio::test]
+async fn creating_a_join_link_with_the_same_scope_returns_the_existing_one() {
+    let (owner_config, owner) = new_user().await;
+    let created = matches_post(&owner_config, joinable_match_input(None, None, None))
+        .await
+        .expect("create match");
+    let side_a = side_id_for_user(&created, &owner.profile.id);
+    let side_b = other_side_id(&created, &side_a);
+    let create = |scope: models::JoinLinkScope| {
+        matches_match_id_join_links_post(
+            &owner_config,
+            &created.id,
+            models::CreateJoinLinkInput {
+                scope: Box::new(scope),
+            },
+        )
+    };
+
+    let any = create(any_side_scope()).await.expect("create any link");
+    let again = create(any_side_scope()).await.expect("create any link again");
+    assert_eq!(any.id, again.id);
+
+    // A different scope is its own link, and its side order doesn't matter.
+    let both = create(sides_scope(vec![side_a.clone(), side_b.clone()]))
+        .await
+        .expect("create two-side link");
+    assert_ne!(both.id, any.id);
+    let both_again = create(sides_scope(vec![side_b, side_a]))
+        .await
+        .expect("create two-side link again");
+    assert_eq!(both.id, both_again.id);
+
+    // Once revoked, the same settings get a fresh link.
+    matches_match_id_join_links_join_link_id_delete(&owner_config, &created.id, &any.id)
+        .await
+        .expect("revoke join link");
+    let fresh = create(any_side_scope()).await.expect("create after revoke");
+    assert_ne!(fresh.id, any.id);
+}

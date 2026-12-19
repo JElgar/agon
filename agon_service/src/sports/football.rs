@@ -10,6 +10,7 @@ use chrono::{DateTime, Utc};
 use poem_openapi::Object;
 
 use agon_core::football as scoring;
+use agon_core::sport::Sport as CoreSport;
 use agon_services_core::sports::football::{
     Football, FootballBestsRecord, FootballSideResultRecord,
 };
@@ -35,7 +36,7 @@ impl Sport for Football {
 
     fn new_score() -> FootballScore {
         FootballScore {
-            inner: scoring::Score::new(),
+            inner: scoring::FootballScore::new(),
             players: HashMap::new(),
         }
     }
@@ -46,11 +47,11 @@ impl Sport for Football {
         event: &scoring::LiveEvent,
         format: Option<&scoring::Format>,
     ) {
-        scoring::apply_event(&mut score.inner, occurred_at, event, format);
+        <scoring::Football as CoreSport>::apply_event(&mut score.inner, occurred_at, event, format);
     }
 
     fn winner(score: &FootballScore, side_ids: &[String]) -> Option<String> {
-        scoring::winner(&score.inner, side_ids)
+        <scoring::Football as CoreSport>::winner(&score.inner, side_ids)
     }
 
     fn side_ids(score: &FootballScore) -> Vec<&str> {
@@ -168,7 +169,7 @@ impl Sport for Football {
             None => None,
         };
         Some(FootballScore {
-            inner: scoring::Score {
+            inner: scoring::FootballScore {
                 score,
                 goals,
                 cards,
@@ -230,7 +231,7 @@ impl Sport for Football {
 
     fn score_from_record(rec: &FootballScoreRecord) -> FootballScore {
         FootballScore {
-            inner: scoring::Score {
+            inner: scoring::FootballScore {
                 score: rec.score.clone(),
                 goals: rec
                     .goals
@@ -375,7 +376,7 @@ impl Sport for Football {
 #[derive(Object)]
 pub(crate) struct FootballScore {
     #[oai(flatten)]
-    inner: scoring::Score,
+    inner: scoring::FootballScore,
     /// Live name/avatar for every player id referenced anywhere in `inner`
     /// — `goals`' scorer/assist, `cards`' player, `substitutions`' in/out —
     /// keyed by that same (match-scoped) player id. Same mechanism and
@@ -637,7 +638,7 @@ mod tests {
         let scores = vec![
             // A manually-entered football result: totals only, no detail.
             Score::Football(FootballScore {
-                inner: scoring::Score {
+                inner: scoring::FootballScore {
                     score: HashMap::from([
                         ("side_red".to_string(), 3),
                         ("side_blue".to_string(), 1),
@@ -654,7 +655,7 @@ mod tests {
             }),
             // A live-scored football result: full goal/card/sub detail.
             Score::Football(FootballScore {
-                inner: scoring::Score {
+                inner: scoring::FootballScore {
                     score: HashMap::from([
                         ("side_red".to_string(), 2),
                         ("side_blue".to_string(), 1),

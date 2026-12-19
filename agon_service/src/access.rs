@@ -65,11 +65,14 @@ pub(crate) fn check_scope(jwt: &JwtClaims, allowed_scope: Option<&str>) -> Resul
 
 /// `check_scope` for an endpoint that accepts more than one scope.
 pub(crate) fn check_scope_any(jwt: &JwtClaims, allowed_scopes: &[&str]) -> Result<()> {
-    match jwt.scope() {
+    match jwt.granted_scopes() {
         None => Ok(()),
-        Some(s) if allowed_scopes.contains(&s) => Ok(()),
-        Some(s) => Err(Error::from_string(
-            format!("this credential is scoped to `{s}` and cannot call this endpoint"),
+        Some(granted) if granted.iter().any(|s| allowed_scopes.contains(s)) => Ok(()),
+        Some(granted) => Err(Error::from_string(
+            format!(
+                "this credential is scoped to `{}` and cannot call this endpoint",
+                granted.join(" ")
+            ),
             StatusCode::FORBIDDEN,
         )),
     }
@@ -125,7 +128,7 @@ pub(crate) async fn require_uid(dao: &dao::Dao, jwt: &JwtClaims) -> Result<Strin
 #[cfg(test)]
 mod scope_tests {
     use super::*;
-    use crate::auth::{SCOPE_LIVE_SCORING, SCOPE_MATCHES_API};
+    use crate::auth::{SCOPE_LIVE_SCORING, SCOPE_MATCHES_READ, SCOPE_MATCHES_WRITE, ScopeClaim};
 
     fn claims(device_scope: Option<&str>) -> JwtClaims {
         JwtClaims {
@@ -137,6 +140,7 @@ mod scope_tests {
             email: None,
             device_scope: device_scope.map(str::to_string),
             client_id: None,
+            scope: None,
         }
     }
 
@@ -161,13 +165,24 @@ mod scope_tests {
     }
 
     #[test]
-    fn an_oauth_client_token_only_passes_the_matches_api_scope() {
+    fn an_oauth_client_token_passes_only_the_scopes_it_was_approved_for() {
         let mut jwt = claims(None);
         jwt.client_id = Some("client".into());
+        jwt.scope = Some(ScopeClaim::Delimited("openid matches:write".into()));
         assert!(check_scope(&jwt, None).is_err());
         assert!(check_scope(&jwt, Some(SCOPE_LIVE_SCORING)).is_err());
-        assert!(check_scope(&jwt, Some(SCOPE_MATCHES_API)).is_ok());
-        assert!(check_scope_any(&jwt, &[SCOPE_LIVE_SCORING, SCOPE_MATCHES_API]).is_ok());
+        assert!(check_scope(&jwt, Some(SCOPE_MATCHES_READ)).is_err());
+        assert!(check_scope(&jwt, Some(SCOPE_MATCHES_WRITE)).is_ok());
+        assert!(check_scope_any(&jwt, &[SCOPE_LIVE_SCORING, SCOPE_MATCHES_WRITE]).is_ok());
+    }
+
+    #[test]
+    fn an_oauth_client_approved_for_nothing_can_call_nothing() {
+        let mut jwt = claims(None);
+        jwt.client_id = Some("client".into());
+        jwt.scope = Some(ScopeClaim::Delimited("openid email".into()));
+        assert!(check_scope(&jwt, Some(SCOPE_MATCHES_READ)).is_err());
+        assert!(check_scope(&jwt, Some(SCOPE_MATCHES_WRITE)).is_err());
     }
 
     #[test]

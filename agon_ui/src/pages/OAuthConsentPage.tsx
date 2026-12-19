@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { KeyRound } from 'lucide-react'
+import { scopeInfos } from '@/lib/agonCore'
 import { supabase } from '@/lib/supabase'
 import { Button } from '@/components/ui/button'
 import { LinkLandingCard } from '@/components/agon/LinkLandingCard'
@@ -13,14 +14,10 @@ import { LinkLandingCard } from '@/components/agon/LinkLandingCard'
  * after the client starts an authorization; approving or denying sends the
  * browser on to the client's redirect URL.
  *
- * What an approved client can do is the Agon scopes it asked for (see
- * `AGON_SCOPES` in the API); anything else it asks for, such as `openid`,
- * grants nothing.
+ * What an approved client can do is the Agon scopes it asked for (the
+ * `Scope` table in `agon_core`); anything else it asks for, such as
+ * `openid`, grants nothing.
  */
-const SCOPE_LABELS: Record<string, string> = {
-  'matches:read': 'View matches you can see',
-  'matches:write': 'Create matches for you',
-}
 
 export function OAuthConsentPage() {
   const [searchParams] = useSearchParams()
@@ -44,6 +41,9 @@ export function OAuthConsentPage() {
       return data
     },
   })
+
+  // The scopes' wording comes from agon_core, the table the API enforces.
+  const scopes = useQuery({ queryKey: ['agon-scopes'], queryFn: scopeInfos })
 
   const decide = useMutation({
     mutationFn: async (approve: boolean) => {
@@ -70,15 +70,24 @@ export function OAuthConsentPage() {
     )
   }
 
-  if (details.isLoading || !details.data) {
+  if (scopes.isError) {
+    return (
+      <LinkLandingCard
+        icon={<KeyRound className="size-7" />}
+        heading="Something went wrong"
+        description="Reload the page to try again."
+      />
+    )
+  }
+
+  if (details.isLoading || scopes.isLoading || !details.data) {
     return <LinkLandingCard description="Loading…" />
   }
 
   const { client, user } = details.data
   const busy = decide.isPending || redirecting
-  const requested = (details.data.scope ?? '')
-    .split(/[\s,]+/)
-    .filter((scope) => scope in SCOPE_LABELS)
+  const asked = (details.data.scope ?? '').split(/[\s,]+/)
+  const requested = (scopes.data ?? []).filter((scope) => asked.includes(scope.name))
 
   return (
     <LinkLandingCard
@@ -89,7 +98,7 @@ export function OAuthConsentPage() {
       {requested.length > 0 ? (
         <ul className="mb-6 w-full list-disc space-y-1 pl-5 text-left text-sm">
           {requested.map((scope) => (
-            <li key={scope}>{SCOPE_LABELS[scope]}</li>
+            <li key={scope.name}>{scope.label}</li>
           ))}
         </ul>
       ) : (

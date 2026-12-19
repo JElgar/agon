@@ -1,6 +1,6 @@
 use crate::access::{DeviceTouchCache, require_uid_scoped};
 use crate::assets::Assets;
-use crate::auth::{JwtClaims, SCOPE_MATCHES_WRITE};
+use crate::auth::JwtClaims;
 use crate::hydrate::{hydrate_match, tournaments_for_matches};
 use crate::invites::build_invited_player;
 use crate::mapping::{
@@ -16,6 +16,7 @@ use crate::media::{resolve_asset_urls, sign_match_headers};
 use crate::models::{CreateMatchInput, CreateMatchSideInput, Match};
 use crate::permissions::{caller_is_tournament_admin, caller_match_authority_role};
 use crate::util::{new_id, now_iso};
+use agon_core::scope::Scope;
 use agon_services_core::dao;
 use poem::Result;
 
@@ -40,7 +41,7 @@ pub(crate) async fn create_match(
     mut input: CreateMatchInput,
 ) -> Result<CreateMatchResponse> {
     info!("Creating match {}", input.name);
-    let uid = require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_MATCHES_WRITE).await?;
+    let uid = require_uid_scoped(dao, device_touch, &jwt_data, Scope::MatchesWrite).await?;
 
     // For a manual league, resolve each side's `team_id`/`tournament_squad`
     // against the tournament's accepted entrants up front, so every

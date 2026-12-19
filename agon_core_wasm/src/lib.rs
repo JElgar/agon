@@ -23,3 +23,10 @@ pub fn auto_assign(input: PlanInput) -> Result<PlanOutput, JsError> {
 pub fn fold_events(input: FoldInput, side_ids: Vec<String>) -> FoldOutput {
     agon_core::fold::fold(input, &side_ids)
 }
+
+/// Every scope an app can be approved for, with the wording a consent screen
+/// shows, from the same table the API enforces.
+#[wasm_bindgen(js_name = scopes)]
+pub fn scopes() -> Vec<agon_core::scope::ScopeInfo> {
+    agon_core::scope::all_scopes()
+}

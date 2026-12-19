@@ -4,6 +4,7 @@
 
 use std::sync::{Arc, RwLock};
 
+use agon_core::scope::Scope;
 use jsonwebtoken::jwk::{Jwk, JwkSet};
 use jsonwebtoken::{
     Algorithm, DecodingKey, EncodingKey, Header, Validation, decode, decode_header, encode,
@@ -57,12 +58,12 @@ impl ScopeClaim {
 impl JwtClaims {
     /// What this credential may do, as a list of Agon scopes: `None` is a
     /// full login. A paired device holds its `device_scope`. A token issued to
-    /// a third-party client holds the Agon scopes (`AGON_SCOPES`) the user
-    /// approved for it; scopes Agon doesn't define, such as `openid`, grant
-    /// nothing, so a client that was approved for none can call nothing.
-    pub fn granted_scopes(&self) -> Option<Vec<&str>> {
+    /// a third-party client holds the Agon scopes the user approved for it,
+    /// from the token's `scope` claim; scopes Agon doesn't define, such as
+    /// `openid`, grant nothing, so a client approved for none can call nothing.
+    pub fn granted_scopes(&self) -> Option<Vec<Scope>> {
         if let Some(s) = &self.device_scope {
-            return Some(vec![s.as_str()]);
+            return Some(Scope::parse(s).into_iter().collect());
         }
         let _ = self.client_id.as_ref()?;
         Some(
@@ -71,25 +72,11 @@ impl JwtClaims {
                 .map(ScopeClaim::names)
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|s| AGON_SCOPES.contains(s))
+                .filter_map(Scope::parse)
                 .collect(),
         )
     }
 }
-
-/// Read matches the user can see.
-pub const SCOPE_MATCHES_READ: &str = "matches:read";
-
-/// Create matches as the user.
-pub const SCOPE_MATCHES_WRITE: &str = "matches:write";
-
-/// The scopes a third-party client can be granted. They are Agon's own:
-/// clients ask for them in the authorization request and the user approves
-/// them on the consent screen; the API enforces them per endpoint.
-pub const AGON_SCOPES: [&str; 2] = [SCOPE_MATCHES_READ, SCOPE_MATCHES_WRITE];
-
-/// Paired watches may call only endpoints that opt into live scoring.
-pub const SCOPE_LIVE_SCORING: &str = "live_scoring";
 
 /// Unverified subject for log correlation only. Never use it for authorization.
 pub fn unverified_sub(bearer_token: &str) -> Option<String> {
@@ -360,7 +347,7 @@ impl DeviceTokenSigner {
             aud: Some(self.audience.clone()),
             role: None,
             email: None,
-            device_scope: Some(SCOPE_LIVE_SCORING.to_string()),
+            device_scope: Some(Scope::LiveScoring.as_str().to_string()),
             client_id: None,
             scope: None,
         };
@@ -523,9 +510,11 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
     #[test]
     fn a_client_holds_only_the_agon_scopes_it_was_approved_for() {
         let granted = |scope: Option<ScopeClaim>| {
-            client_claims(scope)
-                .granted_scopes()
-                .map(|v| v.into_iter().map(str::to_string).collect::<Vec<_>>())
+            client_claims(scope).granted_scopes().map(|v| {
+                v.into_iter()
+                    .map(|s| s.as_str().to_string())
+                    .collect::<Vec<_>>()
+            })
         };
         // Space-delimited (RFC 9068) and list (Authorizer) forms both work,
         // and scopes Agon doesn't define grant nothing.
@@ -558,12 +547,12 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
             r#"{"sub":"u","exp":1,"scope":["openid","matches:read"],"client_id":"c"}"#,
         )
         .unwrap();
-        assert_eq!(c.granted_scopes(), Some(vec!["matches:read"]));
+        assert_eq!(c.granted_scopes(), Some(vec![Scope::MatchesRead]));
         let c: JwtClaims = serde_json::from_str(
             r#"{"sub":"u","exp":1,"scope":"openid matches:write","client_id":"c"}"#,
         )
         .unwrap();
-        assert_eq!(c.granted_scopes(), Some(vec!["matches:write"]));
+        assert_eq!(c.granted_scopes(), Some(vec![Scope::MatchesWrite]));
     }
 
     #[tokio::test]

@@ -23,7 +23,7 @@ login, and `require_uid` maps its `sub` to the user's internal id.
 A token issued to a third-party client (a `client_id` that isn't one of
 Agon's own, see `AGON_FIRST_PARTY_CLIENT_IDS`) holds only the Agon scopes the
 user approved for it, taken from the token's `scope` claim (a space-delimited
-string or a list). The scopes are Agon's own (`AGON_SCOPES`); the client asks
+string or a list). The scopes are Agon's own, defined once in `agon_core::scope` (`Scope` and its `ScopeInfo` wording, which the consent page reads through wasm); the client asks
 for them in the authorization request, the user approves them on the consent
 screen, and each endpoint declares which one it needs:
 
@@ -31,6 +31,7 @@ screen, and each endpoint declares which one it needs:
 | --- | --- |
 | `matches:write` | `POST /matches`: the approving user is the creator. |
 | `matches:read` | `GET /matches/{match_id}`: visibility rules are the same as for the user. |
+| `live_scoring` | The live-scoring endpoints, and finishing a match (nothing else about it can be edited). Also the one scope a paired device's token holds. |
 
 Scopes Agon doesn't define (`openid`, `email`, ...) grant nothing, so a client
 approved for none of Agon's can call nothing. Every other endpoint rejects a

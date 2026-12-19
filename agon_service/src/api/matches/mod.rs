@@ -7,7 +7,8 @@ mod update;
 
 use crate::access::{AuthSchema, DeviceTouchCache, require_uid_scoped, require_uid_scoped_any};
 use crate::assets::Assets;
-use crate::auth::{SCOPE_LIVE_SCORING, SCOPE_MATCHES_READ};
+use agon_core::scope::Scope;
+
 use crate::hydrate::{
     batch_team_metas, hydrate_confirmed_pending_score_players, hydrate_match,
     hydrate_sides_from_cache, tournaments_for_matches, viewer_rating_delta,
@@ -130,7 +131,7 @@ impl MatchesApi {
         // Scoped (not just require_uid) so a paired device can list matches
         // to pick which one to score — see docs/garmin-live-scoring.md.
         let caller_uid =
-            require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING).await?;
+            require_uid_scoped(dao, device_touch, &jwt_data, Scope::LiveScoring).await?;
 
         // Match discovery is served by the OpenSearch `matches` index, NOT
         // DynamoDB — it supports arbitrary combinations of text / participant /
@@ -286,7 +287,7 @@ impl MatchesApi {
             dao,
             device_touch,
             &jwt_data,
-            &[SCOPE_LIVE_SCORING, SCOPE_MATCHES_READ],
+            &[Scope::LiveScoring, Scope::MatchesRead],
         )
         .await?;
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {

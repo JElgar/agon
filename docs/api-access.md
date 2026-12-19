@@ -20,17 +20,22 @@ login, and `require_uid` maps its `sub` to the user's internal id.
 
 ## What a client token can do
 
-Supabase stamps tokens issued to a client with a `client_id` claim. The API
-treats any such token as scoped to `SCOPE_MATCHES_API` (`JwtClaims::scope`),
-so it is accepted only by:
+A token issued to a third-party client (a `client_id` that isn't one of
+Agon's own, see `AGON_FIRST_PARTY_CLIENT_IDS`) holds only the Agon scopes the
+user approved for it, taken from the token's `scope` claim (a space-delimited
+string or a list). The scopes are Agon's own (`AGON_SCOPES`); the client asks
+for them in the authorization request, the user approves them on the consent
+screen, and each endpoint declares which one it needs:
 
-- `POST /matches`: the approving user is the creator.
-- `GET /matches/{match_id}`: visibility rules are the same as for the user.
+| Scope | Endpoint |
+| --- | --- |
+| `matches:write` | `POST /matches`: the approving user is the creator. |
+| `matches:read` | `GET /matches/{match_id}`: visibility rules are the same as for the user. |
 
-Every other endpoint rejects it with 403, the same default-closed rule as a
-paired device's token. Supabase's OAuth server only offers the OIDC scopes
-(`openid`, `email`, `profile`, `phone`), so this restriction is fixed by the
-API and not negotiated per client.
+Scopes Agon doesn't define (`openid`, `email`, ...) grant nothing, so a client
+approved for none of Agon's can call nothing. Every other endpoint rejects a
+client token with 403, the same default-closed rule as a paired device's
+token, which holds the single scope `live_scoring`.
 
 ## Supabase setup (once per environment)
 
@@ -47,9 +52,9 @@ In the Supabase dashboard, under Authentication, OAuth Server:
 `POST /mcp`, with tools `create_match` and `get_match`. It is an OAuth
 resource server: an unauthenticated request gets a 401 whose
 `WWW-Authenticate` header points at
-`/.well-known/oauth-protected-resource`, which names the Supabase
-authorization server (`AGON_OAUTH_ISSUER`, or derived from
-`SUPABASE_JWKS_URL`). Each tool runs the REST handler with the caller's own
+`/.well-known/oauth-protected-resource`, which names the authorization server and the Agon
+scopes (`scopes_supported`); the issuer is `AGON_OAUTH_ISSUER`, or derived from
+`SUPABASE_JWKS_URL`. Each tool runs the REST handler with the caller's own
 token, so scope and visibility rules are the same as calling the API.
 
 The `create_match` input schema is generated from the OpenAPI document.

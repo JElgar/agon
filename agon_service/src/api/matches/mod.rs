@@ -5,7 +5,7 @@ mod convert_to_tournament;
 mod create;
 mod update;
 
-use crate::access::{AuthSchema, DeviceTouchCache, require_uid_scoped, require_uid_scoped_any};
+use crate::access::{AuthSchema, DeviceTouchCache, require_uid_scoped};
 use crate::assets::Assets;
 use crate::auth::JwtClaims;
 use crate::hydrate::{
@@ -67,16 +67,10 @@ pub(crate) async fn get_match(
     match_id: String,
 ) -> Result<GetMatchResponse> {
     info!("Getting match {match_id}");
-    // Scoped (not just require_uid) so a paired device can look up
-    // match details for its picker — see docs/garmin-live-scoring.md —
-    // and an OAuth client can read a match it was authorized for.
-    let uid = require_uid_scoped_any(
-        dao,
-        device_touch,
-        &jwt_data,
-        &[Scope::LiveScoring, Scope::MatchesRead],
-    )
-    .await?;
+    // Scoped (not just require_uid): a paired device (which holds
+    // `matches:read` for its picker, see docs/garmin-live-scoring.md) or an
+    // OAuth client can read a match it was authorized for.
+    let uid = require_uid_scoped(dao, device_touch, &jwt_data, Scope::MatchesRead).await?;
     let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
         Some(a) => a,
         None => {

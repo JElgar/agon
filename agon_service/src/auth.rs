@@ -24,7 +24,7 @@ pub struct JwtClaims {
     pub role: Option<String>,
     pub email: Option<String>,
     #[serde(default)]
-    pub device_scope: Option<String>,
+    pub device_scope: Option<ScopeClaim>,
     /// Set by the authorization server on a token it issued to an OAuth
     /// client acting for the user. Unless the client is one of Agon's own
     /// (`AGON_FIRST_PARTY_CLIENT_IDS`), the token is restricted to the Agon
@@ -62,8 +62,18 @@ impl JwtClaims {
     /// from the token's `scope` claim; scopes Agon doesn't define, such as
     /// `openid`, grant nothing, so a client approved for none can call nothing.
     pub fn granted_scopes(&self) -> Option<Vec<Scope>> {
-        if let Some(s) = &self.device_scope {
-            return Some(Scope::parse(s).into_iter().collect());
+        if let Some(device) = &self.device_scope {
+            let mut scopes: Vec<Scope> = device
+                .names()
+                .into_iter()
+                .filter_map(Scope::parse)
+                .collect();
+            // Tokens minted before a device was given `matches:read` hold
+            // `live_scoring` alone; scoring a match includes reading it.
+            if scopes.contains(&Scope::LiveScoring) && !scopes.contains(&Scope::MatchesRead) {
+                scopes.push(Scope::MatchesRead);
+            }
+            return Some(scopes);
         }
         let _ = self.client_id.as_ref()?;
         Some(
@@ -323,7 +333,10 @@ impl DeviceTokenSigner {
             aud: Some(self.audience.clone()),
             role: None,
             email: None,
-            device_scope: Some(Scope::LiveScoring.as_str().to_string()),
+            device_scope: Some(ScopeClaim::List(vec![
+                Scope::LiveScoring.as_str().to_string(),
+                Scope::MatchesRead.as_str().to_string(),
+            ])),
             client_id: None,
             scope: None,
         };

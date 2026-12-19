@@ -1,8 +1,8 @@
 use crate::access::{AuthSchema, DeviceTouchCache, require_uid_scoped};
-use crate::auth::SCOPE_LIVE_SCORING;
 use crate::mapping::dao_internal;
 use crate::models::ErrorMessage;
 use crate::util::now_iso;
+use agon_core::scope::Scope;
 use agon_services_core::dao;
 use poem::Result;
 use poem::web::Data;
@@ -215,7 +215,7 @@ impl MetricsApi {
         input: Json<AppendMetricBatchInput>,
     ) -> Result<AppendMetricBatchResponse> {
         let caller_uid =
-            require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING).await?;
+            require_uid_scoped(dao, device_touch, &jwt_data, Scope::LiveScoring).await?;
 
         let (started_at, samples) = match input.0 {
             AppendMetricBatchInput::HeartRate(b) => (

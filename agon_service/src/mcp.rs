@@ -21,8 +21,9 @@ use serde_json::{Value, json};
 use crate::access::DeviceTouchCache;
 use crate::api::matches::{CreateMatchResponse, GetMatchResponse, create_match, get_match};
 use crate::assets::Assets;
-use crate::auth::{AGON_SCOPES, JwtVerifier};
+use crate::auth::JwtVerifier;
 use crate::models::CreateMatchInput;
+use agon_core::scope::Scope;
 use agon_services_core::dao;
 
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
@@ -88,7 +89,7 @@ fn protected_resource_metadata(req: &Request) -> Response {
     let body = json!({
         "resource": format!("{origin}/mcp"),
         "authorization_servers": oauth_issuer().into_iter().collect::<Vec<_>>(),
-        "scopes_supported": AGON_SCOPES,
+        "scopes_supported": Scope::ALL.map(Scope::as_str),
         "bearer_methods_supported": ["header"],
     });
     PoemJson(body).into_response()

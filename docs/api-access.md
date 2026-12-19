@@ -53,8 +53,8 @@ In the Supabase dashboard, under Authentication, OAuth Server:
 resource server: an unauthenticated request gets a 401 whose
 `WWW-Authenticate` header points at
 `/.well-known/oauth-protected-resource`, which names the authorization server and the Agon
-scopes (`scopes_supported`) (`AGON_OAUTH_ISSUER`, or derived from
-`SUPABASE_JWKS_URL`). Each tool runs the REST handler with the caller's own
+scopes (`scopes_supported`); the issuer is `AGON_OAUTH_ISSUER`, or derived from
+`SUPABASE_JWKS_URL`. Each tool runs the REST handler with the caller's own
 token, so scope and visibility rules are the same as calling the API.
 
 The `create_match` input schema is generated from the OpenAPI document.

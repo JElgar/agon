@@ -87,6 +87,20 @@ export function TennisLiveScoringPage({ match }: { match: Match }) {
     append.mutate({ kind: 'Point', side_id: sideId })
   }
 
+  const serverId = state?.second_serve ? state.server_side_id : undefined
+  const serverIndex = serverId ? ids.indexOf(serverId) : -1
+  const receiverId = serverIndex >= 0 ? ids[1 - serverIndex] : undefined
+
+  const fault = (sideId: string | undefined) => {
+    if (!sideId || decided) return
+    append.mutate({ kind: 'Fault', side_id: sideId })
+  }
+
+  const doubleFault = () => {
+    if (!receiverId || decided) return
+    append.mutate({ kind: 'Point', side_id: receiverId, point_kind: 'double_fault' })
+  }
+
   const pointLabel = (index: number) => {
     const mine = (ids[index] && state?.game_points[ids[index]!]) || 0
     const theirs = (ids[1 - index] && state?.game_points[ids[1 - index]!]) || 0
@@ -175,6 +189,32 @@ export function TennisLiveScoringPage({ match }: { match: Match }) {
               </Button>
             ))}
           </div>
+          {serverIndex >= 0 ? (
+            <div className="flex items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3">
+              <span className="text-sm font-medium">Second serve · {names[serverIndex]}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={append.isPending || !receiverId}
+                onClick={doubleFault}
+              >
+                Double fault
+              </Button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3">
+              {[0, 1].map((index) => (
+                <Button
+                  key={index}
+                  variant="outline"
+                  disabled={append.isPending || !ids[index]}
+                  onClick={() => fault(ids[index])}
+                >
+                  Fault · {names[index]}
+                </Button>
+              ))}
+            </div>
+          )}
           {started && (
             <Button
               variant="ghost"

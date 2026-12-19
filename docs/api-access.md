@@ -31,12 +31,12 @@ screen, and each endpoint declares which one it needs:
 | --- | --- |
 | `matches:write` | `POST /matches`: the approving user is the creator. |
 | `matches:read` | `GET /matches/{match_id}`: visibility rules are the same as for the user. |
-| `live_scoring` | The live-scoring endpoints, and finishing a match (nothing else about it can be edited). Also the one scope a paired device's token holds. |
+| `live_scoring` | The live-scoring endpoints, and finishing a match (nothing else about it can be edited). Also held by a paired device's token. |
 
 Scopes Agon doesn't define (`openid`, `email`, ...) grant nothing, so a client
 approved for none of Agon's can call nothing. Every other endpoint rejects a
 client token with 403, the same default-closed rule as a paired device's
-token, which holds the single scope `live_scoring`.
+token, which holds `live_scoring` and `matches:read` (its match picker reads a match). A device token minted before `matches:read` was added holds `live_scoring` alone and is treated as also holding `matches:read`, so watches don't need to re-pair.
 
 ## Supabase setup (once per environment)
 

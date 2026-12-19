@@ -132,7 +132,7 @@ verifying a device token needed no new code path either — see
 full, undifferentiated account credential — `JwtClaims` carried no
 scope/device marker, so a paired watch could call *any* endpoint the
 account owner could. `JwtClaims` now carries `device_scope` (`None` for
-every real login; `"live_scoring"` for a device token —
+every real login; `"live_scoring"` (or a list also holding `"matches:read"`) for a device token —
 `DeviceTokenSigner::mint`), and `access::check_scope` enforces it:
 `require_uid` (the default nearly every handler already calls) rejects any
 scoped token outright, and only the handful of endpoints a paired watch

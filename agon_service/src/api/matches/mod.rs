@@ -7,7 +7,8 @@ mod update;
 
 use crate::access::{AuthSchema, DeviceTouchCache, require_uid_scoped};
 use crate::assets::Assets;
-use crate::auth::SCOPE_LIVE_SCORING;
+use agon_core::scope::Scope;
+
 use crate::hydrate::{
     batch_team_metas, hydrate_confirmed_pending_score_players, hydrate_match,
     hydrate_sides_from_cache, tournaments_for_matches, viewer_rating_delta,
@@ -130,7 +131,7 @@ impl MatchesApi {
         // Scoped (not just require_uid) so a paired device can list matches
         // to pick which one to score — see docs/garmin-live-scoring.md.
         let caller_uid =
-            require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING).await?;
+            require_uid_scoped(dao, device_touch, &jwt_data, Scope::LiveScoring).await?;
 
         // Match discovery is served by the OpenSearch `matches` index, NOT
         // DynamoDB — it supports arbitrary combinations of text / participant /
@@ -279,9 +280,10 @@ impl MatchesApi {
         Path(match_id): Path<String>,
     ) -> Result<GetMatchResponse> {
         info!("Getting match {match_id}");
-        // Scoped (not just require_uid) so a paired device can look up
-        // match details for its picker — see docs/garmin-live-scoring.md.
-        let uid = require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING).await?;
+        // Scoped (not just require_uid): a paired device (which holds
+        // `matches:read` for its picker, see docs/garmin-live-scoring.md) or
+        // an OAuth client can read a match it was authorized for.
+        let uid = require_uid_scoped(dao, device_touch, &jwt_data, Scope::MatchesRead).await?;
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
             Some(a) => a,
             None => {
@@ -322,11 +324,12 @@ impl MatchesApi {
     async fn create_match(
         &self,
         Data(dao): Data<&dao::Dao>,
+        Data(device_touch): Data<&DeviceTouchCache>,
         Data(assets): Data<&Assets>,
         AuthSchema(jwt_data): AuthSchema,
         input: Json<CreateMatchInput>,
     ) -> Result<CreateMatchResponse> {
-        create::create_match(dao, assets, jwt_data, input.0).await
+        create::create_match(dao, device_touch, assets, jwt_data, input.0).await
     }
 
     /// Ends a match that's in progress as one round of a rotating

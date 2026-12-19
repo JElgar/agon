@@ -1,7 +1,6 @@
 use crate::access::{
     AuthSchema, DeviceTouchCache, check_scope, require_uid, touch_device_last_used,
 };
-use crate::auth::SCOPE_LIVE_SCORING;
 use crate::hydrate::hydrate_user_profiles;
 use crate::mapping::{
     dao_internal, rating_history_point_from_record, rating_placements_from_record,
@@ -13,6 +12,7 @@ use crate::models::{
 };
 use crate::pagination::{opensearch_internal, page_limit};
 use crate::util::{new_id, now_iso};
+use agon_core::scope::Scope;
 use agon_services_core::dao;
 use poem::http::StatusCode;
 use poem::web::Data;
@@ -105,7 +105,7 @@ impl UsersApi {
         // its match picker — see docs/garmin-live-scoring.md), and this is
         // the only endpoint that hands that back for "whoever this token
         // belongs to" rather than needing the id already in hand.
-        check_scope(&jwt_data, Some(SCOPE_LIVE_SCORING))?;
+        check_scope(&jwt_data, Some(Scope::LiveScoring))?;
         info!("Getting current user");
         // Resolve sub -> internal id. A caller who hasn't signed up yet maps to
         // nothing → 404 (the existing contract for /users/me).

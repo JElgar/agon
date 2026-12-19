@@ -62,6 +62,7 @@ export function headlineBySide(score: Score): Record<string, number> {
   if (score.type === 'Football') return { ...score.score }
   if (score.type === 'Netball') return { ...score.score }
   if (score.type === 'Cricket') return {}
+  if (score.type === 'Tennis') return { ...score.sets_won }
   // Sets: a side wins a set at index i if its games exceed every other side's.
   const out: Record<string, number> = {}
   const entries = Object.entries(score.entries)
@@ -88,9 +89,10 @@ export function headlineBySide(score: Score): Record<string, number> {
 
 /** Per-set game scores in side order, e.g. "6–3 · 6–2". Empty for Simple scores. */
 export function setLine(score: Score, sides: MatchSide[]): string[] {
-  if (score.type !== 'Sets') return []
+  const games = score.type === 'Sets' ? score.entries : score.type === 'Tennis' ? score.sets : null
+  if (!games) return []
   const ordered = sides
-    .map((s) => score.entries[s.id])
+    .map((s) => games[s.id])
     .filter((s): s is number[] => Array.isArray(s))
   if (ordered.length < 2) return []
   const setCount = Math.max(...ordered.map((s) => s.length))
@@ -104,7 +106,7 @@ export function setLine(score: Score, sides: MatchSide[]): string[] {
 /** Short label for the headline unit, e.g. "sets" for racket sports, "full time" otherwise.
  *  Unused for a `Cricket` score — see `headlineBySide`. */
 export function headlineLabel(score: Score): string {
-  return score.type === 'Sets' ? 'sets' : 'full time'
+  return score.type === 'Sets' || score.type === 'Tennis' ? 'sets' : 'full time'
 }
 
 /** A racket-sport `Score` — tennis/badminton/squash/table_tennis, whichever

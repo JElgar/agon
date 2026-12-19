@@ -8,6 +8,7 @@ type NewLiveEventInput = components['schemas']['NewLiveEventInput']
 type FootballLiveEvent = components['schemas']['FootballLiveEvent']
 type CricketLiveEvent = components['schemas']['CricketLiveEvent']
 type NetballLiveEvent = components['schemas']['NetballLiveEvent']
+type TennisLiveEvent = components['schemas']['TennisLiveEvent']
 
 /** Drains every page of a match's raw live event log, oldest first. */
 async function drainLiveEvents(matchId: string): Promise<LiveEvent[]> {
@@ -226,6 +227,10 @@ export function useAppendCricketEvent(matchId: string) {
 
 export function useAppendNetballEvent(matchId: string) {
   return useAppendLiveEvent<NetballLiveEvent>(matchId, 'Netball')
+}
+
+export function useAppendTennisEvent(matchId: string) {
+  return useAppendLiveEvent<TennisLiveEvent>(matchId, 'Tennis')
 }
 
 /**

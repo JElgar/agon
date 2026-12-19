@@ -4,6 +4,7 @@ export type MatchFormat = components['schemas']['MatchFormat']
 export type FootballFormat = components['schemas']['FootballFormat']
 export type CricketFormat = components['schemas']['CricketFormat']
 export type NetballFormat = components['schemas']['NetballFormat']
+export type TennisFormat = components['schemas']['TennisFormat']
 
 /**
  * App-side defaults for an unconfigured match — the backend stores `format`
@@ -37,6 +38,16 @@ export const DEFAULT_NETBALL_FORMAT: NetballFormat = {
   quarter_length_minutes: 15,
   two_point_zone: false,
   extra_time: false,
+}
+
+/** Best of three sets, advantage scoring, a 7-point tiebreak at 6-6. */
+export const DEFAULT_TENNIS_FORMAT: TennisFormat = {
+  sets_to_win: 2,
+  games_per_set: 6,
+  no_ad: false,
+  tiebreak_points: 7,
+  final_set_match_tiebreak: false,
+  match_tiebreak_points: 10,
 }
 
 // `Match.format`'s generated type erases the union discriminant (same quirk
@@ -92,4 +103,12 @@ export function netballFormat(format: unknown): NetballFormat {
   const fmt = format as MatchFormat | null | undefined
   if (fmt && fmt.sport === 'Netball') return fmt
   return DEFAULT_NETBALL_FORMAT
+}
+
+/** The tennis format to use — the match's own if set for tennis, else the
+ *  app default. */
+export function tennisFormat(format: unknown): TennisFormat {
+  const fmt = format as MatchFormat | null | undefined
+  if (fmt && fmt.sport === 'Tennis') return fmt
+  return DEFAULT_TENNIS_FORMAT
 }

@@ -18,6 +18,7 @@ use crate::models::RosterPreviewPlayer;
 pub mod cricket;
 pub mod football;
 pub mod netball;
+pub mod tennis;
 
 /// Bounds every API type of a sport shares, so it can sit in the generated
 /// poem-openapi unions and structs.

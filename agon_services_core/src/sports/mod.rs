@@ -29,6 +29,7 @@ pub mod bests;
 pub mod cricket;
 pub mod football;
 pub mod netball;
+pub mod tennis;
 
 /// The sport registry. Calls `$callback!` with every sport, in two groups:
 ///
@@ -52,9 +53,9 @@ macro_rules! for_each_sport {
                 Football { tag: "football", key: football },
                 Cricket { tag: "cricket", key: cricket },
                 Netball { tag: "netball", key: netball },
+                Tennis { tag: "tennis", key: tennis },
             ],
             generic: [
-                Tennis { tag: "tennis", key: tennis, label: "Tennis" },
                 Badminton { tag: "badminton", key: badminton, label: "Badminton" },
                 Squash { tag: "squash", key: squash, label: "Squash" },
                 TableTennis { tag: "table_tennis", key: table_tennis, label: "Table Tennis" },

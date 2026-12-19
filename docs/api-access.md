@@ -81,7 +81,7 @@ tokens keep working; the app has not moved over.
 - MCP and other third-party clients: they register themselves through dynamic
   client registration (`--enable-dynamic-client-registration`), and Authorizer
   shows its own consent screen for them. Their `client_id` is not first party,
-  so the matches-only scope applies. The MCP resource URL is in
+  so only the Agon scopes the user approved apply. The MCP resource URL is in
   `AGON_JWT_AUDIENCE` for clients that request it as `resource`, and
   `AGON_OAUTH_ISSUER` points the protected-resource metadata at Authorizer.
 - Watch: not an Authorizer client. Paired devices keep using Agon's own device

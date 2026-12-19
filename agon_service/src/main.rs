@@ -17,6 +17,7 @@ mod live_score;
 mod mapping;
 mod match_format;
 mod match_rules;
+mod mcp;
 mod media;
 mod membership;
 mod middleware;
@@ -43,7 +44,7 @@ use clap::{Parser, Subcommand};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use poem::listener::TcpListener;
 use poem::middleware::{Cors, Tracing};
-use poem::{EndpointExt, Route, Server, get};
+use poem::{EndpointExt, Route, Server, get, post};
 use poem_openapi::OpenApiService;
 use std::fs::File;
 use std::io::Write;
@@ -115,6 +116,7 @@ async fn main() {
             info!("Starting up server");
 
             let ui = api_service.scalar();
+            let mcp_tools = mcp::McpTools::new(&api_service.spec());
 
             let table = std::env::var("AGON_TABLE_NAME").unwrap_or_else(|_| "agon".to_string());
             let dao = dao::Dao::from_env(table).await;
@@ -207,6 +209,15 @@ async fn main() {
                     "/devices/pairing-codes/:code/qr.png",
                     get(qr::render_pairing_qr),
                 )
+                .at("/mcp", post(mcp::post).get(mcp::get_not_allowed))
+                .at(
+                    "/.well-known/oauth-protected-resource",
+                    get(mcp::well_known),
+                )
+                .at(
+                    "/.well-known/oauth-protected-resource/mcp",
+                    get(mcp::well_known),
+                )
                 .nest("/", api_service)
                 .nest("/docs", ui)
                 .nest("/share", share::routes())
@@ -217,6 +228,7 @@ async fn main() {
                 .data(stats_store)
                 .data(backfill_temporal)
                 .data(verifier)
+                .data(mcp_tools)
                 .data(device_signer)
                 .data(youtube_oauth)
                 .data(youtube_token_cipher)

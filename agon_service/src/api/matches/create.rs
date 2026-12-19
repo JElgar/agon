@@ -25,7 +25,7 @@ use poem_openapi::payload::{Json, PlainText};
 use tracing::info;
 
 #[derive(ApiResponse)]
-pub(super) enum CreateMatchResponse {
+pub(crate) enum CreateMatchResponse {
     #[oai(status = 200)]
     Match(Json<Match>),
 
@@ -33,7 +33,7 @@ pub(super) enum CreateMatchResponse {
     ValidationError(PlainText<String>),
 }
 
-pub(super) async fn create_match(
+pub(crate) async fn create_match(
     dao: &dao::Dao,
     device_touch: &DeviceTouchCache,
     assets: &Assets,

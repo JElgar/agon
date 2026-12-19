@@ -135,6 +135,7 @@ function formatSummary(format: MatchFormat | null): string | undefined {
   if (!format) return undefined
   if (format.sport === 'Football') return `${format.num_halves} × ${format.half_length_minutes} min`
   if (format.sport === 'Cricket') return cricketFormatLabel(format)
+  if (format.sport === 'Tennis') return `Best of ${format.sets_to_win * 2 - 1} sets`
   return `${format.num_quarters} × ${format.quarter_length_minutes} min`
 }
 

@@ -509,7 +509,10 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
             granted(Some(ScopeClaim::Delimited(
                 "openid email matches:read matches:write other".into()
             ))),
-            Some(vec!["matches:read".to_string(), "matches:write".to_string()])
+            Some(vec![
+                "matches:read".to_string(),
+                "matches:write".to_string()
+            ])
         );
         assert_eq!(
             granted(Some(ScopeClaim::List(vec![
@@ -518,7 +521,10 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
             ]))),
             Some(vec!["matches:write".to_string()])
         );
-        assert_eq!(granted(Some(ScopeClaim::Delimited("openid".into()))), Some(vec![]));
+        assert_eq!(
+            granted(Some(ScopeClaim::Delimited("openid".into()))),
+            Some(vec![])
+        );
         assert_eq!(granted(None), Some(vec![]));
     }
 

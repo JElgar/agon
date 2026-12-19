@@ -10,3 +10,4 @@ pub mod football;
 pub mod netball;
 pub mod sport;
 pub mod team_builder;
+pub mod tennis;

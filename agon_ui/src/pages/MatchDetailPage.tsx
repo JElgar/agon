@@ -4,7 +4,6 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   CalendarPlus,
   ChevronLeft,
-  Link2,
   MailOpen,
   MoreHorizontal,
   Navigation,
@@ -56,6 +55,7 @@ import {
   mySideAdminSideId,
   mySideId,
   orderSidesForViewer,
+  shareLink,
   sideDisplayName,
   withInvitationStatus,
 } from '@/lib/members'
@@ -65,7 +65,7 @@ import { MatchFormatCard } from '@/components/agon/MatchFormatCard'
 import { MatchJoinSettingsEditor } from '@/components/agon/MatchJoinSettingsEditor'
 import { MatchOpenJoinEditor } from '@/components/agon/MatchOpenJoinEditor'
 import { JoinRequestsCard } from '@/components/agon/JoinRequestsCard'
-import { MatchJoinLinksDialog } from '@/components/agon/MatchJoinLinksDialog'
+import { ShareMatchSheet } from '@/components/agon/ShareJoinSheet'
 import { TeamJoinBanner } from '@/components/agon/TeamJoinBanner'
 import { JoinLinkBanner } from '@/components/agon/JoinLinkBanner'
 import { OpenJoinAction } from '@/components/agon/OpenJoinAction'
@@ -159,20 +159,7 @@ function footballRulesSummary(match: Match): string {
 
 /** Native share sheet, else copy the link (else show it to copy by hand). */
 async function shareMatch(match: Match) {
-  const url = `${window.location.origin}/matches/${match.id}`
-  if (navigator.share) {
-    try {
-      await navigator.share({ title: match.name, url })
-      return
-    } catch {
-      // Dismissed or failed; fall through to copying.
-    }
-  }
-  try {
-    await navigator.clipboard.writeText(url)
-  } catch {
-    window.prompt('Copy this match link:', url)
-  }
+  await shareLink(`${window.location.origin}/matches/${match.id}`, match.name)
 }
 
 export function MatchDetailPage() {
@@ -244,6 +231,11 @@ function MatchDetail({
   const iAmOwner = isMatchOwner(match, currentUserId)
   const iAmParticipant = isParticipant(match, currentUserId)
   const cancelled = match.status === 'cancelled'
+  // Admins of a match that can still be joined share through the sheet that
+  // picks who can join with the link; everyone else shares the plain page link.
+  const [shareOpen, setShareOpen] = useState(false)
+  const share = () =>
+    canEdit && !cancelled && match.status !== 'completed' ? setShareOpen(true) : shareMatch(match)
   const isLiveSport =
     match.match_type === 'football' || match.match_type === 'cricket' || match.match_type === 'netball'
 
@@ -451,13 +443,6 @@ function MatchDetail({
               <UserPlus className="size-4" /> Invite players
             </Button>
           )}
-          {canEdit && (
-            <MatchJoinLinksDialog match={match}>
-              <Button variant="outline" className="gap-1.5 rounded-full">
-                <Link2 className="size-4" /> Join links
-              </Button>
-            </MatchJoinLinksDialog>
-          )}
         </div>
       )}
       {canInvite && !cancelled && inviting && (
@@ -481,9 +466,10 @@ function MatchDetail({
           currentUserId={currentUserId}
           canEdit={canEdit}
           onBack={onBack}
-          onShare={() => shareMatch(match)}
+          onShare={share}
           onEdit={() => navigate(`/matches/${match.id}/edit`)}
         />
+        <ShareMatchSheet match={match} open={shareOpen} onOpenChange={setShareOpen} />
       </div>
     )
   }
@@ -815,7 +801,7 @@ function MatchDetail({
           <button
             type="button"
             aria-label="Share"
-            onClick={() => shareMatch(match)}
+            onClick={share}
             className="flex size-11 items-center justify-center rounded-full border border-edge bg-card text-foreground hover:bg-muted"
           >
             <Share className="size-[18px]" />
@@ -952,10 +938,11 @@ function MatchDetail({
         primary={primaryAction}
         commentCount={match.social.comment_count}
         onComments={() => setCommentsOpen(true)}
-        onShare={() => shareMatch(match)}
+        onShare={share}
       />
 
       {commentsSheet}
+      <ShareMatchSheet match={match} open={shareOpen} onOpenChange={setShareOpen} />
     </div>
   )
 }

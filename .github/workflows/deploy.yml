@@ -64,7 +64,12 @@ jobs:
       agon-url: https://${{ steps.pulumi-up.outputs.agonDomain }}
 
     steps:
+      # A queued push can predate the previous release's stack commit. Edit
+      # the current branch tip so the later pull doesn't conflict on image
+      # tags. Keep checkout's default revision for manual dispatches.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'push' && github.ref || '' }}
 
       - name: Install pnpm
         uses: pnpm/action-setup@v4

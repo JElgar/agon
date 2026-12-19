@@ -32,7 +32,6 @@ import { TeamPicker } from '@/components/agon/TeamPicker'
 import { CARD, ColourSwatches, FormSection } from '@/components/agon/logmatch/parts'
 import { tournamentEntryAudienceLabel } from '@/lib/tournaments'
 import {
-  TournamentJoinLinks,
   TournamentJoinRequests,
   TournamentWhoCanJoin,
 } from '@/components/agon/TournamentJoinSettings'
@@ -175,7 +174,7 @@ export function TournamentEntriesPage() {
         params: { path: { tournament_id: tournamentId! } },
         body: { entrant_id, seed, guest_name },
       })
-      if (error) throw new Error('Could not add that entry')
+      if (error) throw new Error(typeof error === 'string' && error ? error : 'Could not add that entry')
     },
     onSuccess: invalidate,
   })
@@ -270,7 +269,6 @@ export function TournamentEntriesPage() {
               />
               <FormSection title="Joining">
                 <TournamentWhoCanJoin tournament={tournament} />
-                <TournamentJoinLinks tournament={tournament} />
               </FormSection>
             </>
           )}

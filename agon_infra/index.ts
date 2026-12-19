@@ -2132,3 +2132,212 @@ const temporalIngress = new k8s.networking.v1.Ingress("temporal-ingress", {
 }, { provider: k8sProvider, dependsOn: [ctrl] });
 
 export const agonDomain = fullDomain;
+
+// ── Authorizer (staging only) ────────────────────────────────────────────────
+// https://github.com/authorizerdev/authorizer, the planned replacement for
+// Supabase Auth. It is deployed alongside, nothing points at it yet: the API
+// verifier, client registration and user migration come later.
+//
+// Persistence is DynamoDB. Authorizer creates and updates its own tables
+// (`authorizer_*`, pay-per-request) on startup, so its IAM user is allowed
+// table management on those names only. Its embedded OpenFGA cannot use
+// DynamoDB, hence `--fga-store`. `memory` means permissions tuples are lost
+// on restart; nothing uses them yet, so move to sqlite/postgres before they
+// matter.
+//
+// The `authorizer_` table prefix is fixed by Authorizer, so two stacks in the
+// same AWS account and region would share tables. That is why this is gated to
+// staging until prod gets its own answer.
+if (pulumi.getStack() === "staging") {
+	const authorizerDomain = `auth.${baseDomain}`;
+	const authorizerUrl = `https://${authorizerDomain}`;
+	// 2.5.3-rc.1 is the first release with the DynamoDB session lookup fix
+	// (authorizerdev/authorizer#979).
+	const authorizerImage = config.get("authorizerImage") ?? "quay.io/authorizer/authorizer:2.5.3-rc.1";
+
+	const authorizerAwsUser = new aws.iam.User("authorizer", {
+		name: `authorizer-${pulumi.getStack()}`,
+	});
+
+	const authorizerTableArn = `arn:aws:dynamodb:${awsRegion}:*:table/authorizer_*`;
+	new aws.iam.UserPolicy("authorizer-dynamodb", {
+		user: authorizerAwsUser.name,
+		policy: JSON.stringify({
+			Version: "2012-10-17",
+			Statement: [
+				{
+					Sid: "ManageOwnTables",
+					Effect: "Allow",
+					Action: [
+						"dynamodb:CreateTable",
+						"dynamodb:UpdateTable",
+						"dynamodb:DescribeTable",
+					],
+					Resource: [authorizerTableArn],
+				},
+				{
+					Sid: "TableCrud",
+					Effect: "Allow",
+					Action: [
+						"dynamodb:GetItem",
+						"dynamodb:BatchGetItem",
+						"dynamodb:PutItem",
+						"dynamodb:BatchWriteItem",
+						"dynamodb:UpdateItem",
+						"dynamodb:DeleteItem",
+						"dynamodb:Query",
+						"dynamodb:Scan",
+						"dynamodb:TransactWriteItems",
+						"dynamodb:TransactGetItems",
+						"dynamodb:ConditionCheckItem",
+					],
+					Resource: [authorizerTableArn, `${authorizerTableArn}/index/*`],
+				},
+			],
+		}),
+	});
+
+	const authorizerAccessKey = new aws.iam.AccessKey("authorizer", {
+		user: authorizerAwsUser.name,
+	});
+
+	// Tokens are RS256, signed with a key generated here and kept in Pulumi
+	// state, so the JWKS survives pod restarts.
+	const authorizerJwtKey = new tls.PrivateKey("authorizer-jwt", {
+		algorithm: "RSA",
+		rsaBits: 2048,
+	});
+	const authorizerAdminSecret = new random.RandomPassword("authorizer-admin-secret", {
+		length: 40,
+		special: false,
+	});
+	// Decouples at-rest encryption (TOTP seeds) from the JWT key.
+	const authorizerEncryptionKey = new random.RandomPassword("authorizer-encryption-key", {
+		length: 40,
+		special: false,
+	});
+	const authorizerClientSecret = new random.RandomPassword("authorizer-client-secret", {
+		length: 40,
+		special: false,
+	});
+	const authorizerClientId = new random.RandomUuid("authorizer-client-id");
+
+	const authorizerSecret = new k8s.core.v1.Secret("authorizer-config", {
+		metadata: { name: "authorizer-config", namespace: "default" },
+		type: "Opaque",
+		stringData: {
+			AWS_ACCESS_KEY_ID: authorizerAccessKey.id,
+			AWS_SECRET_ACCESS_KEY: authorizerAccessKey.secret,
+			ADMIN_SECRET: authorizerAdminSecret.result,
+			ENCRYPTION_KEY: authorizerEncryptionKey.result,
+			CLIENT_ID: authorizerClientId.result,
+			CLIENT_SECRET: authorizerClientSecret.result,
+			JWT_PRIVATE_KEY: authorizerJwtKey.privateKeyPem,
+			JWT_PUBLIC_KEY: authorizerJwtKey.publicKeyPem,
+		},
+	}, { provider: k8sProvider });
+
+	const authorizerLabels = { app: "authorizer" };
+	const secretEnv = (name: string) => ({
+		name,
+		valueFrom: { secretKeyRef: { name: "authorizer-config", key: name } },
+	});
+	new k8s.apps.v1.Deployment("authorizer-deployment", {
+		metadata: { name: "authorizer" },
+		spec: {
+			selector: { matchLabels: authorizerLabels },
+			// One replica: the in-memory FGA store is per process.
+			replicas: 1,
+			template: {
+				metadata: { labels: authorizerLabels },
+				spec: {
+					containers: [{
+						name: "authorizer",
+						image: authorizerImage,
+						// Authorizer takes flags only, so secrets come in as env vars
+						// and are expanded into the args by Kubernetes.
+						args: [
+							"--env=production",
+							`--url=${authorizerUrl}`,
+							"--database-type=dynamodb",
+							`--aws-region=${awsRegion}`,
+							"--aws-access-key-id=$(AWS_ACCESS_KEY_ID)",
+							"--aws-secret-access-key=$(AWS_SECRET_ACCESS_KEY)",
+							"--fga-store=memory",
+							"--admin-secret=$(ADMIN_SECRET)",
+							"--encryption-key=$(ENCRYPTION_KEY)",
+							"--client-id=$(CLIENT_ID)",
+							"--client-secret=$(CLIENT_SECRET)",
+							"--jwt-type=RS256",
+							"--jwt-private-key=$(JWT_PRIVATE_KEY)",
+							"--jwt-public-key=$(JWT_PUBLIC_KEY)",
+							"--http-port=8080",
+							// Scraped from other pods, never exposed through the ingress.
+							"--metrics-host=0.0.0.0",
+							// The nginx ingress controller's pod network (k3s default
+							// cluster CIDR), so rate limits and audit logs see real
+							// client IPs.
+							"--trusted-proxies=10.42.0.0/16",
+						],
+						env: [
+							secretEnv("AWS_ACCESS_KEY_ID"),
+							secretEnv("AWS_SECRET_ACCESS_KEY"),
+							secretEnv("ADMIN_SECRET"),
+							secretEnv("ENCRYPTION_KEY"),
+							secretEnv("CLIENT_ID"),
+							secretEnv("CLIENT_SECRET"),
+							secretEnv("JWT_PRIVATE_KEY"),
+							secretEnv("JWT_PUBLIC_KEY"),
+						],
+						ports: [{ containerPort: 8080 }],
+						readinessProbe: {
+							httpGet: { path: "/healthz", port: 8080 },
+							// First start creates the DynamoDB tables.
+							initialDelaySeconds: 10,
+							periodSeconds: 10,
+						},
+						livenessProbe: {
+							httpGet: { path: "/healthz", port: 8080 },
+							initialDelaySeconds: 60,
+							periodSeconds: 30,
+						},
+					}],
+				},
+			},
+		},
+	}, { provider: k8sProvider, dependsOn: [authorizerSecret] });
+
+	const authorizerService = new k8s.core.v1.Service("authorizer-service", {
+		metadata: { name: "authorizer" },
+		spec: {
+			selector: authorizerLabels,
+			ports: [{ port: 8080, targetPort: 8080 }],
+		},
+	}, { provider: k8sProvider });
+
+	new k8s.networking.v1.Ingress("authorizer-ingress", {
+		metadata: {
+			namespace: "default",
+			annotations: {
+				"kubernetes.io/ingress.class": "nginx",
+				"cert-manager.io/cluster-issuer": issuer.metadata.name,
+			},
+		},
+		spec: {
+			tls: [{ hosts: [authorizerDomain], secretName: "authorizer-cert" }],
+			rules: [{
+				host: authorizerDomain,
+				http: {
+					paths: [{
+						path: "/",
+						pathType: "Prefix",
+						backend: { service: { name: authorizerService.metadata.name, port: { number: 8080 } } },
+					}],
+				},
+			}],
+		},
+	}, { provider: k8sProvider, dependsOn: [ctrl] });
+
+	module.exports.authorizerUrl = authorizerUrl;
+	module.exports.authorizerAdminSecret = pulumi.secret(authorizerAdminSecret.result);
+}

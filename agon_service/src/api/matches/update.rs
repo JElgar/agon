@@ -1,6 +1,7 @@
-use crate::access::require_uid;
+use crate::access::{DeviceTouchCache, check_scope, require_uid_scoped};
 use crate::assets::Assets;
 use crate::auth::JwtClaims;
+use crate::auth::SCOPE_LIVE_SCORING;
 use crate::hydrate::{hydrate_match, tournaments_for_matches};
 use crate::mapping::{
     dao_internal, has_roster_identity, is_live_scored_sport, location_to_record,
@@ -51,12 +52,25 @@ pub(super) enum UpdateMatchResponse {
 pub(super) async fn update_match(
     dao: &dao::Dao,
     assets: &Assets,
+    device_touch: &DeviceTouchCache,
     jwt_data: JwtClaims,
     match_id: String,
     input: UpdateMatchInput,
 ) -> Result<UpdateMatchResponse> {
     info!("Updating match {match_id}");
-    let uid = require_uid(dao, &jwt_data).await?;
+    // A paired watch may only finish a match (`status: completed`, scoring
+    // fields at most); it can't edit anything else about it.
+    check_scope(&jwt_data, Some(SCOPE_LIVE_SCORING))?;
+    let device_caller = jwt_data.device_scope.is_some();
+    if device_caller
+        && !(update_match_input_is_scoring_only(&input)
+            && matches!(input.status, Some(crate::models::MatchStatus::Completed)))
+    {
+        return Ok(UpdateMatchResponse::Forbidden(PlainText(
+            "a paired device can only finish a match".into(),
+        )));
+    }
+    let uid = require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING).await?;
 
     // Load the current state (404 if missing).
     let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
@@ -535,7 +549,24 @@ pub(super) async fn update_match(
             )));
         }
     }
-    let effective_score = input.score.as_ref();
+    // A watch finishing a live-scored match has no score of its own to
+    // send, so it gets the one the live detail adds up to. Any other caller
+    // still has to supply one.
+    let device_derived_score = if device_caller && input.score.is_none() {
+        match dao
+            .get_match_score(&match_id, &agg.match_.match_type)
+            .await
+            .map_err(dao_internal)?
+        {
+            Some(record) if is_live_scored_sport(&agg.match_.match_type) => {
+                Some(match_score_from_record(&record))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let effective_score = input.score.as_ref().or(device_derived_score.as_ref());
 
     // A match can't land on `completed` with no score at all — supplied,
     // or already recorded from an earlier submission (this PATCH might

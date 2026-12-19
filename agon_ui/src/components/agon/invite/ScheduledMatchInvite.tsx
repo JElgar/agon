@@ -44,10 +44,10 @@ import { InvitationResponseDialog } from '@/components/agon/InvitationResponseDi
 import { LeaveMatchDialog } from '@/components/agon/invite/LeaveMatchDialog'
 import { WaitlistSection } from '@/components/agon/WaitlistSection'
 import { MatchJoinSettingsEditor } from '@/components/agon/MatchJoinSettingsEditor'
+import { ConvertScheduledMatch } from '@/components/agon/ConvertScheduledMatch'
 import { useJoinMatch } from '@/hooks/useJoinMatch'
 import { MatchRosterEditor } from '@/components/agon/MatchRosterEditor'
 import { InvitePlayers } from '@/components/agon/InvitePlayers'
-import { MatchJoinLinksDialog } from '@/components/agon/MatchJoinLinksDialog'
 import { MatchComments } from '@/components/agon/MatchComments'
 import { useSetMatchPlayerRole } from '@/hooks/useSetMatchPlayerRole'
 import {
@@ -516,6 +516,9 @@ export function ScheduledMatchInvite({
               <WaitlistSection match={match} currentUserId={currentUserId} canManage={canEdit} />
 
               {canEdit && <MatchJoinSettingsEditor match={match} canManage={canEdit} />}
+              {canEdit && !match.series_id && !match.tournament && (
+                <ConvertScheduledMatch match={match} />
+              )}
 
               {/* Below the fold on mobile; on desktop this moves into the
                   action card's column instead (right-hand `xl:flex` below). */}
@@ -549,11 +552,6 @@ export function ScheduledMatchInvite({
                       <UserPlus className="size-4" /> Invite players
                     </Button>
                   )}
-                  <MatchJoinLinksDialog match={match}>
-                    <Button variant="outline" className="gap-1.5 rounded-full">
-                      <Link2 className="size-4" /> Join links
-                    </Button>
-                  </MatchJoinLinksDialog>
                 </div>
               )}
               {canEdit && editingRoster && (

@@ -5,6 +5,8 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::sport::{Sport, two_side_winner};
+
 /// A football match's result: the goal tally, plus optional richer detail.
 /// Every optional field is populated (`Some`, even if empty) once live
 /// scoring starts — only a bare manual entry leaves them `None`.
@@ -15,9 +17,11 @@ use serde::{Deserialize, Serialize};
 /// flattened fields instead of erroring if the flattened type's registered
 /// name collides with the containing struct's.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
 #[cfg_attr(feature = "openapi", oai(rename = "FootballScoreFields"))]
-pub struct Score {
+pub struct FootballScore {
     /// Goal tally, keyed by side id — exactly one entry per side, so a map
     /// rather than the `Vec<{side_id, ...}>` shape used where order or
     /// repeats matter (e.g. `goals`).
@@ -25,28 +29,38 @@ pub struct Score {
     /// Every goal scored (normal + extra time; penalty-shootout kicks are
     /// tracked separately and never appear here), if there's a goal-by-goal
     /// breakdown to hand over.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub goals: Option<Vec<GoalEvent>>,
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub cards: Option<Vec<CardEvent>>,
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub substitutions: Option<Vec<SubstitutionEvent>>,
     /// The most recent period marker seen, if any. `None` for a result with
     /// no live detail behind it.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub period: Option<Period>,
     /// When each period marker was recorded, keyed by kind — one entry per
     /// [`Period`] variant seen so far (a marker recorded twice overwrites,
     /// it doesn't append). Historical facts, not "current state" — nothing
     /// here goes blank once the match is over.
+    #[cfg_attr(
+        feature = "wasm",
+        tsify(optional, type = "Partial<Record<Period, string>>")
+    )]
     pub period_times: Option<HashMap<Period, DateTime<Utc>>>,
     /// Every penalty-shootout kick recorded, in order taken. Separate from
     /// `goals`/`score` — a shootout kick never counts as a match goal, only
     /// towards `penalty_shootout_score`.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub penalty_shootout: Option<Vec<PenaltyShootoutKick>>,
     /// Running shootout tally (kicks scored, not kicks taken) per side,
     /// derived from `penalty_shootout` the same way `score` is derived from
     /// `goals`. Keyed by side id, same reasoning as `score`.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub penalty_shootout_score: Option<HashMap<String, u32>>,
 }
 
-impl Score {
+impl FootballScore {
     pub fn new() -> Self {
         Self {
             score: HashMap::new(),
@@ -61,20 +75,24 @@ impl Score {
     }
 }
 
-impl Default for Score {
+impl Default for FootballScore {
     fn default() -> Self {
         Self::new()
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
 #[cfg_attr(feature = "openapi", oai(rename = "FootballGoalEvent"))]
 pub struct GoalEvent {
     /// The side this goal counts for.
     pub side_id: String,
     /// `None` for an own goal with no recorded scorer.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub scorer_player_id: Option<String>,
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub assist_player_id: Option<String>,
     pub own_goal: bool,
     pub penalty: bool,
@@ -82,16 +100,21 @@ pub struct GoalEvent {
     /// historical result (no live clock to timestamp against). A
     /// live-scored goal leaves this unset; `occurred_at` is its source of
     /// truth instead.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub minute: Option<u32>,
     /// When this actually happened, wall-clock — always overwritten by the
     /// server from the live event envelope's own `occurred_at` for anything
     /// recorded through live scoring (see [`apply_event`]), ignoring
     /// whatever a client sends here. `None` for a manually logged
     /// historical result, same as `minute` above.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub occurred_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Enum))]
 #[cfg_attr(
@@ -104,6 +127,8 @@ pub enum CardColor {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
 #[cfg_attr(feature = "openapi", oai(rename = "FootballCardEvent"))]
 pub struct CardEvent {
@@ -111,12 +136,17 @@ pub struct CardEvent {
     pub player_id: String,
     pub color: CardColor,
     /// Same convention as [`GoalEvent::minute`] — manual entry only.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub minute: Option<u32>,
     /// Same convention as [`GoalEvent::occurred_at`].
+    #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub occurred_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
 #[cfg_attr(feature = "openapi", oai(rename = "FootballSubstitutionEvent"))]
 pub struct SubstitutionEvent {
@@ -124,13 +154,18 @@ pub struct SubstitutionEvent {
     pub player_in_id: String,
     pub player_out_id: String,
     /// Same convention as [`GoalEvent::minute`] — manual entry only.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub minute: Option<u32>,
     /// Same convention as [`GoalEvent::occurred_at`].
+    #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
     pub occurred_at: Option<DateTime<Utc>>,
 }
 
 /// One kick in a penalty shootout.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
 #[cfg_attr(feature = "openapi", oai(rename = "FootballPenaltyShootoutKick"))]
 pub struct PenaltyShootoutKick {
@@ -140,6 +175,8 @@ pub struct PenaltyShootoutKick {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Enum))]
 #[cfg_attr(
@@ -208,6 +245,8 @@ impl std::str::FromStr for Period {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
 #[cfg_attr(feature = "openapi", oai(rename = "FootballPeriodEvent"))]
 pub struct PeriodEvent {
@@ -218,11 +257,14 @@ pub struct PeriodEvent {
 /// handled by directly deleting or amending the stored event, not a variant
 /// here.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Union))]
 #[cfg_attr(
     feature = "openapi",
     oai(rename = "FootballLiveEvent", one_of, discriminator_name = "kind")
 )]
+#[serde(tag = "kind")]
 pub enum LiveEvent {
     Goal(GoalEvent),
     Card(CardEvent),
@@ -232,6 +274,8 @@ pub enum LiveEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
 #[cfg_attr(feature = "openapi", oai(rename = "FootballFormat"))]
 pub struct Format {
@@ -242,100 +286,85 @@ pub struct Format {
     /// Whether extra time is played if the match is level after normal time.
     pub extra_time: bool,
     /// Minutes per extra-time half, if `extra_time` is set.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
     pub extra_time_half_length_minutes: Option<u32>,
     /// Whether a penalty shootout follows if still level.
     pub penalties: bool,
 }
 
-/// Folds one live event into `score`. `occurred_at` is the recording
-/// device's clock — the authoritative time for the event, regardless of
-/// whatever (if anything) the event payload itself carries.
-///
-/// Every optional field is populated (`Some`, even if empty) once live
-/// scoring starts — only a bare manual entry leaves them `None` — so this
-/// always writes into an existing `Some`.
-pub fn apply_event(
-    score: &mut Score,
-    occurred_at: DateTime<Utc>,
-    event: &LiveEvent,
-    _format: Option<&Format>,
-) {
-    match event {
-        LiveEvent::Goal(g) => {
-            *score.score.entry(g.side_id.clone()).or_insert(0) += 1;
-            let mut g = g.clone();
-            g.occurred_at = Some(occurred_at);
-            score.goals.get_or_insert_with(Vec::new).push(g);
-        }
-        LiveEvent::Card(c) => {
-            let mut c = c.clone();
-            c.occurred_at = Some(occurred_at);
-            score.cards.get_or_insert_with(Vec::new).push(c);
-        }
-        LiveEvent::Substitution(sub) => {
-            let mut sub = sub.clone();
-            sub.occurred_at = Some(occurred_at);
-            score.substitutions.get_or_insert_with(Vec::new).push(sub);
-        }
-        LiveEvent::Period(p) => {
-            score
-                .period_times
-                .get_or_insert_with(HashMap::new)
-                .insert(p.period, occurred_at);
-            score.period = Some(p.period);
-        }
-        LiveEvent::PenaltyShootoutKick(k) => {
-            if k.scored {
-                *score
-                    .penalty_shootout_score
-                    .get_or_insert_with(HashMap::new)
-                    .entry(k.side_id.clone())
-                    .or_insert(0) += 1;
+/// Football's [`Sport`] implementation.
+pub struct Football;
+
+impl Sport for Football {
+    type Score = FootballScore;
+    type Format = Format;
+    type LiveEvent = LiveEvent;
+
+    fn new_score() -> FootballScore {
+        FootballScore::new()
+    }
+
+    /// Every optional field is populated (`Some`, even if empty) once live
+    /// scoring starts — only a bare manual entry leaves them `None` — so
+    /// this always writes into an existing `Some`.
+    fn apply_event(
+        score: &mut FootballScore,
+        occurred_at: DateTime<Utc>,
+        event: &LiveEvent,
+        _format: Option<&Format>,
+    ) {
+        match event {
+            LiveEvent::Goal(g) => {
+                *score.score.entry(g.side_id.clone()).or_insert(0) += 1;
+                let mut g = g.clone();
+                g.occurred_at = Some(occurred_at);
+                score.goals.get_or_insert_with(Vec::new).push(g);
             }
-            score
-                .penalty_shootout
-                .get_or_insert_with(Vec::new)
-                .push(k.clone());
+            LiveEvent::Card(c) => {
+                let mut c = c.clone();
+                c.occurred_at = Some(occurred_at);
+                score.cards.get_or_insert_with(Vec::new).push(c);
+            }
+            LiveEvent::Substitution(sub) => {
+                let mut sub = sub.clone();
+                sub.occurred_at = Some(occurred_at);
+                score.substitutions.get_or_insert_with(Vec::new).push(sub);
+            }
+            LiveEvent::Period(p) => {
+                score
+                    .period_times
+                    .get_or_insert_with(HashMap::new)
+                    .insert(p.period, occurred_at);
+                score.period = Some(p.period);
+            }
+            LiveEvent::PenaltyShootoutKick(k) => {
+                if k.scored {
+                    *score
+                        .penalty_shootout_score
+                        .get_or_insert_with(HashMap::new)
+                        .entry(k.side_id.clone())
+                        .or_insert(0) += 1;
+                }
+                score
+                    .penalty_shootout
+                    .get_or_insert_with(Vec::new)
+                    .push(k.clone());
+            }
         }
     }
-}
 
-/// Folds a whole ordered event log into a score. Appends use
-/// [`apply_event`] directly, so both paths share one fold.
-pub fn from_events(events: &[(DateTime<Utc>, LiveEvent)], format: Option<&Format>) -> Score {
-    let mut score = Score::new();
-    for (occurred_at, event) in events {
-        apply_event(&mut score, *occurred_at, event, format);
-    }
-    score
-}
-
-/// The winning side, when the score decides one. `side_ids` is the match's
-/// own two sides, since a side with nothing scored may be absent from the
-/// score. Level on goals falls back to the penalty-shootout tally.
-pub fn winner(score: &Score, side_ids: &[String]) -> Option<String> {
-    two_side_winner(side_ids, |sid| *score.score.get(sid).unwrap_or(&0) as i64).or_else(|| {
-        two_side_winner(side_ids, |sid| {
-            score
-                .penalty_shootout_score
-                .as_ref()
-                .and_then(|pss| pss.get(sid))
-                .copied()
-                .unwrap_or(0) as i64
+    /// Level on goals falls back to the penalty-shootout tally.
+    fn winner(score: &FootballScore, side_ids: &[String]) -> Option<String> {
+        two_side_winner(side_ids, |sid| *score.score.get(sid).unwrap_or(&0) as i64).or_else(|| {
+            two_side_winner(side_ids, |sid| {
+                score
+                    .penalty_shootout_score
+                    .as_ref()
+                    .and_then(|pss| pss.get(sid))
+                    .copied()
+                    .unwrap_or(0) as i64
+            })
         })
-    })
-}
-
-fn two_side_winner(side_ids: &[String], score_for: impl Fn(&str) -> i64) -> Option<String> {
-    let [a_id, b_id] = side_ids else { return None };
-    let a = score_for(a_id);
-    let b = score_for(b_id);
-    if a == b {
-        None
-    } else if a > b {
-        Some(a_id.clone())
-    } else {
-        Some(b_id.clone())
     }
 }
 
@@ -404,7 +433,7 @@ mod tests {
             ),
         ];
 
-        let score = from_events(&events, None);
+        let score = Football::from_events(&events, None);
 
         assert_eq!(score.score.len(), 1);
         assert_eq!(score.score.get("riverside"), Some(&2));
@@ -446,7 +475,7 @@ mod tests {
             ),
         ];
 
-        let score = from_events(&events, None);
+        let score = Football::from_events(&events, None);
         let period_times = score.period_times.as_ref().unwrap();
 
         assert_eq!(period_times.get(&Period::KickOff), Some(&ts(0)));
@@ -491,7 +520,7 @@ mod tests {
             ),
         ];
 
-        let score = from_events(&events, None);
+        let score = Football::from_events(&events, None);
         let period_times = score.period_times.as_ref().unwrap();
 
         assert_eq!(period_times.get(&Period::ExtraTimeKickOff), Some(&ts(90)));
@@ -536,7 +565,7 @@ mod tests {
             ),
         ];
 
-        let score = from_events(&events, None);
+        let score = Football::from_events(&events, None);
 
         assert_eq!(score.goals.as_ref().unwrap()[0].occurred_at, Some(ts(0)));
         assert_eq!(score.cards.as_ref().unwrap()[0].occurred_at, Some(ts(1)));
@@ -568,7 +597,7 @@ mod tests {
             ),
         ];
 
-        let score = from_events(&events, None);
+        let score = Football::from_events(&events, None);
         let shootout_score = score.penalty_shootout_score.as_ref().unwrap();
 
         assert_eq!(score.penalty_shootout.as_ref().unwrap().len(), 3);
@@ -620,9 +649,12 @@ mod tests {
             ),
         ];
 
-        let score = from_events(&events, None);
+        let score = Football::from_events(&events, None);
 
-        assert_eq!(winner(&score, &side_ids), Some("riverside".to_string()));
+        assert_eq!(
+            Football::winner(&score, &side_ids),
+            Some("riverside".to_string())
+        );
     }
 
     #[test]
@@ -648,11 +680,11 @@ mod tests {
             ),
         ];
 
-        let full = from_events(&events, None);
+        let full = Football::from_events(&events, None);
 
-        let mut incremental = Score::new();
+        let mut incremental = FootballScore::new();
         for (occurred_at, event) in &events {
-            apply_event(&mut incremental, *occurred_at, event, None);
+            Football::apply_event(&mut incremental, *occurred_at, event, None);
         }
 
         assert_eq!(incremental, full);

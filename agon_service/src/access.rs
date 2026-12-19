@@ -128,7 +128,7 @@ pub(crate) async fn require_uid(dao: &dao::Dao, jwt: &JwtClaims) -> Result<Strin
 #[cfg(test)]
 mod scope_tests {
     use super::*;
-    use crate::auth::{ScopeClaim, SCOPE_LIVE_SCORING, SCOPE_MATCHES_READ, SCOPE_MATCHES_WRITE};
+    use crate::auth::{SCOPE_LIVE_SCORING, SCOPE_MATCHES_READ, SCOPE_MATCHES_WRITE, ScopeClaim};
 
     fn claims(device_scope: Option<&str>) -> JwtClaims {
         JwtClaims {

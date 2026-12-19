@@ -7,9 +7,9 @@ use chrono::{DateTime, Utc};
 use poem_openapi::Object;
 
 use agon_services_core::sports::tennis::{
-    Tennis, TennisBestsRecord, TennisFormatRecord, TennisLiveEventRecord, TennisMatchStatsRecord,
-    TennisPointEventRecord, TennisPointKindRecord, TennisScoreRecord, TennisSideResultRecord,
-    TennisStatsRecord,
+    Tennis, TennisBestsRecord, TennisFaultEventRecord, TennisFormatRecord, TennisLiveEventRecord,
+    TennisMatchStatsRecord, TennisPointEventRecord, TennisPointKindRecord, TennisScoreRecord,
+    TennisSideResultRecord, TennisStatsRecord,
 };
 
 use crate::mapping::{generic_stats_from_record, parse_ts_opt};
@@ -18,7 +18,9 @@ use crate::sports::Sport;
 use agon_core::sport::Sport as CoreSport;
 use agon_core::tennis as scoring;
 
-pub use agon_core::tennis::{TennisFormat, TennisLiveEvent, TennisPointEvent, TennisPointKind};
+pub use agon_core::tennis::{
+    TennisFaultEvent, TennisFormat, TennisLiveEvent, TennisPointEvent, TennisPointKind,
+};
 
 impl Sport for Tennis {
     type Score = TennisScore;
@@ -96,6 +98,11 @@ impl Sport for Tennis {
                 tiebreak: s.tiebreak,
                 points_won: by_side(&s.points_won)?,
                 points,
+                second_serve: s.second_serve,
+                server_side_id: match &s.server_side_id {
+                    Some(id) => Some(map(id)?),
+                    None => None,
+                },
                 winner_side_id: match &s.winner_side_id {
                     Some(id) => Some(map(id)?),
                     None => None,
@@ -120,6 +127,8 @@ impl Sport for Tennis {
             tiebreak: s.tiebreak,
             points_won: s.points_won.clone(),
             points: s.points.iter().map(point_to_record).collect(),
+            second_serve: s.second_serve,
+            server_side_id: s.server_side_id.clone(),
             winner_side_id: s.winner_side_id.clone(),
         }
     }
@@ -133,6 +142,8 @@ impl Sport for Tennis {
                 tiebreak: rec.tiebreak,
                 points_won: rec.points_won.clone(),
                 points: rec.points.iter().map(point_from_record).collect(),
+                second_serve: rec.second_serve,
+                server_side_id: rec.server_side_id.clone(),
                 winner_side_id: rec.winner_side_id.clone(),
             },
             // Not stored — `crate::hydrate::hydrate_score_players` fills this afterward.
@@ -165,12 +176,24 @@ impl Sport for Tennis {
     fn live_event_to_record(event: &TennisLiveEvent) -> TennisLiveEventRecord {
         match event {
             TennisLiveEvent::Point(p) => TennisLiveEventRecord::Point(point_to_record(p)),
+            TennisLiveEvent::Fault(f) => TennisLiveEventRecord::Fault(TennisFaultEventRecord {
+                side_id: f.side_id.clone(),
+                player_id: f.player_id.clone(),
+                occurred_at: f
+                    .occurred_at
+                    .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+            }),
         }
     }
 
     fn live_event_from_record(rec: &TennisLiveEventRecord) -> TennisLiveEvent {
         match rec {
             TennisLiveEventRecord::Point(p) => TennisLiveEvent::Point(point_from_record(p)),
+            TennisLiveEventRecord::Fault(f) => TennisLiveEvent::Fault(TennisFaultEvent {
+                side_id: f.side_id.clone(),
+                player_id: f.player_id.clone(),
+                occurred_at: parse_ts_opt(&f.occurred_at),
+            }),
         }
     }
 
@@ -335,6 +358,27 @@ mod tests {
         let back = Tennis::score_from_record(&record);
         assert_eq!(back.inner, score.inner);
         assert_eq!(Tennis::score_to_record(&back), record);
+    }
+
+    #[test]
+    fn a_fault_round_trips_and_leaves_the_score_on_a_second_serve() {
+        let at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+        let event = TennisLiveEvent::Fault(TennisFaultEvent {
+            side_id: "a".into(),
+            player_id: Some("p1".into()),
+            occurred_at: None,
+        });
+        let record = Tennis::live_event_to_record(&event);
+        assert_eq!(serde_json::to_value(&record).unwrap()["kind"], "fault");
+        assert_eq!(Tennis::live_event_from_record(&record), event);
+
+        let score = Tennis::from_events(&[(at, event)], None);
+        let back = Tennis::score_from_record(&Tennis::score_to_record(&score));
+        assert!(back.second_serve);
+        assert_eq!(back.server_side_id.as_deref(), Some("a"));
+        let sides = HashMap::from([("a".to_string(), "s1".to_string())]);
+        let resolved = Tennis::resolve_ids(&score, &sides, &HashMap::new()).unwrap();
+        assert_eq!(resolved.server_side_id.as_deref(), Some("s1"));
     }
 
     #[test]

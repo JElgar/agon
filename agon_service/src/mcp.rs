@@ -271,6 +271,54 @@ pub fn authorization_server_metadata(req: &Request) -> Response {
         .finish()
 }
 
+/// `POST /oauth/register` on the authorization server's host: dynamic client
+/// registration with confidential-client requests turned into public ones.
+///
+/// Some MCP clients (Claude) ask for `client_secret_post` when they register.
+/// Authorizer only registers public clients dynamically, so it refuses those.
+/// A server may answer with different metadata than was requested (RFC 7591
+/// section 3.2.1), so this asks for `none` instead and relays Authorizer's
+/// answer, which names the method actually registered. The client then uses
+/// PKCE without a secret. Everything else is passed through untouched.
+#[handler]
+pub async fn register_client(req: &Request, body: poem::Body) -> Response {
+    let Ok(upstream) = std::env::var("AGON_AUTHORIZER_INTERNAL_URL") else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(mut metadata) = body.into_json::<Value>().await else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    if let Some(method) = metadata
+        .get("token_endpoint_auth_method")
+        .and_then(Value::as_str)
+        && method.starts_with("client_secret")
+    {
+        metadata["token_endpoint_auth_method"] = json!("none");
+    }
+
+    let mut forward = reqwest::Client::new()
+        .post(format!("{}/oauth/register", upstream.trim_end_matches('/')))
+        .json(&metadata);
+    // Authorizer rate-limits and logs by client address.
+    for name in ["x-forwarded-for", "x-forwarded-proto", "x-real-ip"] {
+        if let Some(value) = req.headers().get(name) {
+            forward = forward.header(name, value.as_bytes());
+        }
+    }
+    let Ok(answer) = forward.send().await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    let status = StatusCode::from_u16(answer.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let Ok(bytes) = answer.bytes().await else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(bytes)
+}
+
 fn unauthorized(req: &Request) -> Response {
     let metadata = format!(
         "{}/.well-known/oauth-protected-resource",

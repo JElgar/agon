@@ -1841,6 +1841,9 @@ new k8s.apps.v1.Deployment("agon-deployment", {
 								{ name: "AGON_JWT_AUDIENCE", value: ["authenticated", authorizerWebClientId, mcpResourceUrl].join(",") },
 								{ name: "AGON_FIRST_PARTY_CLIENT_IDS", value: authorizerWebClientId },
 								{ name: "AGON_OAUTH_ISSUER", value: authorizerUrl },
+								// Where the API reaches Authorizer for the client
+								// registration it relays (see `/oauth/register`).
+								{ name: "AGON_AUTHORIZER_INTERNAL_URL", value: "http://authorizer.default.svc.cluster.local:8080" },
 							] : []),
 						]
 					},
@@ -2415,6 +2418,33 @@ if (authorizerEnabled) {
 						path: "/",
 						pathType: "Prefix",
 						backend: { service: { name: authorizerService.metadata.name, port: { number: 8080 } } },
+					}],
+				},
+			}],
+		},
+	}, { provider: k8sProvider, dependsOn: [ctrl] });
+
+	// Dynamic client registration goes to the API first, which turns a request
+	// for a confidential client into a public one (Authorizer refuses those) and
+	// relays the rest to Authorizer. Everything else on this host is Authorizer.
+	new k8s.networking.v1.Ingress("authorizer-register-ingress", {
+		metadata: {
+			namespace: "default",
+			annotations: {
+				"kubernetes.io/ingress.class": "nginx",
+				// Shares `authorizer-cert` with `authorizer-ingress`, which carries
+				// the cert-manager annotation.
+			},
+		},
+		spec: {
+			tls: [{ hosts: [authorizerDomain], secretName: "authorizer-cert" }],
+			rules: [{
+				host: authorizerDomain,
+				http: {
+					paths: [{
+						path: "/oauth/register",
+						pathType: "Exact",
+						backend: { service: { name: service.metadata.name, port: { number: 7000 } } },
 					}],
 				},
 			}],

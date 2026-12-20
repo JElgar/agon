@@ -34,7 +34,7 @@ on:
         description: 'iOS app, shared mobile inputs or the iOS workflow changed'
         value: ${{ jobs.changes.outputs.ios }}
       tests:
-        description: 'agon_tests, or anything the generated OpenAPI client is built from, changed'
+        description: 'agon_tests, or anything the shared Rust client is built from, changed'
         value: ${{ jobs.changes.outputs.tests }}
 
 jobs:

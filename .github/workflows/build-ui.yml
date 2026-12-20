@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      # agon_core compiled to wasm for the browser (the auto team builder).
+      # Compile the shared API client and core for the browser.
       # The CLI's version must equal agon_core_wasm's pinned `wasm-bindgen`.
       - run: rustup target add wasm32-unknown-unknown
       - uses: taiki-e/install-action@v2
@@ -31,6 +31,7 @@ jobs:
       - run: npm install
       - run: npm run generate
       - run: npm run build:wasm
+      - run: node scripts/test-api-wasm.mjs
       - run: npm run build
       # Shared with docker-ui.yml's publish job so it doesn't have to redo
       # `./.github/actions/setup` (a full Rust workspace build, just to

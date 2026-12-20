@@ -44,7 +44,7 @@ use clap::{Parser, Subcommand};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use poem::listener::TcpListener;
 use poem::middleware::{Cors, Tracing};
-use poem::{EndpointExt, Route, Server, get, post};
+use poem::{EndpointExt, Route, RouteMethod, Server, get};
 use poem_openapi::OpenApiService;
 use std::fs::File;
 use std::io::Write;
@@ -218,8 +218,13 @@ async fn main() {
                 )
                 .at(
                     "/mcp",
-                    post(mcp::McpEndpoint::new(mcp_service, verifier.clone()))
-                        .get(mcp::get_not_allowed),
+                    RouteMethod::new()
+                        .post(mcp::McpEndpoint::new(mcp_service.clone(), verifier.clone()))
+                        .get(mcp::McpEndpoint::new(mcp_service, verifier.clone())),
+                )
+                .at(
+                    "/oauth/register",
+                    RouteMethod::new().post(mcp::register_client),
                 )
                 .at(
                     "/.well-known/oauth-protected-resource",
@@ -228,6 +233,22 @@ async fn main() {
                 .at(
                     "/.well-known/oauth-protected-resource/mcp",
                     get(mcp::well_known),
+                )
+                .at(
+                    "/.well-known/oauth-authorization-server",
+                    get(mcp::authorization_server_metadata),
+                )
+                .at(
+                    "/.well-known/oauth-authorization-server/mcp",
+                    get(mcp::authorization_server_metadata),
+                )
+                .at(
+                    "/.well-known/openid-configuration",
+                    get(mcp::authorization_server_metadata),
+                )
+                .at(
+                    "/.well-known/openid-configuration/mcp",
+                    get(mcp::authorization_server_metadata),
                 )
                 .nest("/", api_service)
                 .nest("/docs", ui)

@@ -1841,6 +1841,9 @@ new k8s.apps.v1.Deployment("agon-deployment", {
 								{ name: "AGON_JWT_AUDIENCE", value: ["authenticated", authorizerWebClientId, mcpResourceUrl].join(",") },
 								{ name: "AGON_FIRST_PARTY_CLIENT_IDS", value: authorizerWebClientId },
 								{ name: "AGON_OAUTH_ISSUER", value: authorizerUrl },
+								// Where the API reaches Authorizer for the client
+								// registration it relays (see `/oauth/register`).
+								{ name: "AGON_AUTHORIZER_INTERNAL_URL", value: "http://authorizer.default.svc.cluster.local:8080" },
 							] : []),
 						]
 					},
@@ -2131,7 +2134,7 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 	},
 }, { provider: k8sProvider, dependsOn: [ctrl] });
 
-// The MCP server and its OAuth protected-resource metadata are served from the
+// The MCP server and its OAuth discovery documents are served from the
 // host root (not under /api), so clients find them at the URL the metadata
 // advertises. No rewrite: the service routes these paths as they are.
 new k8s.networking.v1.Ingress("agon-mcp-ingress", {
@@ -2150,7 +2153,12 @@ new k8s.networking.v1.Ingress("agon-mcp-ingress", {
 		rules: [{
 			host: fullDomain,
 			http: {
-				paths: ["/mcp", "/.well-known/oauth-protected-resource"].map((path) => ({
+				paths: [
+					"/mcp",
+					"/.well-known/oauth-protected-resource",
+					"/.well-known/oauth-authorization-server",
+					"/.well-known/openid-configuration",
+				].map((path) => ({
 					path,
 					pathType: "Prefix",
 					backend: {
@@ -2358,6 +2366,10 @@ if (authorizerEnabled) {
 							// public, self-asserted clients, so Authorizer always shows
 							// a consent screen for them.
 							"--enable-dynamic-client-registration",
+							// Agon has no second-factor screens. With MFA on (the default)
+							// a login answers "Proceed to mfa setup" instead of issuing
+							// tokens, which the web app's own form can't complete.
+							"--disable-mfa",
 							"--jwt-type=RS256",
 							"--jwt-private-key=$(JWT_PRIVATE_KEY)",
 							"--jwt-public-key=$(JWT_PUBLIC_KEY)",
@@ -2436,6 +2448,33 @@ if (authorizerEnabled) {
 						path: "/",
 						pathType: "Prefix",
 						backend: { service: { name: authorizerService.metadata.name, port: { number: 8080 } } },
+					}],
+				},
+			}],
+		},
+	}, { provider: k8sProvider, dependsOn: [ctrl] });
+
+	// Dynamic client registration goes to the API first, which turns a request
+	// for a confidential client into a public one (Authorizer refuses those) and
+	// relays the rest to Authorizer. Everything else on this host is Authorizer.
+	new k8s.networking.v1.Ingress("authorizer-register-ingress", {
+		metadata: {
+			namespace: "default",
+			annotations: {
+				"kubernetes.io/ingress.class": "nginx",
+				// Shares `authorizer-cert` with `authorizer-ingress`, which carries
+				// the cert-manager annotation.
+			},
+		},
+		spec: {
+			tls: [{ hosts: [authorizerDomain], secretName: "authorizer-cert" }],
+			rules: [{
+				host: authorizerDomain,
+				http: {
+					paths: [{
+						path: "/oauth/register",
+						pathType: "Exact",
+						backend: { service: { name: service.metadata.name, port: { number: 7000 } } },
 					}],
 				},
 			}],

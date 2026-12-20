@@ -105,3 +105,14 @@ section). Google: `authorizerGoogleClientId` and the secret
 added as an authorized redirect URI on that Google OAuth client. Email (password
 reset): `authorizerSmtpHost`, `authorizerSmtpPort`, `authorizerSmtpUsername`,
 `authorizerSmtpSenderEmail` and the secret `authorizerSmtpPassword`.
+
+### Dynamic client registration
+
+MCP clients such as Claude register themselves with `token_endpoint_auth_method`
+`client_secret_post`. Authorizer only registers public clients dynamically, so
+`POST /oauth/register` on Authorizer's host is routed to the API
+(`authorizer-register-ingress`). It asks Authorizer for a public client (`none`)
+instead and relays the answer, which names the method actually registered; the
+client then uses PKCE without a secret. All other registration metadata is
+passed through unchanged, and Authorizer still validates it and shows its
+consent screen for the client.

@@ -15,7 +15,7 @@ use tracing::{info, warn};
 /// Map the verified subject to an internal user ID. Signup trusts the token email only.
 /// Paired devices carry a single `device_scope` restriction. The separate name avoids
 /// collisions with OAuth scopes issued by the identity provider.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct JwtClaims {
     pub sub: String,
     pub exp: usize,
@@ -352,7 +352,7 @@ impl DeviceTokenSigner {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use jsonwebtoken::{EncodingKey, Header, encode};
 
@@ -367,7 +367,7 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
 
     const TEST_JWKS: &str = r#"{"keys":[{"kty":"EC","crv":"P-256","alg":"ES256","use":"sig","kid":"agon-test","x":"BfABiGvViutZXbhJ94phPDxQiSsx8srjwuS_GXDa_8I","y":"w9keuf1Io98x-EiIT0DLSeP7ttIUvPdBp9kOTq3p9tE"}]}"#;
 
-    fn static_verifier() -> JwtVerifier {
+    pub(crate) fn static_verifier() -> JwtVerifier {
         let keys = serde_json::from_str::<JwkSet>(TEST_JWKS).unwrap().keys;
         JwtVerifier {
             inner: Arc::new(Inner {
@@ -400,7 +400,7 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
         }
     }
 
-    fn sign_with(claims: &JwtClaims, kid: Option<&str>, alg: Algorithm) -> String {
+    pub(crate) fn sign_with(claims: &JwtClaims, kid: Option<&str>, alg: Algorithm) -> String {
         let mut header = Header::new(alg);
         header.kid = kid.map(str::to_string);
         encode(
@@ -412,7 +412,7 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
     }
 
     /// A valid token: trusted kid, ES256, future expiry, expected audience.
-    fn valid_token() -> String {
+    pub(crate) fn valid_token() -> String {
         sign_with(
             &claims(FUTURE, Some("authenticated")),
             Some("agon-test"),
@@ -488,7 +488,7 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
         );
     }
 
-    fn client_claims(scope: Option<Vec<String>>) -> JwtClaims {
+    pub(crate) fn client_claims(scope: Option<Vec<String>>) -> JwtClaims {
         let mut c = claims(FUTURE, Some("authenticated"));
         c.client_id = Some("some-mcp-client".into());
         c.scope = scope;

@@ -49,8 +49,10 @@ In the Supabase dashboard, under Authentication, OAuth Server:
 
 ## Remote MCP server
 
-`agon_service` also serves an MCP server (streamable HTTP, stateless) at
-`POST /mcp`, with tools `create_match` and `get_match`. It is an OAuth
+`agon_service` also serves an MCP server at `POST /mcp`, built on the official
+Rust SDK (`rmcp`), which handles the protocol: initialization, version
+negotiation and JSON-RPC framing. It uses the streamable HTTP transport,
+stateless, answering with plain JSON. The tools are `create_match` and `get_match`. It is an OAuth
 resource server: an unauthenticated request gets a 401 whose
 `WWW-Authenticate` header points at
 `/.well-known/oauth-protected-resource`, which names the authorization server and the Agon
@@ -58,7 +60,9 @@ scopes (`scopes_supported`); the issuer is `AGON_OAUTH_ISSUER`, or derived from
 `SUPABASE_JWKS_URL`. Each tool runs the REST handler with the caller's own
 token, so scope and visibility rules are the same as calling the API.
 
-The `create_match` input schema is generated from the OpenAPI document.
+The `create_match` input schema is generated from the OpenAPI document, and
+`get_match`'s from its argument type.
+
 ## Verifier settings
 
 - `AGON_JWT_AUDIENCE`: accepted `aud` values, comma-separated (default

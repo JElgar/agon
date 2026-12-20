@@ -116,13 +116,20 @@ async fn main() {
             info!("Starting up server");
 
             let ui = api_service.scalar();
-            let mcp_tools = mcp::McpTools::new(&api_service.spec());
+            let openapi_spec = api_service.spec();
 
             let table = std::env::var("AGON_TABLE_NAME").unwrap_or_else(|_| "agon".to_string());
             let dao = dao::Dao::from_env(table).await;
 
             // Object storage: presigned S3 uploads + CloudFront serving URLs.
             let assets = Assets::from_env().await;
+            let device_touch = DeviceTouchCache::new();
+            let mcp_service = mcp::McpService::new(
+                dao.clone(),
+                device_touch.clone(),
+                assets.clone(),
+                &openapi_spec,
+            );
 
             // The web app's public base URL, for the share/unfurl pages below to
             // build the SPA URL a real visitor is bounced on to (see
@@ -209,7 +216,11 @@ async fn main() {
                     "/devices/pairing-codes/:code/qr.png",
                     get(qr::render_pairing_qr),
                 )
-                .at("/mcp", post(mcp::post).get(mcp::get_not_allowed))
+                .at(
+                    "/mcp",
+                    post(mcp::McpEndpoint::new(mcp_service, verifier.clone()))
+                        .get(mcp::get_not_allowed),
+                )
                 .at(
                     "/.well-known/oauth-protected-resource",
                     get(mcp::well_known),
@@ -224,11 +235,10 @@ async fn main() {
                 .with(cors)
                 .around(admin_auth_middleware)
                 .data(dao)
-                .data(DeviceTouchCache::new())
+                .data(device_touch)
                 .data(stats_store)
                 .data(backfill_temporal)
                 .data(verifier)
-                .data(mcp_tools)
                 .data(device_signer)
                 .data(youtube_oauth)
                 .data(youtube_token_cipher)

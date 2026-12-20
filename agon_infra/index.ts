@@ -1956,6 +1956,17 @@ new k8s.apps.v1.Deployment("agon-ui-deployment", {
 								name: "VITE_SUPABASE_ANON_KEY",
 								value: config.get("supabaseAnonKey"),
 							},
+							// Set `authorizerLogin` once the users have been imported
+							// into Authorizer: the web app then signs in there instead of
+							// Supabase.
+							{
+								name: "VITE_AUTHORIZER_URL",
+								value: authorizerEnabled && config.getBoolean("authorizerLogin") ? authorizerUrl : "",
+							},
+							{
+								name: "VITE_AUTHORIZER_CLIENT_ID",
+								value: authorizerWebClientId,
+							},
 							// Firebase Web SDK config for push notifications — all
 							// public/client-safe values, pulled straight from the
 							// firebaseWebApp / firebaseWebConfig resources above rather

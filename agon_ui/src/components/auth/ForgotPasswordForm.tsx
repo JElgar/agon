@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supabase } from '@/lib/supabase'
+import { auth } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -16,19 +16,15 @@ export function ForgotPasswordForm({ onBack }: { onBack: () => void }) {
     setError('')
 
     try {
-      // The recovery link returns to the app origin; supabase-js picks the
-      // recovery session out of the URL and emits PASSWORD_RECOVERY.
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: window.location.origin,
-      })
+      const { error } = await auth.requestPasswordReset(email)
       if (error) {
-        setError(error.message)
+        setError(error)
       } else {
         setSent(true)
       }
     } catch (err) {
       console.error('Password reset request failed', err)
-      setError('Authentication service not configured. Please add your Supabase credentials.')
+      setError('Authentication service not configured.')
     }
 
     setLoading(false)

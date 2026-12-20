@@ -7,23 +7,18 @@ import { useAuth } from '@/hooks/useAuth'
 import { joinName, splitName } from '@/lib/names'
 
 interface CreateProfileFormProps {
-  /** The verified account email (from Supabase). Shown read-only; the API takes
+  /** The verified account email . Shown read-only; the API takes
    *  the email from the JWT, not this form. */
   email: string
   onProfileCreated: () => void
 }
 
-/** Best-effort first/last name from the Supabase identity (Google OAuth etc.). */
+/** Best-effort first/last name from the sign-in identity (Google etc.). */
 function suggestedName(user: ReturnType<typeof useAuth>['user']): { firstName: string; lastName: string } {
-  const profileData = {
-    ...user?.user_metadata,
-    ...user?.identities?.[0]?.identity_data,
+  if (user?.givenName || user?.familyName) {
+    return { firstName: user.givenName || '', lastName: user.familyName || '' }
   }
-  if (profileData.given_name || profileData.family_name) {
-    return { firstName: profileData.given_name || '', lastName: profileData.family_name || '' }
-  }
-  const fullName = profileData.name || profileData.full_name || ''
-  return splitName(fullName)
+  return splitName(user?.fullName || '')
 }
 
 export function CreateProfileForm({ email, onProfileCreated }: CreateProfileFormProps) {

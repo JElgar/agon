@@ -2323,8 +2323,10 @@ if (authorizerEnabled) {
 							// as first party, see authorizerWebClientId).
 							"--client-id=$(CLIENT_ID)",
 							"--client-secret=$(CLIENT_SECRET)",
-							// Only the web app's origin may redirect back to or call it.
-							`--allowed-origins=${agonUiUrl}`,
+							// Only the web app and Authorizer's own pages (its hosted
+							// login and consent screens call its GraphQL API from here)
+							// may redirect back to or call it.
+							`--allowed-origins=${agonUiUrl},${authorizerUrl}`,
 							// MCP clients register themselves (RFC 7591). They are
 							// public, self-asserted clients, so Authorizer always shows
 							// a consent screen for them.

@@ -22,7 +22,7 @@ use poem_openapi::{ApiResponse, Object, OpenApi};
 use tracing::{error, info};
 
 #[derive(ApiResponse)]
-enum GetMatchScoreResponse {
+pub(crate) enum GetMatchScoreResponse {
     #[oai(status = 200)]
     Score(Json<Score>),
 
@@ -62,7 +62,7 @@ enum AppendLiveEventsResponse {
 /// One page of a match's live event log, oldest first. `next_cursor` absent
 /// => end.
 #[derive(Object)]
-struct LiveEventPage {
+pub(crate) struct LiveEventPage {
     items: Vec<LiveEvent>,
     next_cursor: Option<String>,
 }
@@ -91,7 +91,7 @@ enum GetLiveSeqResponse {
 }
 
 #[derive(ApiResponse)]
-enum ListLiveEventsResponse {
+pub(crate) enum ListLiveEventsResponse {
     #[oai(status = 200)]
     Events(Json<LiveEventPage>),
 
@@ -233,6 +233,91 @@ async fn persist_score(dao: &dao::Dao, match_id: &str, score: &Score, last_seq: 
     }
 }
 
+/// A match's current score, recovered from its event log if the persisted
+/// record is missing.
+pub(crate) async fn get_match_score(
+    dao: &dao::Dao,
+    match_id: String,
+) -> Result<GetMatchScoreResponse> {
+    info!("Getting score for match {match_id}");
+
+    let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
+        Some(a) => a,
+        None => {
+            return Ok(GetMatchScoreResponse::NotFound(Json(ErrorMessage {
+                message: "match not found".into(),
+            })));
+        }
+    };
+    let sport = agg.match_.match_type.as_str();
+
+    let record = dao
+        .get_match_score(&match_id, sport)
+        .await
+        .map_err(dao_internal)?;
+    let mut score = match record {
+        Some(record) => match_score_from_record(&record),
+        None => {
+            // No persisted record — recover by folding the event log, if
+            // there is one (e.g. a live-scored match whose record was
+            // somehow missing). Persist the result so subsequent reads,
+            // and the next incremental append, have a fresh checkpoint
+            // to build on.
+            let records = dao
+                .list_live_events(&match_id)
+                .await
+                .map_err(dao_internal)?;
+            if records.is_empty() {
+                return Ok(GetMatchScoreResponse::NotFound(Json(ErrorMessage {
+                    message: "match has no score".into(),
+                })));
+            }
+            let Some(score) = derive_live_score(sport, &records, agg.match_.format.as_ref()) else {
+                return Ok(GetMatchScoreResponse::NotFound(Json(ErrorMessage {
+                    message: "match has no score".into(),
+                })));
+            };
+            // `agg.match_.live_seq`, not `max(records.seq)` — see
+            // `derive_live_snapshot`'s doc comment for why the latter can
+            // undercount once an undo has removed the log's former tip.
+            persist_score(dao, &match_id, &score, Some(agg.match_.live_seq)).await;
+            score
+        }
+    };
+
+    hydrate_score_players(dao, &match_id, &mut score).await?;
+    Ok(GetMatchScoreResponse::Score(Json(score)))
+}
+
+/// One page of a match's live event log, oldest first.
+pub(crate) async fn list_live_events(
+    dao: &dao::Dao,
+    match_id: String,
+    cursor: Option<String>,
+    limit: Option<u32>,
+) -> Result<ListLiveEventsResponse> {
+    if dao
+        .get_match(&match_id)
+        .await
+        .map_err(dao_internal)?
+        .is_none()
+    {
+        return Ok(ListLiveEventsResponse::NotFound(Json(ErrorMessage {
+            message: "match not found".into(),
+        })));
+    }
+
+    let page = dao
+        .list_live_events_page(&match_id, cursor.as_deref(), page_limit(limit))
+        .await
+        .map_err(dao_internal)?;
+    let items: Vec<LiveEvent> = page.items.iter().map(live_event_from_record).collect();
+    Ok(ListLiveEventsResponse::Events(Json(LiveEventPage {
+        items,
+        next_cursor: page.next_cursor,
+    })))
+}
+
 pub(super) struct LiveApi;
 
 #[OpenApi]
@@ -258,55 +343,7 @@ impl LiveApi {
         // the one live-scoring endpoint that checks scope directly rather
         // than through require_uid_scoped.
         require_all(&jwt_data, &[Scope::LiveScoring])?;
-        info!("Getting score for match {match_id}");
-
-        let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
-            Some(a) => a,
-            None => {
-                return Ok(GetMatchScoreResponse::NotFound(Json(ErrorMessage {
-                    message: "match not found".into(),
-                })));
-            }
-        };
-        let sport = agg.match_.match_type.as_str();
-
-        let record = dao
-            .get_match_score(&match_id, sport)
-            .await
-            .map_err(dao_internal)?;
-        let mut score = match record {
-            Some(record) => match_score_from_record(&record),
-            None => {
-                // No persisted record — recover by folding the event log, if
-                // there is one (e.g. a live-scored match whose record was
-                // somehow missing). Persist the result so subsequent reads,
-                // and the next incremental append, have a fresh checkpoint
-                // to build on.
-                let records = dao
-                    .list_live_events(&match_id)
-                    .await
-                    .map_err(dao_internal)?;
-                if records.is_empty() {
-                    return Ok(GetMatchScoreResponse::NotFound(Json(ErrorMessage {
-                        message: "match has no score".into(),
-                    })));
-                }
-                let Some(score) = derive_live_score(sport, &records, agg.match_.format.as_ref())
-                else {
-                    return Ok(GetMatchScoreResponse::NotFound(Json(ErrorMessage {
-                        message: "match has no score".into(),
-                    })));
-                };
-                // `agg.match_.live_seq`, not `max(records.seq)` — see
-                // `derive_live_snapshot`'s doc comment for why the latter can
-                // undercount once an undo has removed the log's former tip.
-                persist_score(dao, &match_id, &score, Some(agg.match_.live_seq)).await;
-                score
-            }
-        };
-
-        hydrate_score_players(dao, &match_id, &mut score).await?;
-        Ok(GetMatchScoreResponse::Score(Json(score)))
+        get_match_score(dao, match_id).await
     }
 
     /// Append live-scoring events.
@@ -536,26 +573,7 @@ impl LiveApi {
         // docs/garmin-live-scoring.md), the same reason `agon_ui`'s own
         // undo button already needs it.
         require_all(&jwt_data, &[Scope::LiveScoring])?;
-        if dao
-            .get_match(&match_id)
-            .await
-            .map_err(dao_internal)?
-            .is_none()
-        {
-            return Ok(ListLiveEventsResponse::NotFound(Json(ErrorMessage {
-                message: "match not found".into(),
-            })));
-        }
-
-        let page = dao
-            .list_live_events_page(&match_id, cursor.as_deref(), page_limit(limit))
-            .await
-            .map_err(dao_internal)?;
-        let items: Vec<LiveEvent> = page.items.iter().map(live_event_from_record).collect();
-        Ok(ListLiveEventsResponse::Events(Json(LiveEventPage {
-            items,
-            next_cursor: page.next_cursor,
-        })))
+        list_live_events(dao, match_id, cursor, limit).await
     }
 
     /// Delete the most recent live event.

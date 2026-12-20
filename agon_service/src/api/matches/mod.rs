@@ -49,7 +49,7 @@ pub(crate) enum GetMatchResponse {
 }
 
 #[derive(ApiResponse)]
-enum ListMatchesResponse {
+pub(crate) enum ListMatchesResponse {
     #[oai(status = 200)]
     Matches(Json<MatchPage>),
 
@@ -102,6 +102,189 @@ pub(crate) async fn get_match(
     sign_match_headers(assets, &mut m);
     let m = hydrate_match(dao, m).await?;
     Ok(GetMatchResponse::Match(Json(m)))
+}
+
+/// The filters of a match search, as `GET /matches` and the MCP
+/// `search_matches` tool take them.
+#[derive(Default)]
+pub(crate) struct MatchSearch {
+    pub(crate) query: Option<String>,
+    pub(crate) participant: Option<String>,
+    pub(crate) team_ids: Vec<String>,
+    pub(crate) team_match: Option<TeamMatchMode>,
+    pub(crate) match_types: Vec<MatchType>,
+    pub(crate) status: Option<MatchStatus>,
+    pub(crate) open: Option<bool>,
+    pub(crate) open_has_space: Option<bool>,
+    pub(crate) kind: Option<crate::team_stats::TeamMatchKind>,
+    pub(crate) tournament_id: Option<String>,
+    pub(crate) from: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) to: Option<chrono::DateTime<chrono::Utc>>,
+    pub(crate) sort: Option<SortOrder>,
+    pub(crate) cursor: Option<String>,
+    pub(crate) limit: Option<u32>,
+}
+
+/// Search matches through the OpenSearch `matches` index for `caller_uid`.
+pub(crate) async fn search_matches(
+    dao: &dao::Dao,
+    stats: &crate::team_stats::StatsStore,
+    assets: &Assets,
+    caller_uid: String,
+    search: MatchSearch,
+) -> Result<ListMatchesResponse> {
+    let MatchSearch {
+        query,
+        participant,
+        team_ids,
+        team_match,
+        match_types,
+        status,
+        open,
+        open_has_space,
+        kind,
+        tournament_id,
+        from,
+        to,
+        sort,
+        cursor,
+        limit,
+    } = search;
+    info!("Searching matches");
+    // Match discovery is served by the OpenSearch `matches` index, NOT
+    // DynamoDB — it supports arbitrary combinations of text / participant /
+    // team / sport / date-range with date sorting. This is distinct from
+    // GET /feed (the caller's social feed). Powers the profile "recent
+    // activity" view (participant = the profile's user), a team profile's
+    // matches tab (one team_id), team-vs-team / head-to-head lookups (two+
+    // team_ids with team_match=all), and general match search.
+    if let (Some(from), Some(to)) = (from, to)
+        && from > to
+    {
+        return Ok(ListMatchesResponse::ValidationError(Json(ErrorMessage {
+            message: "`from` must be before `to`".to_string(),
+        })));
+    }
+
+    let offset = match search_offset(cursor.as_deref()) {
+        Ok(o) => o,
+        Err(()) => {
+            return Ok(ListMatchesResponse::ValidationError(Json(ErrorMessage {
+                message: "Invalid cursor".to_string(),
+            })));
+        }
+    };
+
+    let os = crate::team_stats::store(stats);
+    let from = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    let to = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    let sports: Vec<&str> = match_types.iter().map(match_type_tag).collect();
+    let team_id_refs: Vec<&str> = team_ids.iter().map(String::as_str).collect();
+    let status_tag = status.as_ref().map(match_status_str);
+    let own_history = participant.as_deref() == Some(caller_uid.as_str());
+    let filters = agon_services_core::opensearch::matches::MatchFilters {
+        include_lineup: own_history,
+        q: query.as_deref(),
+        sports: &sports,
+        status: status_tag,
+        from: from.as_deref(),
+        to: to.as_deref(),
+        participant: participant.as_deref(),
+        team_ids: &team_id_refs,
+        all_teams: matches!(team_match, Some(TeamMatchMode::All)),
+        kind: kind.map(crate::team_stats::kind_tag),
+        tournament_id: tournament_id.as_deref(),
+        open,
+        open_has_space: open_has_space == Some(true),
+        ascending: matches!(sort, Some(SortOrder::Asc)),
+    };
+    // `participant` doubles as the outcome subject: the same id scoping
+    // the filter is who each hit's won/lost/draw is resolved for.
+    let (hits, total) = agon_services_core::opensearch::matches::search_matches(
+        os,
+        filters,
+        offset,
+        page_limit(limit),
+    )
+    .await
+    .map_err(opensearch_internal)?;
+    let consumed = offset.saturating_add(hits.len() as u32);
+    let next_offset = ((consumed as u64) < total).then_some(consumed);
+    let match_ids: Vec<String> = hits.iter().map(|h| h.row.match_id.clone()).collect();
+
+    // Hydrate each match's meta + sides (never players — search results
+    // don't render the full roster, see `SearchMatch`) and this caller's
+    // like state, in two round-trips total instead of a `get_match` +
+    // `has_liked_match` per hit.
+    let (summaries, liked) = tokio::try_join!(
+        dao.batch_get_match_summaries(&match_ids),
+        dao.batch_has_liked_matches(&match_ids, &caller_uid),
+    )
+    .map_err(dao_internal)?;
+
+    // Side `roster_preview` entries' live name/avatar, and team meta for
+    // the side-name/side-logo fallback chain (same two batch reads the
+    // feed makes; no per-viewer `known_participants` here, so no user-id
+    // union from that source).
+    let mut user_ids: Vec<String> = Vec::new();
+    for summary in summaries.values() {
+        for side in &summary.sides {
+            user_ids.extend(side.roster_preview.iter().filter_map(|p| p.user_id.clone()));
+        }
+    }
+    let team_ids: Vec<String> = summaries
+        .values()
+        .flat_map(|s| s.sides.iter().filter_map(|s| s.team_id.clone()))
+        .collect();
+    let (users, team_metas) = tokio::try_join!(
+        async { dao.batch_get_users(&user_ids).await.map_err(dao_internal) },
+        async { batch_team_metas(dao, &team_ids).await },
+    )?;
+    let tournaments = tournaments_for_matches(dao, summaries.values().map(|s| &s.match_)).await?;
+
+    let mut items: Vec<SearchMatch> = Vec::with_capacity(hits.len());
+    for hit in &hits {
+        if let Some(summary) = summaries.get(&hit.row.match_id) {
+            let i_liked = liked.contains(&hit.row.match_id);
+            let mut m = search_match_from_records(
+                &summary.match_,
+                &summary.sides,
+                &users,
+                hit.outcome,
+                i_liked,
+                &tournaments,
+            );
+            if own_history && m.confirmed_score.is_some() {
+                m.viewer_lineup = hit.lineup.as_ref().map(|side| crate::models::ViewerLineup {
+                    side_id: side.side_id.clone(),
+                    teammate_user_ids: side
+                        .player_ids
+                        .iter()
+                        .filter(|id| *id != &caller_uid)
+                        .cloned()
+                        .collect(),
+                });
+            }
+            hydrate_sides_from_cache(&mut m.sides, &team_metas);
+            sign_search_match_headers(assets, &mut m);
+            items.push(m);
+        }
+    }
+
+    // `confirmed_score`/`pending_score`'s scorer/batter names — same
+    // batched-across-the-page treatment as everything else here, not a
+    // per-match live-score fetch (see
+    // `hydrate_confirmed_pending_score_players`'s doc comment).
+    let mut score_refs: Vec<_> = items
+        .iter_mut()
+        .map(|m| (m.id.as_str(), &mut m.confirmed_score, &mut m.pending_score))
+        .collect();
+    hydrate_confirmed_pending_score_players(dao, &mut score_refs).await?;
+
+    Ok(ListMatchesResponse::Matches(Json(MatchPage {
+        items,
+        next_cursor: search_cursor(next_offset),
+    })))
 }
 
 pub(super) struct MatchesApi;
@@ -172,147 +355,34 @@ impl MatchesApi {
         /// Maximum number of items to return (defaults to 20, capped at 50).
         Query(limit): Query<Option<u32>>,
     ) -> Result<ListMatchesResponse> {
-        info!("Searching matches");
         // Scoped (not just require_uid) so a paired device can list matches
         // to pick which one to score — see docs/garmin-live-scoring.md.
         let caller_uid =
             require_uid_scoped(dao, device_touch, &jwt_data, Scope::LiveScoring).await?;
-
-        // Match discovery is served by the OpenSearch `matches` index, NOT
-        // DynamoDB — it supports arbitrary combinations of text / participant /
-        // team / sport / date-range with date sorting. This is distinct from
-        // GET /feed (the caller's social feed). Powers the profile "recent
-        // activity" view (participant = the profile's user), a team profile's
-        // matches tab (one team_id), team-vs-team / head-to-head lookups (two+
-        // team_ids with team_match=all), and general match search.
-        if let (Some(from), Some(to)) = (from, to)
-            && from > to
-        {
-            return Ok(ListMatchesResponse::ValidationError(Json(ErrorMessage {
-                message: "`from` must be before `to`".to_string(),
-            })));
-        }
-
-        let offset = match search_offset(cursor.as_deref()) {
-            Ok(o) => o,
-            Err(()) => {
-                return Ok(ListMatchesResponse::ValidationError(Json(ErrorMessage {
-                    message: "Invalid cursor".to_string(),
-                })));
-            }
-        };
-
-        let os = crate::team_stats::store(stats);
-        let from = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-        let to = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-        let sports: Vec<&str> = match_types.iter().map(match_type_tag).collect();
-        let team_id_refs: Vec<&str> = team_ids.iter().map(String::as_str).collect();
-        let status_tag = status.as_ref().map(match_status_str);
-        let own_history = participant.as_deref() == Some(caller_uid.as_str());
-        let filters = agon_services_core::opensearch::matches::MatchFilters {
-            include_lineup: own_history,
-            q: query.as_deref(),
-            sports: &sports,
-            status: status_tag,
-            from: from.as_deref(),
-            to: to.as_deref(),
-            participant: participant.as_deref(),
-            team_ids: &team_id_refs,
-            all_teams: matches!(team_match, Some(TeamMatchMode::All)),
-            kind: kind.map(crate::team_stats::kind_tag),
-            tournament_id: tournament_id.as_deref(),
-            open,
-            open_has_space: open_has_space == Some(true),
-            ascending: matches!(sort, Some(SortOrder::Asc)),
-        };
-        // `participant` doubles as the outcome subject: the same id scoping
-        // the filter is who each hit's won/lost/draw is resolved for.
-        let (hits, total) = agon_services_core::opensearch::matches::search_matches(
-            os,
-            filters,
-            offset,
-            page_limit(limit),
+        search_matches(
+            dao,
+            stats,
+            assets,
+            caller_uid,
+            MatchSearch {
+                query,
+                participant,
+                team_ids,
+                team_match,
+                match_types,
+                status,
+                open,
+                open_has_space,
+                kind,
+                tournament_id,
+                from,
+                to,
+                sort,
+                cursor,
+                limit,
+            },
         )
         .await
-        .map_err(opensearch_internal)?;
-        let consumed = offset.saturating_add(hits.len() as u32);
-        let next_offset = ((consumed as u64) < total).then_some(consumed);
-        let match_ids: Vec<String> = hits.iter().map(|h| h.row.match_id.clone()).collect();
-
-        // Hydrate each match's meta + sides (never players — search results
-        // don't render the full roster, see `SearchMatch`) and this caller's
-        // like state, in two round-trips total instead of a `get_match` +
-        // `has_liked_match` per hit.
-        let (summaries, liked) = tokio::try_join!(
-            dao.batch_get_match_summaries(&match_ids),
-            dao.batch_has_liked_matches(&match_ids, &caller_uid),
-        )
-        .map_err(dao_internal)?;
-
-        // Side `roster_preview` entries' live name/avatar, and team meta for
-        // the side-name/side-logo fallback chain (same two batch reads the
-        // feed makes; no per-viewer `known_participants` here, so no user-id
-        // union from that source).
-        let mut user_ids: Vec<String> = Vec::new();
-        for summary in summaries.values() {
-            for side in &summary.sides {
-                user_ids.extend(side.roster_preview.iter().filter_map(|p| p.user_id.clone()));
-            }
-        }
-        let team_ids: Vec<String> = summaries
-            .values()
-            .flat_map(|s| s.sides.iter().filter_map(|s| s.team_id.clone()))
-            .collect();
-        let (users, team_metas) = tokio::try_join!(
-            async { dao.batch_get_users(&user_ids).await.map_err(dao_internal) },
-            async { batch_team_metas(dao, &team_ids).await },
-        )?;
-        let tournaments =
-            tournaments_for_matches(dao, summaries.values().map(|s| &s.match_)).await?;
-
-        let mut items: Vec<SearchMatch> = Vec::with_capacity(hits.len());
-        for hit in &hits {
-            if let Some(summary) = summaries.get(&hit.row.match_id) {
-                let i_liked = liked.contains(&hit.row.match_id);
-                let mut m = search_match_from_records(
-                    &summary.match_,
-                    &summary.sides,
-                    &users,
-                    hit.outcome,
-                    i_liked,
-                    &tournaments,
-                );
-                if own_history && m.confirmed_score.is_some() {
-                    m.viewer_lineup = hit.lineup.as_ref().map(|side| crate::models::ViewerLineup {
-                        side_id: side.side_id.clone(),
-                        teammate_user_ids: side
-                            .player_ids
-                            .iter()
-                            .filter(|id| *id != &caller_uid)
-                            .cloned()
-                            .collect(),
-                    });
-                }
-                hydrate_sides_from_cache(&mut m.sides, &team_metas);
-                sign_search_match_headers(assets, &mut m);
-                items.push(m);
-            }
-        }
-
-        // `confirmed_score`/`pending_score`'s scorer/batter names — same
-        // batched-across-the-page treatment as everything else here, not a
-        // per-match live-score fetch (see
-        // `hydrate_confirmed_pending_score_players`'s doc comment).
-        let mut score_refs: Vec<_> = items
-            .iter_mut()
-            .map(|m| (m.id.as_str(), &mut m.confirmed_score, &mut m.pending_score))
-            .collect();
-        hydrate_confirmed_pending_score_players(dao, &mut score_refs).await?;
-
-        Ok(ListMatchesResponse::Matches(Json(MatchPage {
-            items,
-            next_cursor: search_cursor(next_offset),
-        })))
     }
 
     #[oai(path = "/matches/:match_id", method = "get")]

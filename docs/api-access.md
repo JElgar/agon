@@ -30,7 +30,8 @@ screen, and each endpoint declares which one it needs:
 | Scope | Endpoint |
 | --- | --- |
 | `matches:write` | `POST /matches`: the approving user is the creator. |
-| `matches:read` | `GET /matches/{match_id}`: visibility rules are the same as for the user. |
+| `matches:read` | `GET /matches/{match_id}`: visibility rules are the same as for the user. Also the MCP match tools below (search, score, live events). |
+| `users:read` | Player search, profiles and stats (MCP `search_players`, `get_player`, `get_player_summary`). |
 | `live_scoring` | The live-scoring endpoints, and finishing a match (nothing else about it can be edited). Also held by a paired device's token. |
 
 Scopes Agon doesn't define (`openid`, `email`, ...) grant nothing, so a client
@@ -54,7 +55,7 @@ In the cluster, `/mcp` and `/.well-known/oauth-protected-resource` are routed to
 `agon_service` also serves an MCP server at `POST /mcp`, built on the official
 Rust SDK (`rmcp`), which handles the protocol: initialization, version
 negotiation and JSON-RPC framing. It uses the streamable HTTP transport,
-stateless, answering with plain JSON. The tools are `create_match` and `get_match`. It is an OAuth
+stateless, answering with plain JSON. The tools are `create_match`, `get_match`, `search_matches`, `get_match_score`, `list_match_events` (`matches:read`/`matches:write`), and `search_players`, `get_player`, `get_player_summary` (`users:read`). It is an OAuth
 resource server: an unauthenticated request gets a 401 whose
 `WWW-Authenticate` header points at
 `/.well-known/oauth-protected-resource`, which names the authorization server and the Agon
@@ -62,8 +63,7 @@ scopes (`scopes_supported`); the issuer is `AGON_OAUTH_ISSUER`, or derived from
 `SUPABASE_JWKS_URL`. Each tool runs the REST handler with the caller's own
 token, so scope and visibility rules are the same as calling the API.
 
-The `create_match` input schema is generated from the OpenAPI document, and
-`get_match`'s from its argument type.
+The `create_match` input schema is generated from the OpenAPI document; the other tools' come from their argument types. Each read tool calls the same function as the matching REST endpoint (`GET /matches`, `/matches/{id}/score`, `/matches/{id}/live/events`, `/users/search`, `/users/{id}`, `/users/{id}/summary`).
 
 ## Verifier settings
 

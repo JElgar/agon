@@ -11,7 +11,7 @@ mod health;
 mod invitations;
 mod join_links;
 mod join_requests;
-mod live;
+pub(crate) mod live;
 mod match_roles;
 pub(crate) mod matches;
 mod metrics;
@@ -25,7 +25,7 @@ mod tournament_entries;
 mod tournament_joining;
 mod tournaments;
 mod uploads;
-mod users;
+pub(crate) mod users;
 mod waitlist;
 
 pub(crate) fn routes() -> impl OpenApi {

@@ -19,6 +19,8 @@ pub enum Scope {
     MatchesWrite,
     #[serde(rename = "live_scoring")]
     LiveScoring,
+    #[serde(rename = "users:read")]
+    UsersRead,
 }
 
 /// What a scope is called and how it is described to the person approving it.
@@ -67,6 +69,11 @@ impl Scope {
                 name: "live_scoring",
                 label: "Record live scores for your matches",
                 description: "Start and score matches you organise or play in, and read their details.",
+            },
+            Scope::UsersRead => ScopeInfo {
+                name: "users:read",
+                label: "View players and their stats",
+                description: "Search players and read their profiles, records and stats.",
             },
         }
     }

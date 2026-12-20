@@ -96,3 +96,12 @@ uses Supabase. Import the users first (the script below).
   `AGON_OAUTH_ISSUER` points the protected-resource metadata at Authorizer.
 - Watch: not an Authorizer client. Paired devices keep using Agon's own device
   tokens (`AGON_DEVICE_JWKS`).
+
+### Google sign-in and email on Authorizer
+
+Both are off until configured on the stack (`agon_infra/index.ts`, Authorizer
+section). Google: `authorizerGoogleClientId` and the secret
+`authorizerGoogleClientSecret`, with `<authorizer url>/oauth_callback/google`
+added as an authorized redirect URI on that Google OAuth client. Email (password
+reset): `authorizerSmtpHost`, `authorizerSmtpPort`, `authorizerSmtpUsername`,
+`authorizerSmtpSenderEmail` and the secret `authorizerSmtpPassword`.

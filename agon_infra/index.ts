@@ -2131,7 +2131,7 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 	},
 }, { provider: k8sProvider, dependsOn: [ctrl] });
 
-// The MCP server and its OAuth protected-resource metadata are served from the
+// The MCP server and its OAuth discovery documents are served from the
 // host root (not under /api), so clients find them at the URL the metadata
 // advertises. No rewrite: the service routes these paths as they are.
 new k8s.networking.v1.Ingress("agon-mcp-ingress", {
@@ -2150,7 +2150,12 @@ new k8s.networking.v1.Ingress("agon-mcp-ingress", {
 		rules: [{
 			host: fullDomain,
 			http: {
-				paths: ["/mcp", "/.well-known/oauth-protected-resource"].map((path) => ({
+				paths: [
+					"/mcp",
+					"/.well-known/oauth-protected-resource",
+					"/.well-known/oauth-authorization-server",
+					"/.well-known/openid-configuration",
+				].map((path) => ({
 					path,
 					pathType: "Prefix",
 					backend: {

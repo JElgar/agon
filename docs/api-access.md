@@ -71,3 +71,23 @@ The `create_match` input schema is generated from the OpenAPI document, and
 - `AGON_FIRST_PARTY_CLIENT_IDS`: comma-separated `client_id` values of Agon's
   own apps, for an authorization server that stamps `client_id` on every token.
   A token with any other `client_id` is treated as a third-party client's.
+
+## Authorizer (staging)
+
+Staging also trusts tokens from [Authorizer](https://github.com/authorizerdev/authorizer)
+at `https://auth.staging.get-agon.com`, deployed in `agon_infra`. Supabase
+tokens keep working; the app has not moved over.
+
+- `AUTHORIZER_JWKS_URL` is verified alongside `SUPABASE_JWKS_URL`. An unknown
+  `kid` refreshes both, and one being down does not reject the other's tokens.
+- Web: Authorizer's own client, `agon-web` (`--client-id`). It is in
+  `AGON_FIRST_PARTY_CLIENT_IDS`, so its tokens are normal logins, with `aud`
+  `agon-web`.
+- MCP and other third-party clients: they register themselves through dynamic
+  client registration (`--enable-dynamic-client-registration`), and Authorizer
+  shows its own consent screen for them. Their `client_id` is not first party,
+  so only the Agon scopes the user approved apply. The MCP resource URL is in
+  `AGON_JWT_AUDIENCE` for clients that request it as `resource`, and
+  `AGON_OAUTH_ISSUER` points the protected-resource metadata at Authorizer.
+- Watch: not an Authorizer client. Paired devices keep using Agon's own device
+  tokens (`AGON_DEVICE_JWKS`).

@@ -1741,6 +1741,18 @@ new k8s.core.v1.ConfigMap("agon-dashboard", {
 	data: { "agon-api.json": JSON.stringify(agonDashboard) },
 }, { provider: k8sProvider, dependsOn: [kubePrometheusStack] });
 
+// Authorizer (staging only, see the Authorizer section at the end). The API
+// trusts its tokens alongside Supabase's while users move over.
+const authorizerEnabled = pulumi.getStack() === "staging";
+const authorizerUrl = `https://auth.${baseDomain}`;
+// `client_id` of the web app's login client, the one Authorizer seeds from
+// `--client-id`. The API treats tokens issued to it as normal logins; any
+// other client_id (e.g. a dynamically registered MCP client) is a third-party
+// client restricted to the matches API.
+const authorizerWebClientId = "agon-web";
+// The MCP server's resource URL (`/mcp` on the API host).
+const mcpResourceUrl = `${agonUiUrl}/mcp`;
+
 const serviceAppLabels = { app: "agon" };
 new k8s.apps.v1.Deployment("agon-deployment", {
 	metadata: { name: "agon" },
@@ -1821,6 +1833,15 @@ new k8s.apps.v1.Deployment("agon-deployment", {
 							// after rendering their OG tags server-side. Same var/value as
 							// agon_worker's push-notification deep links below.
 							{ name: "AGON_UI_URL", value: agonUiUrl },
+							...(authorizerEnabled ? [
+								{ name: "AUTHORIZER_JWKS_URL", value: `${authorizerUrl}/.well-known/jwks.json` },
+								// Supabase tokens carry `authenticated`; Authorizer's
+								// carry the client they were issued to, or the MCP
+								// resource when the client asked for it.
+								{ name: "AGON_JWT_AUDIENCE", value: ["authenticated", authorizerWebClientId, mcpResourceUrl].join(",") },
+								{ name: "AGON_FIRST_PARTY_CLIENT_IDS", value: authorizerWebClientId },
+								{ name: "AGON_OAUTH_ISSUER", value: authorizerUrl },
+							] : []),
 						]
 					},
 				],
@@ -2148,9 +2169,8 @@ export const agonDomain = fullDomain;
 // The `authorizer_` table prefix is fixed by Authorizer, so two stacks in the
 // same AWS account and region would share tables. That is why this is gated to
 // staging until prod gets its own answer.
-if (pulumi.getStack() === "staging") {
+if (authorizerEnabled) {
 	const authorizerDomain = `auth.${baseDomain}`;
-	const authorizerUrl = `https://${authorizerDomain}`;
 	// 2.5.3-rc.1 is the first release with the DynamoDB session lookup fix
 	// (authorizerdev/authorizer#979).
 	const authorizerImage = config.get("authorizerImage") ?? "quay.io/authorizer/authorizer:2.5.3-rc.1";
@@ -2220,7 +2240,6 @@ if (pulumi.getStack() === "staging") {
 		length: 40,
 		special: false,
 	});
-	const authorizerClientId = new random.RandomUuid("authorizer-client-id");
 
 	const authorizerSecret = new k8s.core.v1.Secret("authorizer-config", {
 		metadata: { name: "authorizer-config", namespace: "default" },
@@ -2230,7 +2249,7 @@ if (pulumi.getStack() === "staging") {
 			AWS_SECRET_ACCESS_KEY: authorizerAccessKey.secret,
 			ADMIN_SECRET: authorizerAdminSecret.result,
 			ENCRYPTION_KEY: authorizerEncryptionKey.result,
-			CLIENT_ID: authorizerClientId.result,
+			CLIENT_ID: authorizerWebClientId,
 			CLIENT_SECRET: authorizerClientSecret.result,
 			JWT_PRIVATE_KEY: authorizerJwtKey.privateKeyPem,
 			JWT_PUBLIC_KEY: authorizerJwtKey.publicKeyPem,
@@ -2266,8 +2285,16 @@ if (pulumi.getStack() === "staging") {
 							"--fga-store=memory",
 							"--admin-secret=$(ADMIN_SECRET)",
 							"--encryption-key=$(ENCRYPTION_KEY)",
+							// The web app's login client (a stable id: the API trusts it
+							// as first party, see authorizerWebClientId).
 							"--client-id=$(CLIENT_ID)",
 							"--client-secret=$(CLIENT_SECRET)",
+							// Only the web app's origin may redirect back to or call it.
+							`--allowed-origins=${agonUiUrl}`,
+							// MCP clients register themselves (RFC 7591). They are
+							// public, self-asserted clients, so Authorizer always shows
+							// a consent screen for them.
+							"--enable-dynamic-client-registration",
 							"--jwt-type=RS256",
 							"--jwt-private-key=$(JWT_PRIVATE_KEY)",
 							"--jwt-public-key=$(JWT_PUBLIC_KEY)",

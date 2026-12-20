@@ -99,12 +99,16 @@ uses Supabase. Import the users first (the script below).
 
 ### Google sign-in and email on Authorizer
 
-Both are off until configured on the stack (`agon_infra/index.ts`, Authorizer
-section). Google: `authorizerGoogleClientId` and the secret
+Google is off until configured on the stack (`agon_infra/index.ts`, Authorizer
+section): `authorizerGoogleClientId` and the secret
 `authorizerGoogleClientSecret`, with `<authorizer url>/oauth_callback/google`
-added as an authorized redirect URI on that Google OAuth client. Email (password
-reset): `authorizerSmtpHost`, `authorizerSmtpPort`, `authorizerSmtpUsername`,
-`authorizerSmtpSenderEmail` and the secret `authorizerSmtpPassword`.
+added as an authorized redirect URI on that Google OAuth client.
+
+Email (password reset) goes through Amazon SES, sending as
+`noreply@<stack domain>`. The stack creates the domain identity, its DKIM
+records in Cloudflare and an SMTP user for Authorizer. SES accounts start in
+the sandbox, which only delivers to verified addresses: request production
+access in the AWS console before relying on it.
 
 ### Dynamic client registration
 

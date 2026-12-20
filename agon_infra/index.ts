@@ -2286,6 +2286,20 @@ if (authorizerEnabled) {
 		special: false,
 	});
 
+	// Google sign-in and email are optional; each turns on once its config is
+	// set. Google needs `authorizerGoogleClientId` and the secret
+	// `authorizerGoogleClientSecret`, with
+	// `${authorizerUrl}/oauth_callback/google` as an authorized redirect URI on
+	// that OAuth client. Email (password reset mails) needs
+	// `authorizerSmtpHost`, `authorizerSmtpPort`, `authorizerSmtpUsername`, the
+	// secret `authorizerSmtpPassword` and `authorizerSmtpSenderEmail`.
+	const authorizerGoogleClientId = config.get("authorizerGoogleClientId");
+	const authorizerGoogleClientSecret = config.getSecret("authorizerGoogleClientSecret");
+	const authorizerSmtpHost = config.get("authorizerSmtpHost");
+	const authorizerSmtpPassword = config.getSecret("authorizerSmtpPassword");
+	const googleEnabled = !!authorizerGoogleClientId && !!authorizerGoogleClientSecret;
+	const smtpEnabled = !!authorizerSmtpHost && !!authorizerSmtpPassword;
+
 	const authorizerSecret = new k8s.core.v1.Secret("authorizer-config", {
 		metadata: { name: "authorizer-config", namespace: "default" },
 		type: "Opaque",
@@ -2298,6 +2312,8 @@ if (authorizerEnabled) {
 			CLIENT_SECRET: authorizerClientSecret.result,
 			JWT_PRIVATE_KEY: authorizerJwtKey.privateKeyPem,
 			JWT_PUBLIC_KEY: authorizerJwtKey.publicKeyPem,
+			...(googleEnabled ? { GOOGLE_CLIENT_SECRET: authorizerGoogleClientSecret! } : {}),
+			...(smtpEnabled ? { SMTP_PASSWORD: authorizerSmtpPassword! } : {}),
 		},
 	}, { provider: k8sProvider });
 
@@ -2352,6 +2368,18 @@ if (authorizerEnabled) {
 							// cluster CIDR), so rate limits and audit logs see real
 							// client IPs.
 							"--trusted-proxies=10.42.0.0/16",
+							...(googleEnabled ? [
+								`--google-client-id=${authorizerGoogleClientId}`,
+								"--google-client-secret=$(GOOGLE_CLIENT_SECRET)",
+							] : []),
+							...(smtpEnabled ? [
+								`--smtp-host=${authorizerSmtpHost}`,
+								`--smtp-port=${config.get("authorizerSmtpPort") ?? "587"}`,
+								`--smtp-username=${config.get("authorizerSmtpUsername") ?? ""}`,
+								"--smtp-password=$(SMTP_PASSWORD)",
+								`--smtp-sender-email=${config.get("authorizerSmtpSenderEmail") ?? ""}`,
+								"--smtp-sender-name=Agon",
+							] : []),
 						],
 						env: [
 							secretEnv("AWS_ACCESS_KEY_ID"),
@@ -2362,6 +2390,8 @@ if (authorizerEnabled) {
 							secretEnv("CLIENT_SECRET"),
 							secretEnv("JWT_PRIVATE_KEY"),
 							secretEnv("JWT_PUBLIC_KEY"),
+							...(googleEnabled ? [secretEnv("GOOGLE_CLIENT_SECRET")] : []),
+							...(smtpEnabled ? [secretEnv("SMTP_PASSWORD")] : []),
 						],
 						ports: [{ containerPort: 8080 }],
 						readinessProbe: {

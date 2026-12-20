@@ -222,6 +222,7 @@ async fn main() {
                         .post(mcp::McpEndpoint::new(mcp_service.clone(), verifier.clone()))
                         .get(mcp::McpEndpoint::new(mcp_service, verifier.clone())),
                 )
+                .at("/oauth/register", RouteMethod::new().post(mcp::register_client))
                 .at(
                     "/.well-known/oauth-protected-resource",
                     get(mcp::well_known),

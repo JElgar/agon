@@ -3,6 +3,7 @@
 use crate::auth::{JwtClaims, JwtVerifier};
 use crate::mapping::dao_internal;
 use crate::util::now_iso;
+use agon_core::scope::Scope;
 use agon_services_core::dao;
 use poem::http::StatusCode;
 use poem::{Error, Request, Result};
@@ -31,12 +32,12 @@ async fn jwt_checker(req: &Request, bearer: Bearer) -> Result<JwtClaims, poem::e
     })
 }
 
-/// Also allow paired devices with exactly the required scope.
+/// Also allow credentials holding the required scope.
 pub(crate) async fn require_uid_scoped(
     dao: &dao::Dao,
     device_touch: &DeviceTouchCache,
     jwt: &JwtClaims,
-    allowed_scope: &str,
+    allowed_scope: Scope,
 ) -> Result<String> {
     check_scope(jwt, Some(allowed_scope))?;
     let uid = dao
@@ -48,13 +49,21 @@ pub(crate) async fn require_uid_scoped(
     Ok(uid)
 }
 
-/// Full credentials always pass. Device tokens require an explicit, exact scope match.
-pub(crate) fn check_scope(jwt: &JwtClaims, allowed_scope: Option<&str>) -> Result<()> {
-    match &jwt.device_scope {
+/// Full credentials always pass. A scoped credential (a paired device, or an
+/// app) must hold the endpoint's scope; an endpoint that names none rejects it.
+pub(crate) fn check_scope(jwt: &JwtClaims, allowed_scope: Option<Scope>) -> Result<()> {
+    match jwt.granted_scopes() {
         None => Ok(()),
-        Some(s) if allowed_scope == Some(s.as_str()) => Ok(()),
-        Some(s) => Err(Error::from_string(
-            format!("this credential is scoped to `{s}` and cannot call this endpoint"),
+        Some(granted) if allowed_scope.is_some_and(|s| granted.contains(&s)) => Ok(()),
+        Some(granted) => Err(Error::from_string(
+            format!(
+                "this credential is scoped to `{}` and cannot call this endpoint",
+                granted
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            ),
             StatusCode::FORBIDDEN,
         )),
     }
@@ -110,7 +119,7 @@ pub(crate) async fn require_uid(dao: &dao::Dao, jwt: &JwtClaims) -> Result<Strin
 #[cfg(test)]
 mod scope_tests {
     use super::*;
-    use crate::auth::SCOPE_LIVE_SCORING;
+    use agon_core::scope::Scope;
 
     fn claims(device_scope: Option<&str>) -> JwtClaims {
         JwtClaims {
@@ -120,7 +129,9 @@ mod scope_tests {
             aud: None,
             role: None,
             email: None,
-            device_scope: device_scope.map(str::to_string),
+            device_scope: device_scope.map(|s| vec![s.to_string()]),
+            client_id: None,
+            scope: None,
         }
     }
 
@@ -128,25 +139,64 @@ mod scope_tests {
     fn an_unscoped_token_passes_any_check() {
         let jwt = claims(None);
         assert!(check_scope(&jwt, None).is_ok());
-        assert!(check_scope(&jwt, Some(SCOPE_LIVE_SCORING)).is_ok());
-        assert!(check_scope(&jwt, Some("something-else")).is_ok());
+        assert!(check_scope(&jwt, Some(Scope::LiveScoring)).is_ok());
+        assert!(check_scope(&jwt, Some(Scope::MatchesRead)).is_ok());
     }
 
     #[test]
     fn a_scoped_token_is_rejected_by_a_full_access_check() {
-        let jwt = claims(Some(SCOPE_LIVE_SCORING));
+        let jwt = claims(Some(Scope::LiveScoring.as_str()));
         assert!(check_scope(&jwt, None).is_err());
     }
 
     #[test]
     fn a_scoped_token_passes_a_matching_scoped_check() {
-        let jwt = claims(Some(SCOPE_LIVE_SCORING));
-        assert!(check_scope(&jwt, Some(SCOPE_LIVE_SCORING)).is_ok());
+        let jwt = claims(Some(Scope::LiveScoring.as_str()));
+        assert!(check_scope(&jwt, Some(Scope::LiveScoring)).is_ok());
+    }
+
+    #[test]
+    fn an_oauth_client_token_passes_only_the_scopes_it_was_approved_for() {
+        let mut jwt = claims(None);
+        jwt.client_id = Some("client".into());
+        jwt.scope = Some(vec!["openid".into(), "matches:write".into()]);
+        assert!(check_scope(&jwt, None).is_err());
+        assert!(check_scope(&jwt, Some(Scope::LiveScoring)).is_err());
+        assert!(check_scope(&jwt, Some(Scope::MatchesRead)).is_err());
+        assert!(check_scope(&jwt, Some(Scope::MatchesWrite)).is_ok());
+    }
+
+    #[test]
+    fn an_oauth_client_approved_for_nothing_can_call_nothing() {
+        let mut jwt = claims(None);
+        jwt.client_id = Some("client".into());
+        jwt.scope = Some(vec!["openid".into(), "email".into()]);
+        assert!(check_scope(&jwt, Some(Scope::MatchesRead)).is_err());
+        assert!(check_scope(&jwt, Some(Scope::MatchesWrite)).is_err());
+    }
+
+    #[test]
+    fn a_device_token_holding_only_live_scoring_can_still_read_a_match() {
+        // Tokens paired before devices were given `matches:read`.
+        let jwt = claims(Some(Scope::LiveScoring.as_str()));
+        assert!(check_scope(&jwt, Some(Scope::LiveScoring)).is_ok());
+        assert!(check_scope(&jwt, Some(Scope::MatchesRead)).is_ok());
+        assert!(check_scope(&jwt, Some(Scope::MatchesWrite)).is_err());
+    }
+
+    #[test]
+    fn a_device_token_listing_both_scopes_passes_both_and_nothing_else() {
+        let mut jwt = claims(None);
+        jwt.device_scope = Some(vec!["live_scoring".into(), "matches:read".into()]);
+        assert!(check_scope(&jwt, Some(Scope::LiveScoring)).is_ok());
+        assert!(check_scope(&jwt, Some(Scope::MatchesRead)).is_ok());
+        assert!(check_scope(&jwt, Some(Scope::MatchesWrite)).is_err());
+        assert!(check_scope(&jwt, None).is_err());
     }
 
     #[test]
     fn a_scoped_token_is_rejected_by_a_different_scope() {
-        let jwt = claims(Some(SCOPE_LIVE_SCORING));
-        assert!(check_scope(&jwt, Some("something-else")).is_err());
+        let jwt = claims(Some(Scope::LiveScoring.as_str()));
+        assert!(check_scope(&jwt, Some(Scope::MatchesWrite)).is_err());
     }
 }

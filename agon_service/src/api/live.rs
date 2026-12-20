@@ -1,5 +1,4 @@
 use crate::access::{AuthSchema, DeviceTouchCache, check_scope, require_uid, require_uid_scoped};
-use crate::auth::SCOPE_LIVE_SCORING;
 use crate::hydrate::hydrate_score_players;
 use crate::live_score::{
     AppendLiveEventsInput, LiveEvent, LiveEventInput, LiveScoreSnapshot, NewLiveEventInput,
@@ -13,6 +12,7 @@ use crate::models::{ErrorMessage, Score};
 use crate::pagination::page_limit;
 use crate::permissions::caller_is_match_admin;
 use crate::util::now_iso;
+use agon_core::scope::Scope;
 use agon_services_core::dao;
 use poem::Result;
 use poem::web::Data;
@@ -111,7 +111,7 @@ enum DeleteLiveEventResponse {
 
     /// See `ErrorMessage`'s doc comment on why every error variant on
     /// this response is JSON — this is scoped the same way as
-    /// `AppendLiveEventsResponse` (`SCOPE_LIVE_SCORING`), even though no
+    /// `AppendLiveEventsResponse` (`Scope::LiveScoring`), even though no
     /// current client (the watch app included) calls it yet.
     #[oai(status = 400)]
     ValidationError(Json<ErrorMessage>),
@@ -257,7 +257,7 @@ impl LiveApi {
         // per-caller permission check — see the doc comment above), so it's
         // the one live-scoring endpoint that checks scope directly rather
         // than through require_uid_scoped.
-        check_scope(&jwt_data, Some(SCOPE_LIVE_SCORING))?;
+        check_scope(&jwt_data, Some(Scope::LiveScoring))?;
         info!("Getting score for match {match_id}");
 
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
@@ -329,7 +329,7 @@ impl LiveApi {
     ) -> Result<AppendLiveEventsResponse> {
         // The one endpoint device pairing exists for — scoped so a paired
         // watch can actually call it (see docs/garmin-live-scoring.md).
-        let uid = require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING).await?;
+        let uid = require_uid_scoped(dao, device_touch, &jwt_data, Scope::LiveScoring).await?;
         let input = input.0;
         info!(
             "Appending {} live event(s) to match {match_id} from seq {}",
@@ -497,7 +497,7 @@ impl LiveApi {
     ) -> Result<GetLiveSeqResponse> {
         // Scoped: exactly what a paired device seeds expected_last_seq
         // from before its first append (see the doc comment above).
-        check_scope(&jwt_data, Some(SCOPE_LIVE_SCORING))?;
+        check_scope(&jwt_data, Some(Scope::LiveScoring))?;
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
             Some(a) => a,
             None => {
@@ -535,7 +535,7 @@ impl LiveApi {
         // this to find the log's real physical tip (see
         // docs/garmin-live-scoring.md), the same reason `agon_ui`'s own
         // undo button already needs it.
-        check_scope(&jwt_data, Some(SCOPE_LIVE_SCORING))?;
+        check_scope(&jwt_data, Some(Scope::LiveScoring))?;
         if dao
             .get_match(&match_id)
             .await
@@ -584,7 +584,7 @@ impl LiveApi {
         Path(seq): Path<u32>,
     ) -> Result<DeleteLiveEventResponse> {
         // Scoped, same as append_live_events — undo is still live scoring.
-        let uid = require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING).await?;
+        let uid = require_uid_scoped(dao, device_touch, &jwt_data, Scope::LiveScoring).await?;
         info!("Deleting live event {seq} on match {match_id}");
 
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {

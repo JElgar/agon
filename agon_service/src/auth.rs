@@ -336,7 +336,7 @@ fn load_jwk_set_env(var: &str) -> Vec<Jwk> {
 }
 
 /// Mint live-scoring tokens for paired devices. Every verifier needs the matching
-/// public key in `AGON_DEVICE_JWKS`. Device access is restricted by `access::check_scope`.
+/// public key in `AGON_DEVICE_JWKS`. Device access is restricted by `access::require_all`.
 #[derive(Clone)]
 pub struct DeviceTokenSigner {
     private_key_pem: String,

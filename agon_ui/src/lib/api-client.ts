@@ -1,7 +1,7 @@
 import createFetchClient from "openapi-fetch";
 import createClient from "openapi-react-query";
 import type { paths } from "@/types/api";
-import { supabase } from "./supabase";
+import { auth } from "./auth";
 
 const fetchClient = createFetchClient<paths>({
   baseUrl: '/api',
@@ -10,7 +10,7 @@ const fetchClient = createFetchClient<paths>({
 // Configure authentication middleware
 fetchClient.use({
   async onRequest({ request }) {
-    const { data: { session } } = await supabase.auth.getSession();
+    const session = await auth.getSession();
     const token = session?.access_token;
     
     if (token) {

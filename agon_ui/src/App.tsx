@@ -296,7 +296,7 @@ function usePendingLinkCapture(): PendingInvite | null {
   return pending
 }
 
-/** Whether the signed-in Supabase account has completed Agon signup. */
+/** Whether the signed-in account has completed Agon signup. */
 type ProfileGate = 'has-profile' | 'needs-profile'
 
 function AuthenticatedApp() {
@@ -356,7 +356,7 @@ function AuthenticatedApp() {
     return <CenteredMessage>Loading…</CenteredMessage>
   }
 
-  if (user && recovering) {
+  if (recovering) {
     return (
       <CenteredMessage>
         <div className="w-full max-w-md">

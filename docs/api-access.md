@@ -78,7 +78,10 @@ The `create_match` input schema is generated from the OpenAPI document, and
 
 Staging also trusts tokens from [Authorizer](https://github.com/authorizerdev/authorizer)
 at `https://auth.staging.get-agon.com`, deployed in `agon_infra`. Supabase
-tokens keep working; the app has not moved over.
+tokens keep working. The web app signs in through Authorizer once
+`pulumi config set authorizerLogin true` is applied on the stack, which sets
+`VITE_AUTHORIZER_URL` on the UI (`agon_ui/src/lib/auth`); without it the UI
+uses Supabase. Import the users first (the script below).
 
 - `AUTHORIZER_JWKS_URL` is verified alongside `SUPABASE_JWKS_URL`. An unknown
   `kid` refreshes both, and one being down does not reject the other's tokens.
@@ -100,3 +103,14 @@ tokens keep working; the app has not moved over.
 Authorizer's users table with their Supabase id and password hash, so their
 token `sub` stays the same and no Agon data needs rewriting. See the script's
 header for the export query and how to run it.
+
+### Dynamic client registration
+
+MCP clients such as Claude register themselves with `token_endpoint_auth_method`
+`client_secret_post`. Authorizer only registers public clients dynamically, so
+`POST /oauth/register` on Authorizer's host is routed to the API
+(`authorizer-register-ingress`). It asks Authorizer for a public client (`none`)
+instead and relays the answer, which names the method actually registered; the
+client then uses PKCE without a secret. All other registration metadata is
+passed through unchanged, and Authorizer still validates it and shows its
+consent screen for the client.

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { supabase } from '@/lib/supabase'
+import { auth } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -17,17 +17,11 @@ export function LoginForm({ onForgotPassword }: { onForgotPassword?: () => void 
     setMessage('')
 
     try {
-      const { error } = await supabase.auth.signInWithPassword({
-        email,
-        password,
-      })
-
-      if (error) {
-        setMessage(error.message)
-      }
+      const { error } = await auth.signInWithPassword(email, password)
+      if (error) setMessage(error)
     } catch (err) {
       console.error("Sign in failed", err);
-      setMessage('Authentication service not configured. Please add your Supabase credentials.')
+      setMessage('Authentication service not configured.')
     }
 
     setLoading(false)
@@ -39,30 +33,11 @@ export function LoginForm({ onForgotPassword }: { onForgotPassword?: () => void 
     setMessage('')
 
     try {
-      const { error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: {
-          // Without this, Supabase sends the confirmation link to the
-          // project's default Site URL (effectively "/"), so anyone who
-          // signed up from an invite link (e.g. `/invite/:token`) lands on
-          // the home page instead of back on the invite once they confirm —
-          // the pending-invite localStorage fallback (see pendingInvite.ts)
-          // only recovers this if the confirmation is opened in the same
-          // browser/origin. Preserving the exact URL here fixes the common
-          // case directly, same as the Google OAuth button's `redirectTo`.
-          emailRedirectTo: window.location.href,
-        },
-      })
-
-      if (error) {
-        setMessage(error.message)
-      } else {
-        setMessage('Check your email for the confirmation link!')
-      }
+      const { error, message } = await auth.signUp(email, password)
+      setMessage(error ?? message ?? '')
     } catch (err) {
       console.error("Sign up failed", err);
-      setMessage('Authentication service not configured. Please add your Supabase credentials.')
+      setMessage('Authentication service not configured.')
     }
 
     setLoading(false)
@@ -73,27 +48,16 @@ export function LoginForm({ onForgotPassword }: { onForgotPassword?: () => void 
     setMessage('')
 
     try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          // Preserve the exact page (e.g. `/invite/:token`) rather than just
-          // the origin, so Google sign-up/sign-in lands the visitor back
-          // where they started instead of the home page — same fix as the
-          // email confirmation flow above, and for the same reason: the
-          // pending-invite localStorage fallback only recovers this when the
-          // OAuth round trip lands back in the same browser/origin.
-          redirectTo: window.location.href,
-        },
-      })
+      const { error } = await auth.signInWithGoogle()
 
       if (error) {
-        setMessage(error.message)
+        setMessage(error)
         setLoading(false)
       }
       // Don't set loading to false here as we're redirecting
     } catch (err) {
       console.error("Oauth sign in failed", err);
-      setMessage('Authentication service not configured. Please add your Supabase credentials.')
+      setMessage('Authentication service not configured.')
       setLoading(false)
     }
   }

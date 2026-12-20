@@ -8,6 +8,7 @@ pub mod cricket;
 pub mod fold;
 pub mod football;
 pub mod netball;
+pub mod scope;
 pub mod sport;
 pub mod team_builder;
 pub mod tennis;

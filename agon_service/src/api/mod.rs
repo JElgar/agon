@@ -13,7 +13,7 @@ mod join_links;
 mod join_requests;
 mod live;
 mod match_roles;
-mod matches;
+pub(crate) mod matches;
 mod metrics;
 mod notifications;
 mod open_join;

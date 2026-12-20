@@ -7,6 +7,9 @@ edition = "2024"
 agon_services_core = { path = "../agon_services_core" }
 agon_core = { path = "../agon_core", features = ["openapi"] }
 poem = "3"
+http-body-util = "0.1"
+# MCP protocol, transport and JSON-RPC handling for the /mcp endpoint (mcp.rs).
+rmcp = { version = "3.16", default-features = false, features = ["server", "transport-streamable-http-server"] }
 poem-openapi = { version = "5", features = ["scalar", "chrono"] }
 # CloudFront signed-URL generation (RSA-SHA1 over the canned policy) uses openssl.
 openssl = { version = "0.10" }

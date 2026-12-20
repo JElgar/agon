@@ -12,6 +12,9 @@ edition = "2024"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 chrono = { version = "0.4", features = ["serde"] }
+# Derive-only (no runtime deps), so it builds for wasm32 and UniFFI like the
+# rest of this crate. Lets an enum list its own variants (`Scope::iter`).
+strum = { version = "0.27", default-features = false, features = ["derive"] }
 # Seeded shuffles for the team builder (re-roll = new seed). No OS randomness
 # (`os_rng`/`thread_rng`) — the caller supplies the seed — so nothing here
 # needs `getrandom`, which is what keeps this buildable for wasm32. ChaCha8

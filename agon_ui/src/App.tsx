@@ -42,6 +42,7 @@ import { FollowListPage } from '@/pages/FollowListPage'
 import { SportStatsPage } from '@/pages/SportStatsPage'
 import { AcceptInvitePage } from '@/pages/AcceptInvitePage'
 import { JoinMatchPage } from '@/pages/JoinMatchPage'
+import { OAuthConsentPage } from '@/pages/OAuthConsentPage'
 import { JoinTournamentPage } from '@/pages/JoinTournamentPage'
 import { PairDevicePage } from '@/pages/PairDevicePage'
 import { PairedDevicesPage } from '@/pages/PairedDevicesPage'
@@ -210,6 +211,7 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/join/:token" element={<JoinMatchPage />} />
           <Route path="/join-tournament/:token" element={<JoinTournamentPage />} />
           <Route path="/pair" element={<PairDevicePage />} />
+          <Route path="/oauth/consent" element={<OAuthConsentPage />} />
           <Route path="/search" element={<UserSearchPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/devices" element={<PairedDevicesPage />} />

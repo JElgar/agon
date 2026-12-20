@@ -288,7 +288,9 @@ pub async fn register_client(req: &Request, body: poem::Body) -> Response {
     let Ok(mut metadata) = body.into_json::<Value>().await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    if let Some(method) = metadata.get("token_endpoint_auth_method").and_then(Value::as_str)
+    if let Some(method) = metadata
+        .get("token_endpoint_auth_method")
+        .and_then(Value::as_str)
         && method.starts_with("client_secret")
     {
         metadata["token_endpoint_auth_method"] = json!("none");

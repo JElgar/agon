@@ -78,7 +78,10 @@ The `create_match` input schema is generated from the OpenAPI document, and
 
 Staging also trusts tokens from [Authorizer](https://github.com/authorizerdev/authorizer)
 at `https://auth.staging.get-agon.com`, deployed in `agon_infra`. Supabase
-tokens keep working; the app has not moved over.
+tokens keep working. The web app signs in through Authorizer once
+`pulumi config set authorizerLogin true` is applied on the stack, which sets
+`VITE_AUTHORIZER_URL` on the UI (`agon_ui/src/lib/auth`); without it the UI
+uses Supabase. Import the users first (the script below).
 
 - `AUTHORIZER_JWKS_URL` is verified alongside `SUPABASE_JWKS_URL`. An unknown
   `kid` refreshes both, and one being down does not reject the other's tokens.

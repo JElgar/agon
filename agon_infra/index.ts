@@ -2342,6 +2342,10 @@ if (authorizerEnabled) {
 							// public, self-asserted clients, so Authorizer always shows
 							// a consent screen for them.
 							"--enable-dynamic-client-registration",
+							// Agon has no second-factor screens. With MFA on (the default)
+							// a login answers "Proceed to mfa setup" instead of issuing
+							// tokens, which the web app's own form can't complete.
+							"--disable-mfa",
 							"--jwt-type=RS256",
 							"--jwt-private-key=$(JWT_PRIVATE_KEY)",
 							"--jwt-public-key=$(JWT_PUBLIC_KEY)",

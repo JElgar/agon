@@ -49,6 +49,8 @@ In the Supabase dashboard, under Authentication, OAuth Server:
 
 ## Remote MCP server
 
+In the cluster, `/mcp` and `/.well-known/oauth-protected-resource` are routed to the API at the host root (`agon-mcp-ingress`), while the REST API sits under `/api`.
+
 `agon_service` also serves an MCP server at `POST /mcp`, built on the official
 Rust SDK (`rmcp`), which handles the protocol: initialization, version
 negotiation and JSON-RPC framing. It uses the streamable HTTP transport,

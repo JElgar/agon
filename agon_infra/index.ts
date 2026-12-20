@@ -2120,6 +2120,40 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 	},
 }, { provider: k8sProvider, dependsOn: [ctrl] });
 
+// The MCP server and its OAuth protected-resource metadata are served from the
+// host root (not under /api), so clients find them at the URL the metadata
+// advertises. No rewrite: the service routes these paths as they are.
+new k8s.networking.v1.Ingress("agon-mcp-ingress", {
+	metadata: {
+		namespace: "default",
+		annotations: {
+			"kubernetes.io/ingress.class": "nginx",
+			// Shares `agon-cert` with `agon-ingress`, see agon-api-ingress.
+		},
+	},
+	spec: {
+		tls: [{
+			hosts: [fullDomain],
+			secretName: "agon-cert",
+		}],
+		rules: [{
+			host: fullDomain,
+			http: {
+				paths: ["/mcp", "/.well-known/oauth-protected-resource"].map((path) => ({
+					path,
+					pathType: "Prefix",
+					backend: {
+						service: {
+							name: service.metadata.name,
+							port: { number: 7000 },
+						},
+					},
+				})),
+			},
+		}],
+	},
+}, { provider: k8sProvider, dependsOn: [ctrl] });
+
 export const temporalDomain = `temporal.${baseDomain}`;
 const temporalIngress = new k8s.networking.v1.Ingress("temporal-ingress", {
 	metadata: {

@@ -93,3 +93,10 @@ tokens keep working; the app has not moved over.
   `AGON_OAUTH_ISSUER` points the protected-resource metadata at Authorizer.
 - Watch: not an Authorizer client. Paired devices keep using Agon's own device
   tokens (`AGON_DEVICE_JWKS`).
+
+### Moving users from Supabase
+
+`scripts/import_supabase_users_to_authorizer.py` copies Supabase users into
+Authorizer's users table with their Supabase id and password hash, so their
+token `sub` stays the same and no Agon data needs rewriting. See the script's
+header for the export query and how to run it.

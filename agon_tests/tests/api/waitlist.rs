@@ -2,8 +2,8 @@ use crate::support::assertions::{assert_forbidden, assert_status_with_content};
 use crate::support::auth::new_user;
 use crate::support::joining::{joinable_match_input, other_side_id, sides_scope};
 use crate::support::matches::side_id_for_user;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 /// A full side's `join` 409 carries a typed `kind`, not just a message —
 /// `side_full`, distinct from `already_on_roster`, so a client can offer
@@ -21,7 +21,7 @@ async fn joining_a_full_side_returns_a_typed_side_full_conflict() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -50,16 +50,8 @@ async fn joining_a_full_side_returns_a_typed_side_full_conflict() {
     )
     .await;
     match rejected {
-        Err(openapi::apis::Error::ResponseError(rc)) => {
-            assert_eq!(rc.status, reqwest::StatusCode::CONFLICT);
-            match rc.entity {
-                Some(openapi::apis::default_api::MatchesMatchIdJoinPostError::Status409(
-                    conflict,
-                )) => {
-                    assert_eq!(conflict.kind, models::RosterConflictKind::SideFull);
-                }
-                other => panic!("expected a typed SideFull conflict, got: {other:?}"),
-            }
+        Err(agon_client::Error::Conflict(conflict)) => {
+            assert_eq!(conflict.kind, models::RosterConflictKind::SideFull);
         }
         other => panic!("expected a 409 response error, got: {other:?}"),
     }
@@ -81,7 +73,7 @@ async fn joining_a_full_sides_waitlist_succeeds() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -137,7 +129,7 @@ async fn accepting_an_invite_into_a_full_match_returns_a_conflict_and_stays_pend
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -212,7 +204,7 @@ async fn waitlist_join_accepts_a_pending_invitation_in_one_step() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -273,7 +265,7 @@ async fn waitlist_join_accepts_a_pending_invitation_in_one_step() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -304,7 +296,7 @@ async fn only_a_match_admin_can_move_someone_in_off_the_waitlist() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -347,7 +339,7 @@ async fn moving_someone_in_off_the_waitlist_needs_a_free_spot() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -401,7 +393,7 @@ async fn moving_a_waitlisted_player_in_once_a_spot_frees_up() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -464,7 +456,7 @@ async fn leaving_the_waitlist_removes_the_entry() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await

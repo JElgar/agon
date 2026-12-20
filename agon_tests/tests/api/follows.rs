@@ -1,6 +1,6 @@
 use crate::support::auth::new_user;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 #[tokio::test]
 async fn follow_and_unfollow_user() {

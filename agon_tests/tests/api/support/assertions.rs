@@ -1,54 +1,43 @@
 /// Assert a client call failed with a specific HTTP status.
-pub(crate) fn assert_status<T, E: std::fmt::Debug>(
-    response: Result<T, openapi::apis::Error<E>>,
+pub(crate) fn assert_status<T>(
+    response: Result<T, agon_client::Error>,
     expected: reqwest::StatusCode,
 ) {
     match response {
         Ok(_) => panic!("expected {expected}, got success"),
-        Err(openapi::apis::Error::ResponseError(rc)) => {
-            assert_eq!(rc.status, expected, "unexpected status");
-        }
-        Err(e) => panic!("expected {expected} response error, got: {e:?}"),
+        Err(error) => assert_eq!(error.status(), Some(expected.as_u16()), "{error:?}"),
     }
 }
 
 /// Assert a client call failed with a status AND that the response body contains
 /// `expected_content` (the human-readable validation message). Verifies we get
 /// the *specific* rejection we expect, not just any error of that status.
-pub(crate) fn assert_status_with_content<T, E: std::fmt::Debug>(
-    response: Result<T, openapi::apis::Error<E>>,
+pub(crate) fn assert_status_with_content<T>(
+    response: Result<T, agon_client::Error>,
     expected: reqwest::StatusCode,
     expected_content: &str,
 ) {
     match response {
-        Ok(_) => panic!("expected {expected} ({expected_content}), got success"),
-        Err(openapi::apis::Error::ResponseError(rc)) => {
-            assert_eq!(rc.status, expected, "unexpected status");
+        Ok(_) => panic!("expected {expected}, got success"),
+        Err(error) => {
+            assert_eq!(error.status(), Some(expected.as_u16()), "{error:?}");
             assert!(
-                rc.content.contains(expected_content),
-                "expected body to contain {expected_content:?}, got: {:?}",
-                rc.content
+                error.to_string().contains(expected_content),
+                "expected {expected_content:?}, got {error:?}"
             );
         }
-        Err(e) => panic!("expected {expected} response error, got: {e:?}"),
     }
 }
 
-pub(crate) fn assert_not_found<T, E: std::fmt::Debug>(
-    response: Result<T, openapi::apis::Error<E>>,
-) {
+pub(crate) fn assert_not_found<T>(response: Result<T, agon_client::Error>) {
     assert_status(response, reqwest::StatusCode::NOT_FOUND);
 }
 
-pub(crate) fn assert_forbidden<T, E: std::fmt::Debug>(
-    response: Result<T, openapi::apis::Error<E>>,
-) {
+pub(crate) fn assert_forbidden<T>(response: Result<T, agon_client::Error>) {
     assert_status(response, reqwest::StatusCode::FORBIDDEN);
 }
 
-pub(crate) fn assert_bad_request<T, E: std::fmt::Debug>(
-    response: Result<T, openapi::apis::Error<E>>,
-) {
+pub(crate) fn assert_bad_request<T>(response: Result<T, agon_client::Error>) {
     assert_status(response, reqwest::StatusCode::BAD_REQUEST);
 }
 

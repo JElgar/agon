@@ -5,8 +5,8 @@ use crate::support::matches::{
     completed_match, create_match_input, external_invite_token, invite_externals, invite_users,
 };
 use crate::support::stats::{assert_matches_played_reaches, my_matches_played};
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 #[tokio::test]
 async fn match_invitation_appears_in_inbox_and_can_be_accepted() {
@@ -25,7 +25,7 @@ async fn match_invitation_appears_in_inbox_and_can_be_accepted() {
         .items
         .iter()
         .find(|i| {
-            matches!(&*i.context,
+            matches!(&i.context,
             models::InvitationContext::Match(ctx) if ctx.match_id == match_.id)
         })
         .expect("match invitation in inbox");
@@ -79,7 +79,7 @@ async fn accepting_a_normal_invite_updates_feed_and_stats() {
         .items
         .iter()
         .find(|i| {
-            matches!(&*i.context,
+            matches!(&i.context,
             models::InvitationContext::Match(ctx) if ctx.match_id == created.id)
         })
         .expect("match invitation in inbox");
@@ -181,7 +181,7 @@ async fn an_unassigned_roster_player_gets_no_stat_contribution() {
             .items
             .iter()
             .find(|i| {
-                matches!(&*i.context,
+                matches!(&i.context,
                 models::InvitationContext::Match(ctx) if ctx.match_id == created.id)
             })
             .unwrap_or_else(|| panic!("match invitation in {id}'s inbox"));
@@ -309,7 +309,7 @@ async fn invitation_can_be_fetched_and_declined() {
     let detail = inbox
         .items
         .iter()
-        .find(|i| matches!(&*i.context, models::InvitationContext::Match(ctx) if ctx.match_id == match_.id))
+        .find(|i| matches!(&i.context, models::InvitationContext::Match(ctx) if ctx.match_id == match_.id))
         .expect("invitation in inbox");
     let invitation_id = detail.invitation.id.clone();
 

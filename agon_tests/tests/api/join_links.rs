@@ -4,15 +4,15 @@ use crate::support::assertions::{
 use crate::support::auth::new_user;
 use crate::support::joining::{any_side_scope, joinable_match_input, other_side_id, sides_scope};
 use crate::support::matches::{create_match_input, side_id_for_user};
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 /// A join-link scope allowing any of the match's sides, but never unassigned
 /// (also capped by the match — see `any_side_scope`).
 fn side_required_scope() -> models::JoinLinkScope {
     models::JoinLinkScope {
         side_ids: None,
-        allow_unassigned: Some(false),
+        allow_unassigned: false,
     }
 }
 
@@ -20,7 +20,7 @@ fn side_required_scope() -> models::JoinLinkScope {
 fn unassigned_scope() -> models::JoinLinkScope {
     models::JoinLinkScope {
         side_ids: Some(vec![]),
-        allow_unassigned: Some(true),
+        allow_unassigned: true,
     }
 }
 
@@ -37,7 +37,7 @@ async fn join_link_scoped_to_one_side_assigns_it_directly() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -59,7 +59,7 @@ async fn join_link_scoped_to_one_side_assigns_it_directly() {
     let player = joined
         .players
         .iter()
-        .find(|p| matches!(&*p.member, models::Member::User(u) if u.user_id == joiner.profile.id))
+        .find(|p| matches!(&p.member, models::Member::User(u) if u.user_id == joiner.profile.id))
         .unwrap();
     assert_eq!(player.role, models::MatchPlayerRole::Player);
 }
@@ -80,7 +80,7 @@ async fn joining_a_match_twice_via_the_same_link_is_rejected() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -104,7 +104,7 @@ async fn joining_a_match_twice_via_the_same_link_is_rejected() {
     assert_eq!(joined.viewer_role, None);
     assert!(
         joined.players.iter().any(
-            |p| matches!(&*p.member, models::Member::User(u) if u.user_id == joiner.profile.id)
+            |p| matches!(&p.member, models::Member::User(u) if u.user_id == joiner.profile.id)
         ),
         "joiner is on the roster after joining"
     );
@@ -137,7 +137,7 @@ async fn joining_a_match_twice_via_the_same_link_is_rejected() {
             .players
             .iter()
             .filter(
-                |p| matches!(&*p.member, models::Member::User(u) if u.user_id == joiner.profile.id)
+                |p| matches!(&p.member, models::Member::User(u) if u.user_id == joiner.profile.id)
             )
             .count(),
         1
@@ -156,7 +156,7 @@ async fn join_link_scoped_to_one_side_rejects_the_other() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![other_side_id(&created, &side_a)])),
+            scope: sides_scope(vec![other_side_id(&created, &side_a)]),
         },
     )
     .await
@@ -197,7 +197,7 @@ async fn match_disallowing_unassigned_caps_a_links_own_setting() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(any_side_scope()),
+            scope: any_side_scope(),
         },
     )
     .await
@@ -250,7 +250,7 @@ async fn link_requiring_a_side_rejects_an_unassigned_join() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(side_required_scope()),
+            scope: side_required_scope(),
         },
     )
     .await
@@ -299,7 +299,7 @@ async fn side_capacity_is_enforced() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -345,7 +345,7 @@ async fn overall_capacity_is_derived_from_every_sides_cap() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(unassigned_scope()),
+            scope: unassigned_scope(),
         },
     )
     .await
@@ -392,7 +392,7 @@ async fn leaving_frees_the_spot_for_a_new_join() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -483,7 +483,7 @@ async fn a_declined_invite_does_not_hold_a_spot() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -546,7 +546,7 @@ async fn accepting_an_invite_takes_the_last_spot_on_a_side() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(sides_scope(vec![side_b.clone()])),
+            scope: sides_scope(vec![side_b.clone()]),
         },
     )
     .await
@@ -576,7 +576,7 @@ async fn revoked_join_link_cannot_be_used() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(any_side_scope()),
+            scope: any_side_scope(),
         },
     )
     .await
@@ -614,7 +614,7 @@ async fn create_join_link_validates_its_sides_scope() {
             &owner_config,
             &created.id,
             models::CreateJoinLinkInput {
-                scope: Box::new(sides_scope(vec![])),
+                scope: sides_scope(vec![]),
             },
         )
         .await,
@@ -624,7 +624,7 @@ async fn create_join_link_validates_its_sides_scope() {
             &owner_config,
             &created.id,
             models::CreateJoinLinkInput {
-                scope: Box::new(sides_scope(vec!["not-a-real-side".to_string()])),
+                scope: sides_scope(vec!["not-a-real-side".to_string()]),
             },
         )
         .await,
@@ -644,11 +644,12 @@ async fn leaving_releases_both_public_caps_for_a_replacement() {
         &m.id,
         models::OpenJoinScopeInput {
             mode: models::OpenJoinScopeKind::MatchWide,
-            policy: Some(Box::new(models::OpenJoinPolicyInput {
+            policy: Some(models::OpenJoinPolicyInput {
                 audience: models::OpenJoinAudience::Individuals,
                 max_open_spots: Some(1),
-                ..Default::default()
-            })),
+                min_matches_played: None,
+                requires_approval: false,
+            }),
         },
     )
     .await
@@ -658,7 +659,7 @@ async fn leaving_releases_both_public_caps_for_a_replacement() {
         &m.id,
         side,
         models::SideOpenJoinInput {
-            enabled: Some(true),
+            enabled: true,
             max_open_spots: Some(1),
             ..Default::default()
         },
@@ -698,14 +699,14 @@ async fn creating_a_join_link_with_the_same_scope_returns_the_existing_one() {
         matches_match_id_join_links_post(
             &owner_config,
             &created.id,
-            models::CreateJoinLinkInput {
-                scope: Box::new(scope),
-            },
+            models::CreateJoinLinkInput { scope: scope },
         )
     };
 
     let any = create(any_side_scope()).await.expect("create any link");
-    let again = create(any_side_scope()).await.expect("create any link again");
+    let again = create(any_side_scope())
+        .await
+        .expect("create any link again");
     assert_eq!(any.id, again.id);
 
     // A different scope is its own link, and its side order doesn't matter.

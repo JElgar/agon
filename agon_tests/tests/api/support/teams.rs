@@ -1,14 +1,11 @@
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 
 /// Every member of a team, across all pages of `GET /teams/:id/members` — a
 /// squad in these tests never comes close to one page, but walking pages
 /// rather than assuming one keeps this honest as the paginated endpoint it is.
-pub(crate) async fn all_team_members(
-    config: &Configuration,
-    team_id: &str,
-) -> Vec<models::TeamMember> {
+pub(crate) async fn all_team_members(config: &Client, team_id: &str) -> Vec<models::TeamMember> {
     let mut items = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
@@ -29,7 +26,7 @@ pub(crate) async fn all_team_members(
 fn member_user_and_membership_ids(members: &[models::TeamMember]) -> Vec<(String, String)> {
     members
         .iter()
-        .filter_map(|m| match &*m.member {
+        .filter_map(|m| match &m.member {
             models::Member::User(u) => Some((u.user_id.clone(), u.id.clone())),
             models::Member::External(_) => None,
         })

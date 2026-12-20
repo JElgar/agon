@@ -1,38 +1,30 @@
 use crate::support::auth::new_user;
-use crate::support::live::{bearer, football_match_input};
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use crate::support::live::football_match_input;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 
 async fn post_metric_batch(
-    config: &Configuration,
+    config: &Client,
     match_id: &str,
     body: serde_json::Value,
-) -> reqwest::StatusCode {
-    reqwest::Client::new()
-        .post(format!("{}/matches/{match_id}/metrics", config.base_path))
-        .bearer_auth(bearer(config))
-        .json(&body)
-        .send()
-        .await
-        .expect("send metrics batch")
-        .status()
+) -> Result<(), agon_client::Error> {
+    let batch = serde_json::from_value(body).expect("typed metric fixture");
+    matches_match_id_metrics_post(config, match_id, batch).await
 }
 
-async fn get_json(config: &Configuration, path: &str) -> serde_json::Value {
-    let res = reqwest::Client::new()
-        .get(format!("{}{path}", config.base_path))
-        .bearer_auth(bearer(config))
-        .send()
-        .await
-        .expect("send get");
-    assert!(
-        res.status().is_success(),
-        "GET {path} failed: {} {}",
-        res.status(),
-        res.text().await.unwrap_or_default()
-    );
-    res.json().await.expect("parse json")
+async fn gps_series(config: &Client, match_id: &str, user_id: &str) -> Box<models::GpsSeries> {
+    let models::PlayerMetricSeries::Gps(series) = matches_match_id_players_user_id_metrics_get(
+        config,
+        match_id,
+        user_id,
+        models::MetricKind::Gps,
+    )
+    .await
+    .unwrap() else {
+        panic!("expected GPS")
+    };
+    series
 }
 
 fn heart_rate_batch(started_at: &str, bpms: &[u32]) -> serde_json::Value {
@@ -60,7 +52,7 @@ fn gps_batch(started_at: &str, fixes: usize, quality: u8) -> serde_json::Value {
     })
 }
 
-async fn match_with_owner() -> (Configuration, models::User, String) {
+async fn match_with_owner() -> (Client, models::User, String) {
     let (owner_config, owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
     let created = matches_post(&owner_config, football_match_input(&invitee.profile.id))
@@ -81,7 +73,7 @@ async fn heart_rate_and_distance_batches_build_a_summary_and_series() {
             heart_rate_batch("2026-06-01T10:00:00.000Z", &[120, 150, 180])
         )
         .await
-        .is_success()
+        .is_ok()
     );
     assert!(
         post_metric_batch(
@@ -90,7 +82,7 @@ async fn heart_rate_and_distance_batches_build_a_summary_and_series() {
             heart_rate_batch("2026-06-01T10:02:00.000Z", &[130, 140])
         )
         .await
-        .is_success()
+        .is_ok()
     );
     assert!(
         post_metric_batch(
@@ -106,43 +98,56 @@ async fn heart_rate_and_distance_batches_build_a_summary_and_series() {
             })
         )
         .await
-        .is_success()
+        .is_ok()
     );
 
-    let summary = get_json(
-        &config,
-        &format!("/matches/{match_id}/players/{uid}/metrics/summary"),
-    )
-    .await;
-    assert_eq!(summary["max_heart_rate_bpm"], 180);
-    assert_eq!(summary["avg_heart_rate_bpm"], 144); // (120+150+180+130+140)/5
-    assert_eq!(summary["distance_m"], 30.5);
-    assert_eq!(summary["gps_heat_map_available"], false);
+    let summary = matches_match_id_players_user_id_metrics_summary_get(&config, &match_id, &uid)
+        .await
+        .unwrap();
+    assert_eq!(summary.max_heart_rate_bpm, Some(180));
+    assert_eq!(summary.avg_heart_rate_bpm, Some(144)); // (120+150+180+130+140)/5
+    assert_eq!(summary.distance_m, Some(30.5));
+    assert_eq!(summary.gps_heat_map_available, false);
 
-    let all = get_json(&config, &format!("/matches/{match_id}/metrics/summary")).await;
-    assert_eq!(all["players"].as_array().unwrap().len(), 1);
+    let all = matches_match_id_metrics_summary_get(&config, &match_id)
+        .await
+        .unwrap();
+    assert_eq!(all.players.len(), 1);
 
-    let series = get_json(
-        &config,
-        &format!("/matches/{match_id}/players/{uid}/metrics?metric=heart_rate"),
-    )
-    .await;
-    assert_eq!(series["metric"], "heart_rate");
-    let points = series["points"].as_array().unwrap();
+    let models::PlayerMetricSeries::HeartRate(series) =
+        matches_match_id_players_user_id_metrics_get(
+            &config,
+            &match_id,
+            &uid,
+            models::MetricKind::HeartRate,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected heart_rate")
+    };
+    let points = series.points;
     assert_eq!(points.len(), 5);
-    assert_eq!(points[0]["bpm"], 120);
-    assert_eq!(points[3]["bpm"], 130);
-    let first = points[0]["at"].as_str().unwrap();
+    assert_eq!(points[0].bpm, 120);
+    assert_eq!(points[3].bpm, 130);
+    let first = points[0].at.to_rfc3339();
     assert!(first.starts_with("2026-06-01T10:00:00"), "{first}");
-    let fourth = points[3]["at"].as_str().unwrap();
+    let fourth = points[3].at.to_rfc3339();
     assert!(fourth.starts_with("2026-06-01T10:02:00"), "{fourth}");
 
-    let distance = get_json(
-        &config,
-        &format!("/matches/{match_id}/players/{uid}/metrics?metric=distance"),
-    )
-    .await;
-    assert_eq!(distance["points"].as_array().unwrap().len(), 2);
+    let models::PlayerMetricSeries::Distance(distance) =
+        matches_match_id_players_user_id_metrics_get(
+            &config,
+            &match_id,
+            &uid,
+            models::MetricKind::Distance,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected distance")
+    };
+    assert_eq!(distance.points.len(), 2);
 }
 
 #[tokio::test]
@@ -154,26 +159,27 @@ async fn a_resent_batch_is_not_counted_twice() {
     assert!(
         post_metric_batch(&config, &match_id, batch.clone())
             .await
-            .is_success()
+            .is_ok()
     );
-    assert!(
-        post_metric_batch(&config, &match_id, batch)
-            .await
-            .is_success()
-    );
+    assert!(post_metric_batch(&config, &match_id, batch).await.is_ok());
 
-    let summary = get_json(
-        &config,
-        &format!("/matches/{match_id}/players/{uid}/metrics/summary"),
-    )
-    .await;
-    assert_eq!(summary["avg_heart_rate_bpm"], 150);
-    let series = get_json(
-        &config,
-        &format!("/matches/{match_id}/players/{uid}/metrics?metric=heart_rate"),
-    )
-    .await;
-    assert_eq!(series["points"].as_array().unwrap().len(), 2);
+    let summary = matches_match_id_players_user_id_metrics_summary_get(&config, &match_id, &uid)
+        .await
+        .unwrap();
+    assert_eq!(summary.avg_heart_rate_bpm, Some(150));
+    let models::PlayerMetricSeries::HeartRate(series) =
+        matches_match_id_players_user_id_metrics_get(
+            &config,
+            &match_id,
+            &uid,
+            models::MetricKind::HeartRate,
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected heart_rate")
+    };
+    assert_eq!(series.points.len(), 2);
 }
 
 #[tokio::test]
@@ -189,26 +195,23 @@ async fn metrics_survive_a_score_change_on_the_match() {
             heart_rate_batch("2026-06-01T10:00:00.000Z", &[140])
         )
         .await
-        .is_success()
+        .is_ok()
     );
     let (other_config, _other) = new_user().await;
     matches_match_id_likes_post(&other_config, &match_id)
         .await
         .expect("like match");
 
-    let summary = get_json(
-        &config,
-        &format!("/matches/{match_id}/players/{uid}/metrics/summary"),
-    )
-    .await;
-    assert_eq!(summary["max_heart_rate_bpm"], 140);
+    let summary = matches_match_id_players_user_id_metrics_summary_get(&config, &match_id, &uid)
+        .await
+        .unwrap();
+    assert_eq!(summary.max_heart_rate_bpm, Some(140));
 }
 
 #[tokio::test]
 async fn gps_heat_map_needs_enough_good_fixes() {
     let (config, owner, match_id) = match_with_owner().await;
     let uid = owner.profile.id;
-    let series_path = format!("/matches/{match_id}/players/{uid}/metrics?metric=gps");
 
     // Too few fixes, however good.
     assert!(
@@ -218,11 +221,11 @@ async fn gps_heat_map_needs_enough_good_fixes() {
             gps_batch("2026-06-01T10:00:00.000Z", 10, 4)
         )
         .await
-        .is_success()
+        .is_ok()
     );
-    let series = get_json(&config, &series_path).await;
-    assert_eq!(series["available"], false);
-    assert!(series["points"].as_array().unwrap().is_empty());
+    let series = gps_series(&config, &match_id, &uid).await;
+    assert_eq!(series.available, false);
+    assert!(series.points.is_empty());
 
     // Enough fixes overall, but mostly poor quality.
     assert!(
@@ -232,9 +235,9 @@ async fn gps_heat_map_needs_enough_good_fixes() {
             gps_batch("2026-06-01T10:01:00.000Z", 100, 2)
         )
         .await
-        .is_success()
+        .is_ok()
     );
-    assert_eq!(get_json(&config, &series_path).await["available"], false);
+    assert_eq!(gps_series(&config, &match_id, &uid).await.available, false);
 
     // Good fixes bring the good share above 80%.
     assert!(
@@ -244,19 +247,17 @@ async fn gps_heat_map_needs_enough_good_fixes() {
             gps_batch("2026-06-01T10:10:00.000Z", 400, 4)
         )
         .await
-        .is_success()
+        .is_ok()
     );
-    let series = get_json(&config, &series_path).await;
-    assert_eq!(series["available"], true);
+    let series = gps_series(&config, &match_id, &uid).await;
+    assert_eq!(series.available, true);
     // Only the good fixes (10 + 400) are returned, not the 100 poor ones.
-    assert_eq!(series["points"].as_array().unwrap().len(), 410);
+    assert_eq!(series.points.len(), 410);
 
-    let summary = get_json(
-        &config,
-        &format!("/matches/{match_id}/players/{uid}/metrics/summary"),
-    )
-    .await;
-    assert_eq!(summary["gps_heat_map_available"], true);
+    let summary = matches_match_id_players_user_id_metrics_summary_get(&config, &match_id, &uid)
+        .await
+        .unwrap();
+    assert_eq!(summary.gps_heat_map_available, true);
 }
 
 #[tokio::test]
@@ -268,9 +269,9 @@ async fn metric_batches_are_validated() {
         "started_at": "2026-06-01T10:00:00.000Z",
         "samples": [],
     });
-    assert_eq!(
+    crate::support::assertions::assert_status(
         post_metric_batch(&config, &match_id, empty).await,
-        reqwest::StatusCode::BAD_REQUEST
+        reqwest::StatusCode::BAD_REQUEST,
     );
 
     let bad_latitude = serde_json::json!({
@@ -278,15 +279,15 @@ async fn metric_batches_are_validated() {
         "started_at": "2026-06-01T10:00:00.000Z",
         "samples": [{ "offset_s": 0, "lat": 123.0, "lng": 0.0, "quality": 4 }],
     });
-    assert_eq!(
+    crate::support::assertions::assert_status(
         post_metric_batch(&config, &match_id, bad_latitude).await,
-        reqwest::StatusCode::BAD_REQUEST
+        reqwest::StatusCode::BAD_REQUEST,
     );
 
     let too_many = heart_rate_batch("2026-06-01T10:00:00.000Z", &vec![100; 501]);
-    assert_eq!(
+    crate::support::assertions::assert_status(
         post_metric_batch(&config, &match_id, too_many).await,
-        reqwest::StatusCode::BAD_REQUEST
+        reqwest::StatusCode::BAD_REQUEST,
     );
 
     // A sample shaped for another metric is rejected as malformed.
@@ -296,8 +297,17 @@ async fn metric_batches_are_validated() {
         "samples": [{ "offset_s": 0, "bpm": 120 }],
     });
     assert!(
-        post_metric_batch(&config, &match_id, wrong_shape)
+        config
+            .request(
+                reqwest::Method::POST,
+                &format!("/matches/{match_id}/metrics")
+            )
+            .unwrap()
+            .json(&wrong_shape)
+            .send()
             .await
+            .unwrap()
+            .status()
             .is_client_error()
     );
 }
@@ -308,13 +318,13 @@ async fn only_players_in_the_match_can_record_metrics() {
     let (stranger, _user) = new_user().await;
     let batch = heart_rate_batch("2026-06-01T10:00:00.000Z", &[120]);
 
-    assert_eq!(
+    crate::support::assertions::assert_status(
         post_metric_batch(&stranger, &match_id, batch.clone()).await,
-        reqwest::StatusCode::FORBIDDEN
+        reqwest::StatusCode::FORBIDDEN,
     );
-    assert_eq!(
+    crate::support::assertions::assert_status(
         post_metric_batch(&stranger, "no-such-match", batch).await,
-        reqwest::StatusCode::NOT_FOUND
+        reqwest::StatusCode::NOT_FOUND,
     );
 }
 
@@ -322,12 +332,10 @@ async fn only_players_in_the_match_can_record_metrics() {
 async fn a_player_with_no_metrics_has_an_empty_summary() {
     let (config, owner, match_id) = match_with_owner().await;
     let uid = owner.profile.id;
-    let summary = get_json(
-        &config,
-        &format!("/matches/{match_id}/players/{uid}/metrics/summary"),
-    )
-    .await;
-    assert!(summary["max_heart_rate_bpm"].is_null());
-    assert!(summary["distance_m"].is_null());
-    assert_eq!(summary["gps_heat_map_available"], false);
+    let summary = matches_match_id_players_user_id_metrics_summary_get(&config, &match_id, &uid)
+        .await
+        .unwrap();
+    assert!(summary.max_heart_rate_bpm.is_none());
+    assert!(summary.distance_m.is_none());
+    assert_eq!(summary.gps_heat_map_available, false);
 }

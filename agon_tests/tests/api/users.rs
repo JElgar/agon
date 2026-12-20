@@ -1,8 +1,8 @@
 use crate::support::assertions::{assert_bad_request, assert_status_with_content};
 use crate::support::auth::{JwtData, config_with_email, new_user, sign_es256};
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 use uuid::Uuid;
 
 #[tokio::test]
@@ -46,11 +46,7 @@ async fn signup_without_an_email_claim_is_rejected() {
         aud: "authenticated".to_string(),
         email: None,
     });
-    let config = Configuration {
-        base_path: std::env::var("AGON_SERVICE_URL").expect("AGON_SERVICE_URL must be set"),
-        bearer_access_token: Some(token),
-        ..Default::default()
-    };
+    let config = Client::new(&std::env::var("AGON_SERVICE_URL").unwrap(), &token).unwrap();
 
     let response = users_post(
         &config,

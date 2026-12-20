@@ -3,8 +3,8 @@ use crate::support::auth::new_user;
 use crate::support::matches::{
     create_match_input, invite_externals, iso_offset_hours, match_between, side_id_for_user,
 };
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 #[tokio::test]
 async fn create_and_get_match() {
@@ -178,7 +178,7 @@ async fn clearing_the_name_of_an_empty_side_is_rejected() {
 fn ad_hoc_side(
     client_id: &str,
     name: Option<&str>,
-    max_players: Option<i32>,
+    max_players: Option<u32>,
 ) -> models::CreateMatchSideInput {
     models::CreateMatchSideInput {
         tournament_squad: None,
@@ -221,7 +221,7 @@ fn side_of<'a>(m: &'a models::Match, player_name: &str) -> &'a models::MatchSide
     let side_id = m
         .players
         .iter()
-        .find_map(|p| match &*p.member {
+        .find_map(|p| match &p.member {
             models::Member::External(e) if e.display_name == player_name => p.side_id.clone(),
             _ => None,
         })

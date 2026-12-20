@@ -4,11 +4,11 @@ use crate::support::joining::{
     accept_invitation, any_side_scope, joinable_match_input, other_side_id, sides_scope,
 };
 use crate::support::matches::{invite_users, side_id_for_user};
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 
-fn ranked_joinable_match_input(side_b_max: Option<i32>) -> models::CreateMatchInput {
+fn ranked_joinable_match_input(side_b_max: Option<u32>) -> models::CreateMatchInput {
     let mut input = joinable_match_input(None, None, side_b_max);
     input.ranked = Some(true);
     input
@@ -16,7 +16,7 @@ fn ranked_joinable_match_input(side_b_max: Option<i32>) -> models::CreateMatchIn
 
 /// A join link onto `match_id` scoped to `side_ids`, or to any side if `None`.
 async fn join_link_for(
-    config: &Configuration,
+    config: &Client,
     match_id: &str,
     side_ids: Option<Vec<String>>,
 ) -> models::JoinLink {
@@ -27,9 +27,7 @@ async fn join_link_for(
     matches_match_id_join_links_post(
         config,
         match_id,
-        models::CreateJoinLinkInput {
-            scope: Box::new(scope),
-        },
+        models::CreateJoinLinkInput { scope: scope },
     )
     .await
     .expect("create join link")
@@ -38,10 +36,10 @@ async fn join_link_for(
 /// Join `match_id` through a link's `token`, or through team membership if
 /// `None`.
 async fn join_match(
-    config: &Configuration,
+    config: &Client,
     match_id: &str,
     token: Option<&str>,
-) -> Result<models::Match, openapi::apis::Error<MatchesMatchIdJoinPostError>> {
+) -> Result<models::Match, agon_client::Error> {
     matches_match_id_join_post(
         config,
         match_id,
@@ -56,10 +54,10 @@ async fn join_match(
 /// Join `match_id`'s waitlist through a link's `token` (or, with `None`, a
 /// pending invitation or team membership).
 async fn join_waitlist(
-    config: &Configuration,
+    config: &Client,
     match_id: &str,
     token: Option<&str>,
-) -> Result<models::WaitlistEntry, openapi::apis::Error<MatchesMatchIdWaitlistJoinPostError>> {
+) -> Result<models::WaitlistEntry, agon_client::Error> {
     matches_match_id_waitlist_join_post(
         config,
         match_id,
@@ -77,11 +75,11 @@ fn is_on_roster(match_: &models::Match, user_id: &str) -> bool {
     match_
         .players
         .iter()
-        .any(|p| matches!(&*p.member, models::Member::User(u) if u.user_id == user_id))
+        .any(|p| matches!(&p.member, models::Member::User(u) if u.user_id == user_id))
 }
 
 /// The user ids on `match_id`'s waitlist, longest-waiting first.
-async fn waitlisted_user_ids(config: &Configuration, match_id: &str) -> Vec<String> {
+async fn waitlisted_user_ids(config: &Client, match_id: &str) -> Vec<String> {
     matches_match_id_waitlist_get(config, match_id)
         .await
         .expect("list waitlist")
@@ -266,7 +264,7 @@ async fn switching_to_ranked_needs_everyone_in_a_spot_to_have_an_account() {
     let guest_player_id = with_guest
         .players
         .iter()
-        .find_map(|p| match &*p.member {
+        .find_map(|p| match &p.member {
             models::Member::External(guest) => Some(guest.id.clone()),
             models::Member::User(_) => None,
         })
@@ -310,7 +308,7 @@ fn invitation_status_for<'a>(
     match_: &'a models::Match,
     user_id: &str,
 ) -> Option<&'a models::InvitationStatus> {
-    match_.players.iter().find_map(|p| match &*p.member {
+    match_.players.iter().find_map(|p| match &p.member {
         models::Member::User(u) if u.user_id == user_id => {
             u.invitation.as_ref().map(|inv| &inv.status)
         }

@@ -5,9 +5,9 @@ use crate::support::matches::{
     create_match_input, external_invite_token, grant_side_admin, invite_users, iso_offset_hours,
     simple_score,
 };
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 
 /// A scheduled (tomorrow) tennis match: the creator plays on side "a", with
 /// `opponent_id` invited onto side "b", ranked or friendly as asked. The
@@ -93,17 +93,14 @@ async fn invitations_and_join_links_show_whether_the_match_is_ranked() {
         &config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(any_side_scope()),
+            scope: any_side_scope(),
         },
     )
     .await
     .expect("create join link");
 
     // Both previews are public: no bearer token.
-    let public = Configuration {
-        base_path: std::env::var("AGON_SERVICE_URL").expect("AGON_SERVICE_URL must be set"),
-        ..Default::default()
-    };
+    let public = Client::anonymous(&std::env::var("AGON_SERVICE_URL").unwrap()).unwrap();
     let preview = join_links_by_token_token_get(&public, &link.token)
         .await
         .expect("join link preview");
@@ -130,7 +127,7 @@ async fn invitations_and_join_links_show_whether_the_match_is_ranked() {
     let by_token = invitations_by_token_token_get(&public, &invite_token)
         .await
         .expect("invitation preview by token");
-    let models::InvitationContext::Match(ctx) = &*by_token.context else {
+    let models::InvitationContext::Match(ctx) = &by_token.context else {
         panic!("expected a match invitation");
     };
     assert!(ctx.ranked);
@@ -142,7 +139,7 @@ async fn invitations_and_join_links_show_whether_the_match_is_ranked() {
     let ctx = inbox
         .items
         .iter()
-        .find_map(|item| match &*item.context {
+        .find_map(|item| match &item.context {
             models::InvitationContext::Match(ctx) if ctx.match_id == created.id => Some(ctx),
             _ => None,
         })
@@ -265,7 +262,7 @@ async fn ranked_cannot_be_changed_once_a_score_has_been_submitted() {
         &config,
         &scheduled.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 6, 3))),
+            score: Some(simple_score(&side_a, &side_b, 6, 3)),
             winner_side_id: Some(side_a.clone()),
             ..Default::default()
         },
@@ -320,7 +317,7 @@ async fn ranked_stays_locked_after_a_submitted_score_is_disputed() {
         &opponent_config,
         &scheduled.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 6, 3))),
+            score: Some(simple_score(&side_a, &side_b, 6, 3)),
             winner_side_id: Some(side_a.clone()),
             ..Default::default()
         },
@@ -467,7 +464,7 @@ async fn ranked_cannot_be_flipped_by_the_same_request_that_submits_the_score() {
             &config,
             &scheduled.id,
             models::UpdateMatchInput {
-                score: Some(Box::new(simple_score(&side_a, &side_b, 3, 6))),
+                score: Some(simple_score(&side_a, &side_b, 3, 6)),
                 winner_side_id: Some(side_b.clone()),
                 ranked: Some(false),
                 ..Default::default()
@@ -512,7 +509,7 @@ async fn re_sending_an_unchanged_ranked_flag_is_accepted_on_a_locked_match() {
         &config,
         &scheduled.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 6, 3))),
+            score: Some(simple_score(&side_a, &side_b, 6, 3)),
             winner_side_id: Some(side_a.clone()),
             ..Default::default()
         },
@@ -554,13 +551,10 @@ async fn the_sport_of_a_ranked_match_cannot_be_changed() {
     )
     .await
     .expect("create ranked match");
-    let client = reqwest::Client::new();
-    let token = config.bearer_access_token.clone().expect("a bearer token");
-    let url = format!("{}/matches/{}", config.base_path, created.id);
     let try_changing_sport_to = |sport: &'static str| {
-        client
-            .patch(&url)
-            .bearer_auth(&token)
+        config
+            .request(reqwest::Method::PATCH, &format!("/matches/{}", created.id))
+            .unwrap()
             .json(&serde_json::json!({ "match_type": sport }))
             .send()
     };
@@ -590,7 +584,7 @@ async fn the_sport_of_a_ranked_match_cannot_be_changed() {
         &config,
         &created.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 6, 3))),
+            score: Some(simple_score(&side_a, &side_b, 6, 3)),
             winner_side_id: Some(side_a.clone()),
             ..Default::default()
         },

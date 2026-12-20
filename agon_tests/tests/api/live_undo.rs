@@ -1,11 +1,11 @@
 use crate::support::assertions::{assert_not_found, assert_status, assert_status_with_content};
 use crate::support::auth::new_user;
 use crate::support::live::{
-    append_live_events_raw, netball_foul_event_json, netball_goal_event_json, netball_match_input,
+    append_live_events, netball_foul_event_json, netball_goal_event_json, netball_match_input,
 };
 use crate::support::matches::{accept_match_invitation, iso_offset_hours};
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 // ---------------------------------------------------------------------------
 // Undo (`DELETE /matches/:id/live/events/:seq`) — restricted to the log's
@@ -41,7 +41,7 @@ async fn live_seq_endpoint_reflects_the_real_counter_not_the_physical_log_max() 
         .expect("get live seq");
     assert_eq!(seq.last_seq, 0);
 
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -80,7 +80,7 @@ async fn live_seq_endpoint_reflects_the_real_counter_not_the_physical_log_max() 
 
     // And it's exactly the value the very next append needs as
     // expected_last_seq — the point of the whole endpoint.
-    let after_append = append_live_events_raw(
+    let after_append = append_live_events(
         &owner_config,
         &created.id,
         seq.last_seq,
@@ -105,31 +105,21 @@ async fn only_a_match_admin_can_record_or_undo_live_events() {
     let side_a = created.sides[0].id.clone();
 
     // A plain participant may not append a live event...
-    let res = reqwest::Client::new()
-        .post(format!(
-            "{}/matches/{}/live/events",
-            participant_config.base_path, created.id
-        ))
-        .bearer_auth(
-            participant_config
-                .bearer_access_token
-                .as_ref()
-                .expect("config has a bearer token"),
-        )
-        .json(&serde_json::json!({
-            "expected_last_seq": 0,
-            "events": [{
-                "occurred_at": iso_offset_hours(0),
-                "event": netball_goal_event_json(&side_a, false),
-            }],
-        }))
-        .send()
-        .await
-        .expect("send append request");
-    assert_eq!(res.status(), reqwest::StatusCode::FORBIDDEN);
-
+    assert_status(
+        participant_config
+            .append(
+                &created.id,
+                0,
+                vec![models::NewLiveEventInput {
+                    occurred_at: iso_offset_hours(0),
+                    event: serde_json::from_value(netball_goal_event_json(&side_a, false)).unwrap(),
+                }],
+            )
+            .await,
+        reqwest::StatusCode::FORBIDDEN,
+    );
     // ...nor undo one the admin recorded.
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -168,7 +158,7 @@ async fn undoing_the_tip_lets_scoring_continue_without_reusing_its_seq() {
 
     // Three events: two goals for A (seq 1, 2), then a foul on B (seq 3) that
     // we'll undo.
-    let snapshot = append_live_events_raw(
+    let snapshot = append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -193,7 +183,7 @@ async fn undoing_the_tip_lets_scoring_continue_without_reusing_its_seq() {
         after_undo.last_seq, 4,
         "last_seq after undoing seq 3 must be the bumped counter (4)"
     );
-    match *after_undo.score {
+    match after_undo.score {
         models::Score::Netball(s) => {
             // The foul is gone from the derived score...
             assert_eq!(s.fouls.as_ref().map(Vec::len), Some(0));
@@ -206,7 +196,7 @@ async fn undoing_the_tip_lets_scoring_continue_without_reusing_its_seq() {
 
     // The very next append — this is the call that used to 409 forever after
     // an undo — using the `last_seq` the delete just handed back.
-    let after_append = append_live_events_raw(
+    let after_append = append_live_events(
         &owner_config,
         &created.id,
         after_undo.last_seq,
@@ -224,7 +214,7 @@ async fn undoing_the_tip_lets_scoring_continue_without_reusing_its_seq() {
     let page = matches_match_id_live_events_get(&owner_config, &created.id, None, None)
         .await
         .expect("list live events");
-    let seqs: Vec<i32> = page.items.iter().map(|e| e.seq).collect();
+    let seqs: Vec<u32> = page.items.iter().map(|e| e.seq).collect();
     assert_eq!(seqs, vec![1, 2, 5]);
 
     let score = matches_match_id_score_get(&owner_config, &created.id)
@@ -256,7 +246,7 @@ async fn undoing_a_non_tip_event_is_rejected() {
         .expect("create match");
     let side_a = created.sides[0].id.clone();
 
-    let snapshot = append_live_events_raw(
+    let snapshot = append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -300,7 +290,7 @@ async fn retrying_an_undo_with_the_same_seq_is_rejected_as_non_tip() {
         .expect("create match");
     let side_a = created.sides[0].id.clone();
 
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -341,7 +331,7 @@ async fn undoing_the_bumped_tip_with_nothing_left_to_delete_is_not_found() {
         .expect("create match");
     let side_a = created.sides[0].id.clone();
 
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -378,7 +368,7 @@ async fn undoing_a_matchs_only_live_event_takes_it_out_of_in_progress() {
     assert!(matches!(created.status, models::MatchStatus::Scheduled));
     let side_a = created.sides[0].id.clone();
 
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -432,7 +422,7 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     let side_b = created.sides[1].id.clone();
 
     // Three events: two goals for A (seq 1, 2), then a foul on B (seq 3).
-    let snapshot = append_live_events_raw(
+    let snapshot = append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -450,7 +440,7 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
         .await
         .expect("undo the foul");
     assert_eq!(after_first.last_seq, 4);
-    match *after_first.score {
+    match after_first.score {
         models::Score::Netball(s) => {
             assert_eq!(s.fouls.as_ref().map(Vec::len), Some(0));
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(2));
@@ -470,7 +460,7 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     // (5): `live_seq` tracks "how many mutations have ever happened", not
     // "how many events currently exist".
     assert_eq!(after_second.last_seq, 5);
-    match *after_second.score {
+    match after_second.score {
         models::Score::Netball(s) => {
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(1));
             assert_eq!(s.score.get(&side_a), Some(&1));
@@ -487,7 +477,7 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
         .await
         .expect("undo the first goal");
     assert_eq!(after_third.last_seq, 6);
-    match *after_third.score {
+    match after_third.score {
         models::Score::Netball(s) => {
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(0));
             assert_eq!(
@@ -522,7 +512,7 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     // `expected_last_seq` must be `after_third.last_seq` (6) — the climbed
     // counter, not 0 — even though every event ever recorded has now been
     // undone.
-    let after_append = append_live_events_raw(
+    let after_append = append_live_events(
         &owner_config,
         &created.id,
         after_third.last_seq,
@@ -532,7 +522,7 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     // Lands at seq 7, continuing on from the counter — not seq 1, which
     // would silently collide with the (deleted) first goal's old identity.
     assert_eq!(after_append.last_seq, 7);
-    match *after_append.score {
+    match after_append.score {
         models::Score::Netball(s) => {
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(1));
             assert_eq!(s.score.get(&side_a), Some(&1));
@@ -560,7 +550,7 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
     let side_b = created.sides[1].id.clone();
 
     // Two goals for A (seq 1, 2).
-    let snapshot = append_live_events_raw(
+    let snapshot = append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -580,7 +570,7 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
 
     // Append a goal for B — lands at seq 4 (the bumped counter + 1), not
     // seq 2 (the deleted goal's old, never-reused identity).
-    let after_append = append_live_events_raw(
+    let after_append = append_live_events(
         &owner_config,
         &created.id,
         after_undo.last_seq,
@@ -588,7 +578,7 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
     )
     .await;
     assert_eq!(after_append.last_seq, 4);
-    match *after_append.score {
+    match after_append.score {
         models::Score::Netball(s) => {
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(2));
             assert_eq!(s.score.get(&side_a), Some(&1));
@@ -604,7 +594,7 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
         .await
         .expect("undo the newly appended goal");
     assert_eq!(after_second_undo.last_seq, 5);
-    match *after_second_undo.score {
+    match after_second_undo.score {
         models::Score::Netball(s) => {
             // Back to just the one surviving original goal.
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(1));
@@ -620,6 +610,6 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
     let page = matches_match_id_live_events_get(&owner_config, &created.id, None, None)
         .await
         .expect("list live events");
-    let seqs: Vec<i32> = page.items.iter().map(|e| e.seq).collect();
+    let seqs: Vec<u32> = page.items.iter().map(|e| e.seq).collect();
     assert_eq!(seqs, vec![1]);
 }

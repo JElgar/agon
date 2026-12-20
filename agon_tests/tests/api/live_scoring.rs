@@ -1,12 +1,12 @@
 use crate::support::assertions::assert_status_with_content;
 use crate::support::auth::new_user;
 use crate::support::live::{
-    append_live_events_raw, football_match_input, netball_foul_event_json, netball_goal_event_json,
+    append_live_events, football_match_input, netball_foul_event_json, netball_goal_event_json,
     netball_match_input,
 };
 use crate::support::matches::simple_score;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 fn netball_period_event_json(period: &str, scores: &[(&str, i32)]) -> serde_json::Value {
     serde_json::json!({
@@ -31,7 +31,7 @@ async fn netball_event_by_event_scoring_derives_score_from_goals() {
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
 
-    let snapshot = append_live_events_raw(
+    let snapshot = append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -86,7 +86,7 @@ async fn netball_quarter_only_scoring_uses_period_marker_score_directly() {
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
 
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -146,7 +146,7 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
 
     // Live-score a single goal for side A — recording the first event
     // auto-flips a still-`scheduled` match to `in_progress`.
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -174,7 +174,7 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
         &owner_config,
         &created.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 4, 4))),
+            score: Some(simple_score(&side_a, &side_b, 4, 4)),
             ..Default::default()
         },
     )
@@ -200,7 +200,7 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
         &owner_config,
         &created.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 4, 4))),
+            score: Some(simple_score(&side_a, &side_b, 4, 4)),
             override_live_score: Some(true),
             ..Default::default()
         },

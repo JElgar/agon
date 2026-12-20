@@ -1,11 +1,11 @@
 use crate::support::assertions::eventually;
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 
 /// The caller's own `matches_played` for a sport (0 if they have no stat row for
 /// it yet). Reads `/users/me`, whose profile carries one field per sport.
-pub(crate) async fn my_matches_played(config: &Configuration, sport: models::MatchType) -> i32 {
+pub(crate) async fn my_matches_played(config: &Client, sport: models::MatchType) -> i32 {
     let me = users_me_get(config).await.expect("get me");
     let stats = &me.profile.stats;
     let matches_played = match sport {
@@ -26,7 +26,7 @@ pub(crate) async fn my_matches_played(config: &Configuration, sport: models::Mat
 /// doesn't touch match `#META`, so the stream-driven stats handler doesn't fire —
 /// the saga reconciles the newly-linked player explicitly), so this is eventual.
 pub(crate) async fn assert_matches_played_reaches(
-    config: &Configuration,
+    config: &Client,
     sport: models::MatchType,
     expected: i32,
     whose: &str,

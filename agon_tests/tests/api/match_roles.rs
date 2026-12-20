@@ -2,8 +2,8 @@ use crate::support::assertions::{assert_status, assert_status_with_content};
 use crate::support::auth::new_user;
 use crate::support::joining::{any_side_scope, joinable_match_input, other_side_id};
 use crate::support::matches::{player_id_for_user, side_id_for_user};
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 #[tokio::test]
 async fn a_self_served_participant_cannot_invite_or_manage_join_settings() {
@@ -17,7 +17,7 @@ async fn a_self_served_participant_cannot_invite_or_manage_join_settings() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(any_side_scope()),
+            scope: any_side_scope(),
         },
     )
     .await
@@ -59,7 +59,7 @@ async fn a_self_served_participant_cannot_invite_or_manage_join_settings() {
             &participant_config,
             &created.id,
             models::CreateJoinLinkInput {
-                scope: Box::new(any_side_scope()),
+                scope: any_side_scope(),
             },
         )
         .await,
@@ -115,7 +115,7 @@ async fn match_owner_must_transfer_ownership_before_leaving() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(any_side_scope()),
+            scope: any_side_scope(),
         },
     )
     .await
@@ -155,7 +155,7 @@ async fn match_owner_must_transfer_ownership_before_leaving() {
         .expect("get match");
     assert!(
         !after_player_leaves.players.iter().any(
-            |p| matches!(&*p.member, models::Member::User(u) if u.user_id == player.profile.id)
+            |p| matches!(&p.member, models::Member::User(u) if u.user_id == player.profile.id)
         ),
         "the player is off the roster"
     );
@@ -187,14 +187,15 @@ async fn match_owner_must_transfer_ownership_before_leaving() {
         .await
         .expect("get match");
     assert!(
-        !final_match.players.iter().any(
-            |p| matches!(&*p.member, models::Member::User(u) if u.user_id == owner.profile.id)
-        ),
+        !final_match
+            .players
+            .iter()
+            .any(|p| matches!(&p.member, models::Member::User(u) if u.user_id == owner.profile.id)),
         "the former owner is off the roster"
     );
     assert!(
         final_match.players.iter().any(
-            |p| matches!(&*p.member, models::Member::User(u) if u.user_id == new_owner.profile.id)
+            |p| matches!(&p.member, models::Member::User(u) if u.user_id == new_owner.profile.id)
         ),
         "the new owner is still on the roster"
     );
@@ -215,9 +216,7 @@ async fn transferring_ownership_demotes_the_outgoing_owner_to_admin() {
         created
             .players
             .iter()
-            .find(
-                |p| matches!(&*p.member, models::Member::User(u) if u.user_id == owner.profile.id)
-            )
+            .find(|p| matches!(&p.member, models::Member::User(u) if u.user_id == owner.profile.id))
             .unwrap()
             .role,
         models::MatchPlayerRole::Owner
@@ -227,7 +226,7 @@ async fn transferring_ownership_demotes_the_outgoing_owner_to_admin() {
         &owner_config,
         &created.id,
         models::CreateJoinLinkInput {
-            scope: Box::new(any_side_scope()),
+            scope: any_side_scope(),
         },
     )
     .await
@@ -276,7 +275,7 @@ async fn transferring_ownership_demotes_the_outgoing_owner_to_admin() {
     let role_of = |m: &models::Match, uid: &str| -> models::MatchPlayerRole {
         m.players
             .iter()
-            .find(|p| matches!(&*p.member, models::Member::User(u) if u.user_id == uid))
+            .find(|p| matches!(&p.member, models::Member::User(u) if u.user_id == uid))
             .unwrap()
             .role
     };

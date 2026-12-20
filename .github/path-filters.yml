@@ -16,7 +16,11 @@ worker:
   - 'Cargo.lock'
   - 'agon_worker/**'
 ui:
+  - 'agon_client/**'
   - 'agon_ui/**'
+  - '.github/workflows/build-ui.yml'
+  - 'Cargo.toml'
+  - 'Cargo.lock'
   - 'agon_core/**'
   - 'agon_core_wasm/**'
 garmin:
@@ -25,6 +29,7 @@ garmin:
 # Common inputs affect both apps and the shared Rust checks. Each workflow
 # also runs independently when its own definition changes.
 mobile_common:
+  - 'agon_client/**'
   - 'agon_core/**'
   - 'agon_core_mobile/**'
   - 'agon_design/**'
@@ -43,6 +48,7 @@ ios:
 # agon_service's schema, so a change to the API (or anything it is built from)
 # can break them, as can a change to the tests themselves.
 tests:
+  - 'agon_client/**'
   - 'agon_tests/**'
   - 'agon_service/**'
   - 'agon_core/**'

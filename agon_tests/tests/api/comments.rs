@@ -1,8 +1,8 @@
 use crate::support::assertions::{assert_not_found, assert_status_with_content};
 use crate::support::auth::new_user;
 use crate::support::matches::create_match_input;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 #[tokio::test]
 async fn comment_reply_edit_and_tombstone() {
@@ -550,11 +550,5 @@ async fn non_author_cannot_edit_a_comment() {
     .await;
     assert!(response.is_err());
     let err = response.unwrap_err();
-    assert!(matches!(
-        err,
-        openapi::apis::Error::ResponseError(openapi::apis::ResponseContent {
-            status: reqwest::StatusCode::FORBIDDEN,
-            ..
-        })
-    ));
+    assert!(matches!(err, agon_client::Error::Api { status: 403, .. }));
 }

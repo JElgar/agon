@@ -1,7 +1,7 @@
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -56,34 +56,30 @@ fn generate_jwt(user_id: &str) -> String {
 
 /// A client configured to authenticate as the given subject (JWT `sub` + a
 /// matching `email` claim).
-pub(crate) fn config_for(subject: &str) -> Configuration {
-    Configuration {
-        base_path: std::env::var("AGON_SERVICE_URL").expect("AGON_SERVICE_URL must be set"),
-        bearer_access_token: Some(generate_jwt(subject)),
-        ..Default::default()
-    }
+pub(crate) fn config_for(subject: &str) -> Client {
+    Client::new(
+        &std::env::var("AGON_SERVICE_URL").unwrap(),
+        &generate_jwt(subject),
+    )
+    .unwrap()
 }
 
 /// A client for a specific subject with an explicit `email` claim — used to test
 /// two distinct identities presenting the same authenticated email.
-pub(crate) fn config_with_email(subject: &str, email: &str) -> Configuration {
+pub(crate) fn config_with_email(subject: &str, email: &str) -> Client {
     let token = sign_es256(&JwtData {
         sub: subject.to_string(),
         exp: 9999999999,
         aud: "authenticated".to_string(),
         email: Some(email.to_string()),
     });
-    Configuration {
-        base_path: std::env::var("AGON_SERVICE_URL").expect("AGON_SERVICE_URL must be set"),
-        bearer_access_token: Some(token),
-        ..Default::default()
-    }
+    Client::new(&std::env::var("AGON_SERVICE_URL").unwrap(), &token).unwrap()
 }
 
 /// Create a brand-new user and return (their client config, their profile). The
 /// JWT subject is the created user id, and the user's email comes from the
 /// token's `email` claim (not the request body).
-pub(crate) async fn new_user() -> (Configuration, models::User) {
+pub(crate) async fn new_user() -> (Client, models::User) {
     let subject = Uuid::new_v4().to_string();
     let config = config_for(&subject);
     let user = users_post(

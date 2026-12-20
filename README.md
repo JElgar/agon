@@ -4,6 +4,12 @@
 
 See [mobile development](docs/mobile.md) for the SwiftUI and Jetpack Compose projects, shared Rust bindings, design tokens and UI tests.
 
+## Shared API client
+
+The web and native bindings and the integration tests use the [shared Rust client](agon_client/README.md).
+After editing the service contract, run `make generate` and commit the updated
+`agon_client/api.json`. See [migration and release checks](docs/client-migration.md).
+
 ## Working on the Rust API
 
 Start in [the route registry](agon_service/src/api/mod.rs) to find the

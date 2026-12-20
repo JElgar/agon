@@ -3,8 +3,8 @@ use crate::support::assertions::{
 };
 use crate::support::auth::new_user;
 use crate::support::teams::{all_team_members, member_ids, membership_id_for};
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 #[tokio::test]
 async fn patch_team_updates_name() {
@@ -269,7 +269,7 @@ async fn team_owner_cannot_be_removed_or_have_their_role_changed() {
     let members_after = all_team_members(&owner_config, &team.id).await;
     let owner_role = members_after
         .iter()
-        .find_map(|m| match &*m.member {
+        .find_map(|m| match &m.member {
             models::Member::User(u) if u.id == owner_membership_id => Some(m.role),
             _ => None,
         })
@@ -404,7 +404,7 @@ async fn member_and_admin_can_leave_but_owner_must_transfer_first() {
     let after_transfer = all_team_members(&owner_config, &team.id).await;
     let new_owner_role = after_transfer
         .iter()
-        .find_map(|m| match &*m.member {
+        .find_map(|m| match &m.member {
             models::Member::User(u) if u.id == admin_membership_id => Some(m.role),
             _ => None,
         })
@@ -412,7 +412,7 @@ async fn member_and_admin_can_leave_but_owner_must_transfer_first() {
     assert_eq!(new_owner_role, models::TeamRole::Owner);
     let former_owner_role = after_transfer
         .iter()
-        .find_map(|m| match &*m.member {
+        .find_map(|m| match &m.member {
             models::Member::User(u) if u.id == owner_membership_id => Some(m.role),
             _ => None,
         })
@@ -516,7 +516,7 @@ async fn transfer_ownership_rejects_non_owner_self_and_pending_targets() {
     let members_after = all_team_members(&owner_config, &team.id).await;
     let owner_role = members_after
         .iter()
-        .find_map(|m| match &*m.member {
+        .find_map(|m| match &m.member {
             models::Member::User(u) if u.id == owner_membership_id => Some(m.role),
             _ => None,
         })

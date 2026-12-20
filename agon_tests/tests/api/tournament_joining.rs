@@ -4,26 +4,39 @@
 
 use crate::support::assertions::{assert_status, assert_status_with_content};
 use crate::support::auth::new_user;
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 
 async fn players_tournament(
-    owner: &Configuration,
+    owner: &Client,
     format: models::TournamentFormat,
-    max: Option<i32>,
+    max: Option<u32>,
 ) -> models::Tournament {
-    let mut input = models::CreateTournamentInput::new(
-        models::MatchType::Netball,
-        "Club night".to_string(),
-        String::new(),
+    let mut input = models::CreateTournamentInput {
+        match_type: models::MatchType::Netball,
+        name: "Club night".to_string(),
+        description: String::new(),
         format,
-        models::TournamentEntryAudience::Players,
-        2,
-        crate::support::matches::iso_offset_hours(24),
-        "Europe/London".to_string(),
-        models::TournamentSeeding::Random,
-    );
+        match_format: None,
+        entry_audience: models::TournamentEntryAudience::Players,
+        team_formation: None,
+        team_formation_auto_by: None,
+        squad_size: None,
+        min_teams: 2,
+        max_teams: None,
+        location: None,
+        frequency: None,
+        weekday: None,
+        first_round_starts_at: crate::support::matches::iso_offset_hours(24),
+        timezone: "Europe/London".to_string(),
+        points_win: None,
+        points_draw: None,
+        points_loss: None,
+        seeding: models::TournamentSeeding::Random,
+        generation: None,
+        open_join: None,
+    };
     input.max_teams = max;
     if format == models::TournamentFormat::League {
         input.team_formation = Some("manual".to_string());
@@ -34,12 +47,12 @@ async fn players_tournament(
 }
 
 fn join_input(token: Option<&str>) -> models::JoinTournamentInput {
-    let mut input = models::JoinTournamentInput::new();
+    let mut input = models::JoinTournamentInput::default();
     input.token = token.map(str::to_string);
     input
 }
 
-async fn entry_statuses(config: &Configuration, tournament_id: &str) -> Vec<(String, String)> {
+async fn entry_statuses(config: &Client, tournament_id: &str) -> Vec<(String, String)> {
     tournaments_tournament_id_entries_get(config, tournament_id, None, Some(50))
         .await
         .expect("list entries")
@@ -76,10 +89,7 @@ async fn a_private_tournament_is_joined_through_a_join_link() {
     assert_eq!(link.id, again.id);
 
     // Anyone can preview it before signing in.
-    let public = Configuration {
-        base_path: std::env::var("AGON_SERVICE_URL").expect("AGON_SERVICE_URL must be set"),
-        ..Default::default()
-    };
+    let public = Client::anonymous(&std::env::var("AGON_SERVICE_URL").unwrap()).unwrap();
     let preview = tournament_join_links_by_token_token_get(&public, &link.token)
         .await
         .expect("preview");
@@ -124,14 +134,24 @@ async fn an_open_tournament_takes_players_up_to_its_maximum() {
     let res = tournaments_tournament_id_open_join_put(
         &a,
         &tournament.id,
-        models::OpenJoinPolicyInput::new(models::OpenJoinAudience::Individuals),
+        models::OpenJoinPolicyInput {
+            audience: models::OpenJoinAudience::Individuals,
+            min_matches_played: None,
+            requires_approval: false,
+            max_open_spots: None,
+        },
     )
     .await;
     assert_status(res, reqwest::StatusCode::FORBIDDEN);
     let opened = tournaments_tournament_id_open_join_put(
         &owner,
         &tournament.id,
-        models::OpenJoinPolicyInput::new(models::OpenJoinAudience::Individuals),
+        models::OpenJoinPolicyInput {
+            audience: models::OpenJoinAudience::Individuals,
+            min_matches_played: None,
+            requires_approval: false,
+            max_open_spots: None,
+        },
     )
     .await
     .expect("open tournament");
@@ -176,8 +196,13 @@ async fn asking_to_join_waits_for_an_admin() {
     let (a, a_user) = new_user().await;
     let (b, b_user) = new_user().await;
     let tournament = players_tournament(&owner, models::TournamentFormat::Rotating, None).await;
-    let mut policy = models::OpenJoinPolicyInput::new(models::OpenJoinAudience::Individuals);
-    policy.requires_approval = Some(true);
+    let mut policy = models::OpenJoinPolicyInput {
+        audience: models::OpenJoinAudience::Individuals,
+        min_matches_played: None,
+        requires_approval: false,
+        max_open_spots: None,
+    };
+    policy.requires_approval = true;
     tournaments_tournament_id_open_join_put(&owner, &tournament.id, policy)
         .await
         .expect("open with approval");
@@ -235,14 +260,23 @@ async fn nobody_joins_after_the_start() {
     tournaments_tournament_id_open_join_put(
         &owner,
         &tournament.id,
-        models::OpenJoinPolicyInput::new(models::OpenJoinAudience::Individuals),
+        models::OpenJoinPolicyInput {
+            audience: models::OpenJoinAudience::Individuals,
+            min_matches_played: None,
+            requires_approval: false,
+            max_open_spots: None,
+        },
     )
     .await
     .expect("open tournament");
     tournaments_tournament_id_entries_post(
         &owner,
         &tournament.id,
-        models::AddTournamentEntryInput::new(owner_user.profile.id.clone()),
+        models::AddTournamentEntryInput {
+            entrant_id: owner_user.profile.id.clone(),
+            seed: None,
+            guest_name: None,
+        },
     )
     .await
     .expect("add owner");
@@ -269,22 +303,40 @@ async fn nobody_joins_after_the_start() {
 #[tokio::test]
 async fn a_teams_tournament_cannot_be_opened_to_individuals() {
     let (owner, _) = new_user().await;
-    let input = models::CreateTournamentInput::new(
-        models::MatchType::Netball,
-        "Club cup".to_string(),
-        String::new(),
-        models::TournamentFormat::Knockout,
-        models::TournamentEntryAudience::Teams,
-        2,
-        crate::support::matches::iso_offset_hours(24),
-        "Europe/London".to_string(),
-        models::TournamentSeeding::Random,
-    );
+    let input = models::CreateTournamentInput {
+        match_type: models::MatchType::Netball,
+        name: "Club cup".to_string(),
+        description: String::new(),
+        format: models::TournamentFormat::Knockout,
+        match_format: None,
+        entry_audience: models::TournamentEntryAudience::Teams,
+        team_formation: None,
+        team_formation_auto_by: None,
+        squad_size: None,
+        min_teams: 2,
+        max_teams: None,
+        location: None,
+        frequency: None,
+        weekday: None,
+        first_round_starts_at: crate::support::matches::iso_offset_hours(24),
+        timezone: "Europe/London".to_string(),
+        points_win: None,
+        points_draw: None,
+        points_loss: None,
+        seeding: models::TournamentSeeding::Random,
+        generation: None,
+        open_join: None,
+    };
     let tournament = tournaments_post(&owner, input).await.expect("create");
     let res = tournaments_tournament_id_open_join_put(
         &owner,
         &tournament.id,
-        models::OpenJoinPolicyInput::new(models::OpenJoinAudience::Individuals),
+        models::OpenJoinPolicyInput {
+            audience: models::OpenJoinAudience::Individuals,
+            min_matches_played: None,
+            requires_approval: false,
+            max_open_spots: None,
+        },
     )
     .await;
     assert_status(res, reqwest::StatusCode::BAD_REQUEST);
@@ -298,7 +350,11 @@ async fn a_teams_tournament_cannot_be_opened_to_individuals() {
 async fn a_squad_tournament_takes_guests() {
     let (owner, owner_user) = new_user().await;
     let tournament = players_tournament(&owner, models::TournamentFormat::League, None).await;
-    let mut guest = models::AddTournamentEntryInput::new(String::new());
+    let mut guest = models::AddTournamentEntryInput {
+        entrant_id: String::new(),
+        seed: None,
+        guest_name: None,
+    };
     guest.guest_name = Some("Sam".to_string());
     let guest_entry = tournaments_tournament_id_entries_post(&owner, &tournament.id, guest)
         .await
@@ -307,7 +363,11 @@ async fn a_squad_tournament_takes_guests() {
     tournaments_tournament_id_entries_post(
         &owner,
         &tournament.id,
-        models::AddTournamentEntryInput::new(owner_user.profile.id.clone()),
+        models::AddTournamentEntryInput {
+            entrant_id: owner_user.profile.id.clone(),
+            seed: None,
+            guest_name: None,
+        },
     )
     .await
     .expect("add owner");
@@ -320,7 +380,7 @@ async fn a_squad_tournament_takes_guests() {
             &owner,
             &tournament.id,
             entrant,
-            models::AssignTournamentEntrySquadInput::new(squad),
+            models::AssignTournamentEntrySquadInput { squad },
         )
         .await
         .expect("assign squad");
@@ -328,7 +388,10 @@ async fn a_squad_tournament_takes_guests() {
             &owner,
             &tournament.id,
             squad,
-            models::SetSquadLabelInput::new(name.to_string(), colour.to_string()),
+            models::SetSquadLabelInput {
+                name: name.to_string(),
+                colour: colour.to_string(),
+            },
         )
         .await
         .expect("label squad");
@@ -347,7 +410,7 @@ async fn a_squad_tournament_takes_guests() {
     let guest = match_
         .players
         .iter()
-        .find_map(|p| match &*p.member {
+        .find_map(|p| match &p.member {
             models::Member::External(m) if m.id == guest_entry.entrant_id => Some(m),
             _ => None,
         })

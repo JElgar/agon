@@ -262,11 +262,8 @@ Backend: done — the device-originated/QR-first pairing endpoints
 `POST /devices/pairing-codes/:code/confirm`, and the updated
 `POST /devices/pair`), device-signing infrastructure, unit tests
 (`agon_service/src/auth.rs`, `agon_service/src/qr.rs`,
-`agon_services_core::dao::device_pairing`). Not yet run through
-`make generate-schema` (needs `openapi-generator-cli`, not available in
-this sandbox) — run that once to regenerate `schema.json` and
-`openapi_client` before wiring the `agon_ui` confirm page against the
-generated client types.
+`agon_services_core::dao::device_pairing`). Regenerate the contract with
+`make generate-schema` after changing pairing routes.
 
 Watch app: a real Connect IQ (Monkey C) project, `agon_garmin_app/`,
 created via the SDK's own Project Wizard, with the pairing screen

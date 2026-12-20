@@ -2,17 +2,17 @@ use crate::support::assertions::assert_status_with_content;
 use crate::support::auth::new_user;
 use crate::support::joining::other_side_id;
 use crate::support::matches::{create_match_input, iso_offset_hours, side_id_for_user};
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 
 /// Create a team under `owner_config` with `member` invited, then have
 /// `member_config` accept — the two-step dance every team-self-join test
 /// needs to get an *accepted* (not just invited) member onto the roster,
 /// which is what `caller_team_membership`/self-join eligibility requires.
 async fn team_with_accepted_member(
-    owner_config: &Configuration,
-    member_config: &Configuration,
+    owner_config: &Client,
+    member_config: &Client,
     member_id: &str,
 ) -> models::Team {
     let team = teams_post(
@@ -35,7 +35,7 @@ async fn team_with_accepted_member(
         .items
         .iter()
         .find(|i| {
-            matches!(&*i.context, models::InvitationContext::Team(ctx) if ctx.team_id == team.id)
+            matches!(&i.context, models::InvitationContext::Team(ctx) if ctx.team_id == team.id)
         })
         .expect("team invitation in inbox");
     invitations_invitation_id_respond_post(
@@ -131,7 +131,7 @@ async fn accepted_team_member_can_self_join_their_sides_side() {
     let player = joined
         .players
         .iter()
-        .find(|p| matches!(&*p.member, models::Member::User(u) if u.user_id == member.profile.id))
+        .find(|p| matches!(&p.member, models::Member::User(u) if u.user_id == member.profile.id))
         .unwrap();
     assert_eq!(player.role, models::MatchPlayerRole::Player);
 
@@ -400,7 +400,7 @@ async fn team_self_join_on_an_intra_squad_match_offers_a_pick_or_unassigned() {
             .players
             .iter()
             .find(
-                |p| matches!(&*p.member, models::Member::User(u) if u.user_id == member.profile.id)
+                |p| matches!(&p.member, models::Member::User(u) if u.user_id == member.profile.id)
             )
             .unwrap()
             .side_id,
@@ -427,7 +427,7 @@ async fn a_non_playing_creator_owns_the_match_without_a_roster_row() {
     assert_eq!(created.viewer_role, Some(models::MatchPlayerRole::Owner));
     assert!(
         !created.players.iter().any(
-            |p| matches!(&*p.member, models::Member::User(u) if u.user_id == creator.profile.id)
+            |p| matches!(&p.member, models::Member::User(u) if u.user_id == creator.profile.id)
         ),
         "a non-playing creator must not get a roster row"
     );
@@ -452,7 +452,7 @@ async fn a_non_playing_creator_owns_the_match_without_a_roster_row() {
         .expect("fetch as the invitee");
     assert!(
         !fetched.players.iter().any(
-            |p| matches!(&*p.member, models::Member::User(u) if u.user_id == creator.profile.id)
+            |p| matches!(&p.member, models::Member::User(u) if u.user_id == creator.profile.id)
         )
     );
 }

@@ -1,8 +1,8 @@
 use crate::support::assertions::eventually;
 use crate::support::auth::new_user;
 use crate::support::matches::create_match_input;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 #[tokio::test]
 async fn notifications_endpoints_respond() {
@@ -42,7 +42,7 @@ async fn following_a_user_eventually_notifies_them() {
         let follower_id = &follower.profile.id;
         async move {
             let page = notifications_get(config, None, None).await.ok()?;
-            page.items.into_iter().find(|n| match &*n.kind {
+            page.items.into_iter().find(|n| match &n.kind {
                 models::NotificationKind::Follow(f) => &f.follower.id == follower_id,
                 _ => false,
             })
@@ -78,7 +78,7 @@ async fn being_invited_to_a_match_eventually_notifies_you() {
         let inviter_id = &owner.profile.id;
         async move {
             let page = notifications_get(config, None, None).await.ok()?;
-            page.items.into_iter().find(|n| match &*n.kind {
+            page.items.into_iter().find(|n| match &n.kind {
                 models::NotificationKind::MatchInvitation(m) => {
                     &m.match_id == match_id && &m.inviter.id == inviter_id
                 }

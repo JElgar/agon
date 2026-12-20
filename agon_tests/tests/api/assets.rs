@@ -1,9 +1,9 @@
 use crate::support::assertions::{assert_bad_request, assert_not_found, eventually};
 use crate::support::auth::new_user;
 use crate::support::matches::match_between;
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 
 //
 // These exercise the full asset lifecycle against the real service + S3 + the
@@ -27,7 +27,7 @@ const TINY_PNG: &[u8] = &[
 ];
 
 /// Create a pending asset for the given purpose sized to `TINY_PNG`.
-async fn create_png_asset(config: &Configuration, purpose: models::UploadPurpose) -> models::Asset {
+async fn create_png_asset(config: &Client, purpose: models::UploadPurpose) -> models::Asset {
     assets_post(
         config,
         models::CreateAssetInput {
@@ -43,7 +43,7 @@ async fn create_png_asset(config: &Configuration, purpose: models::UploadPurpose
 /// Replay a presigned upload target against storage with the PNG bytes, then
 /// wait for the storage-event worker to flip the asset to `uploaded`. Returns the
 /// uploaded asset. This drives the real S3 PUT + async pipeline.
-async fn upload_and_confirm(config: &Configuration, asset: &models::Asset) -> models::Asset {
+async fn upload_and_confirm(config: &Client, asset: &models::Asset) -> models::Asset {
     let target = asset
         .upload
         .as_ref()

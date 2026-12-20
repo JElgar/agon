@@ -5,9 +5,9 @@ use crate::support::matches::{
     simple_score,
 };
 use crate::support::stats::assert_matches_played_reaches;
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 
 // ---------------------------------------------------------------------------
 // Sport-specific lifetime stats (cricket/football box-score counters, best
@@ -48,58 +48,96 @@ async fn cricket_stats_track_batting_bowling_fielding_and_derived_rates() {
 
     // Innings 1: owner's side bats. Owner scores a half-century (4 fours, 2
     // sixes, 40 balls) and is bowled out.
-    let mut innings1 = models::CricketScoreInnings::new(
-        side_a.clone(),
-        side_b.clone(),
-        140,
-        4,
-        models::Overs::new(20, 0),
-        false,
-    );
-    let mut owner_batting = models::CricketBattingEntry::new(owner_pid.clone(), 50, 40, 4, 2);
-    owner_batting.dismissal = Some(Box::new(models::CricketDismissal::new(
-        models::CricketDismissalKind::Bowled,
-    )));
+    let mut innings1 = models::CricketScoreInnings {
+        batting_side_id: side_a.clone(),
+        bowling_side_id: side_b.clone(),
+        runs: 140,
+        wickets: 4,
+        overs: models::Overs {
+            overs: 20,
+            balls: 0,
+        },
+        declared: false,
+        batting: None,
+        bowling: None,
+        fall_of_wickets: None,
+        extras: None,
+    };
+    let mut owner_batting = models::CricketBattingEntry {
+        player_id: owner_pid.clone(),
+        runs: 50,
+        balls_faced: 40,
+        fours: 4,
+        sixes: 2,
+        dismissal: None,
+        batting_position: None,
+    };
+    owner_batting.dismissal = Some(models::CricketDismissal {
+        kind: models::CricketDismissalKind::Bowled,
+        bowler_player_id: None,
+        fielder_player_id: None,
+    });
     innings1.batting = Some(vec![owner_batting]);
 
     // Innings 2: opponent's side bats, owner bowls and fields. Owner takes 3
     // wickets for 25 off 8.4 overs, plus a catch off a wicket bowled by
     // someone else (a catch credits the fielder regardless of who bowled it).
-    let mut innings2 = models::CricketScoreInnings::new(
-        side_b.clone(),
-        side_a.clone(),
-        100,
-        5,
-        models::Overs::new(20, 0),
-        false,
-    );
-    innings2.bowling = Some(vec![models::CricketBowlingEntry::new(
-        owner_pid.clone(),
-        models::Overs::new(8, 4),
-        0,
-        25,
-        3,
-        0,
-        0,
-    )]);
-    let mut opponent_batting = models::CricketBattingEntry::new(opponent_pid.clone(), 10, 15, 1, 0);
-    let mut caught_by_owner = models::CricketDismissal::new(models::CricketDismissalKind::Caught);
+    let mut innings2 = models::CricketScoreInnings {
+        batting_side_id: side_b.clone(),
+        bowling_side_id: side_a.clone(),
+        runs: 100,
+        wickets: 5,
+        overs: models::Overs {
+            overs: 20,
+            balls: 0,
+        },
+        declared: false,
+        batting: None,
+        bowling: None,
+        fall_of_wickets: None,
+        extras: None,
+    };
+    innings2.bowling = Some(vec![models::CricketBowlingEntry {
+        player_id: owner_pid.clone(),
+        overs: models::Overs { overs: 8, balls: 4 },
+        maidens: 0,
+        runs_conceded: 25,
+        wickets: 3,
+        wides: 0,
+        no_balls: 0,
+    }]);
+    let mut opponent_batting = models::CricketBattingEntry {
+        player_id: opponent_pid.clone(),
+        runs: 10,
+        balls_faced: 15,
+        fours: 1,
+        sixes: 0,
+        dismissal: None,
+        batting_position: None,
+    };
+    let mut caught_by_owner = models::CricketDismissal {
+        kind: models::CricketDismissalKind::Caught,
+        bowler_player_id: None,
+        fielder_player_id: None,
+    };
     caught_by_owner.fielder_player_id = Some(owner_pid.clone());
-    opponent_batting.dismissal = Some(Box::new(caught_by_owner));
+    opponent_batting.dismissal = Some(caught_by_owner);
     innings2.batting = Some(vec![opponent_batting]);
 
-    let cricket_score = models::Score::Cricket(Box::new(models::ScoreCricketScore::new(
-        vec![innings1, innings2],
-        std::collections::HashMap::new(),
-        Default::default(),
-    )));
+    let cricket_score = models::Score::Cricket(Box::new(models::CricketScore {
+        innings: vec![innings1, innings2],
+        recent_deliveries: None,
+        next_ball_context: None,
+        awaiting_next_innings: None,
+        players: std::collections::HashMap::new(),
+    }));
 
     grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
     let updated = matches_match_id_patch(
         &opponent_config,
         &created.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(cricket_score)),
+            score: Some(cricket_score),
             winner_side_id: Some(side_a.clone()),
             ..Default::default()
         },
@@ -189,7 +227,7 @@ async fn best_bowling_figures_only_ratchet_up_across_matches() {
         &bowler.profile.id,
         3,
         25,
-        models::Overs::new(8, 4),
+        models::Overs { overs: 8, balls: 4 },
     )
     .await;
     let cricket = bowling_stats_after(&bowler_config, 1, &first).await;
@@ -211,7 +249,10 @@ async fn best_bowling_figures_only_ratchet_up_across_matches() {
         &bowler.profile.id,
         1,
         40,
-        models::Overs::new(10, 0),
+        models::Overs {
+            overs: 10,
+            balls: 0,
+        },
     )
     .await;
     let cricket = bowling_stats_after(&bowler_config, 2, &first).await;
@@ -237,7 +278,7 @@ async fn best_bowling_figures_only_ratchet_up_across_matches() {
         &bowler.profile.id,
         5,
         10,
-        models::Overs::new(6, 0),
+        models::Overs { overs: 6, balls: 0 },
     )
     .await;
     let cricket = bowling_stats_after(&bowler_config, 3, &third).await;
@@ -285,22 +326,60 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
     // Owner scores twice, assists the teammate's goal, and the opponent puts
     // one in their own net (which must NOT count toward the opponent's own
     // "goals").
-    let mut goal1 = models::FootballGoalEvent::new(side_a.clone(), false, false);
+    let mut goal1 = models::FootballGoalEvent {
+        side_id: side_a.clone(),
+        scorer_player_id: None,
+        assist_player_id: None,
+        own_goal: false,
+        penalty: false,
+        minute: None,
+        occurred_at: None,
+    };
     goal1.scorer_player_id = Some(owner_pid.clone());
-    let mut goal2 = models::FootballGoalEvent::new(side_a.clone(), false, false);
+    let mut goal2 = models::FootballGoalEvent {
+        side_id: side_a.clone(),
+        scorer_player_id: None,
+        assist_player_id: None,
+        own_goal: false,
+        penalty: false,
+        minute: None,
+        occurred_at: None,
+    };
     goal2.scorer_player_id = Some(owner_pid.clone());
-    let mut goal3 = models::FootballGoalEvent::new(side_a.clone(), false, false);
+    let mut goal3 = models::FootballGoalEvent {
+        side_id: side_a.clone(),
+        scorer_player_id: None,
+        assist_player_id: None,
+        own_goal: false,
+        penalty: false,
+        minute: None,
+        occurred_at: None,
+    };
     goal3.scorer_player_id = Some(teammate_pid.clone());
     goal3.assist_player_id = Some(owner_pid.clone());
-    let mut own_goal = models::FootballGoalEvent::new(side_a.clone(), true, false);
+    let mut own_goal = models::FootballGoalEvent {
+        side_id: side_a.clone(),
+        scorer_player_id: None,
+        assist_player_id: None,
+        own_goal: true,
+        penalty: false,
+        minute: None,
+        occurred_at: None,
+    };
     own_goal.scorer_player_id = Some(opponent_pid.clone());
 
     let score_tally = std::collections::HashMap::from([(side_a.clone(), 4), (side_b.clone(), 0)]);
-    let mut football_score = models::ScoreFootballScore::new(
-        score_tally,
-        std::collections::HashMap::new(),
-        Default::default(),
-    );
+    let mut football_score = models::FootballScore {
+        score: score_tally,
+        goals: None,
+        cards: None,
+        substitutions: None,
+        period: None,
+        period_times: None,
+        penalty_shootout: None,
+        penalty_shootout_score: None,
+        players: std::collections::HashMap::new(),
+    };
     football_score.goals = Some(vec![goal1, goal2, goal3, own_goal]);
 
     grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
@@ -308,7 +387,7 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
         &opponent_config,
         &created.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(models::Score::Football(Box::new(football_score)))),
+            score: Some(models::Score::Football(Box::new(football_score))),
             winner_side_id: Some(side_a.clone()),
             ..Default::default()
         },
@@ -394,16 +473,27 @@ async fn netball_stats_track_goals_scored() {
     let opponent_pid = player_id_for_user(&created, &opponent.profile.id);
 
     let goal = |side: &str, scorer: &str, two_points: bool| {
-        let mut g = models::NetballGoalEvent::new(side.to_string(), two_points);
+        let mut g = models::NetballGoalEvent {
+            side_id: side.to_string(),
+            scorer_player_id: None,
+            scorer_position: None,
+            two_points,
+            minute: None,
+            occurred_at: None,
+        };
         g.scorer_player_id = Some(scorer.to_string());
         g
     };
     let score_tally = std::collections::HashMap::from([(side_a.clone(), 4), (side_b.clone(), 1)]);
-    let mut netball_score = models::ScoreNetballScore::new(
-        score_tally,
-        std::collections::HashMap::new(),
-        Default::default(),
-    );
+    let mut netball_score = models::NetballScore {
+        score: score_tally,
+        goals: None,
+        fouls: None,
+        period: None,
+        period_times: None,
+        period_scores: None,
+        players: std::collections::HashMap::new(),
+    };
     netball_score.goals = Some(vec![
         goal(&side_a, &owner_pid, false),
         goal(&side_a, &owner_pid, true),
@@ -416,7 +506,7 @@ async fn netball_stats_track_goals_scored() {
         &opponent_config,
         &created.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(models::Score::Netball(Box::new(netball_score)))),
+            score: Some(models::Score::Netball(Box::new(netball_score))),
             winner_side_id: Some(side_a.clone()),
             ..Default::default()
         },
@@ -488,7 +578,7 @@ async fn a_drawn_match_credits_draws_not_wins_or_losses() {
         &opponent_config,
         &created.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 2, 2))),
+            score: Some(simple_score(&side_a, &side_b, 2, 2)),
             winner_side_id: None,
             ..Default::default()
         },
@@ -523,10 +613,10 @@ async fn a_drawn_match_credits_draws_not_wins_or_losses() {
 
 /// A previous best can still be visible after a better match's counters land.
 async fn bowling_stats_after(
-    config: &Configuration,
+    config: &Client,
     played: i32,
     best_match_id: &str,
-) -> Box<models::CricketPlayerStats> {
+) -> models::CricketPlayerStats {
     eventually(
         &format!("best bowling from {best_match_id} after {played} matches"),
         || async {
@@ -548,10 +638,10 @@ async fn bowling_stats_after(
 /// `best_bowling_figures_only_ratchet_up_across_matches` across several
 /// matches without repeating the full scorecard setup each time.
 async fn play_cricket_bowling_match(
-    bowler_config: &Configuration,
+    bowler_config: &Client,
     bowler_id: &str,
-    wickets: i32,
-    runs_conceded: i32,
+    wickets: u32,
+    runs_conceded: u32,
     overs: models::Overs,
 ) -> String {
     let (batter_config, batter) = new_user().await;
@@ -567,36 +657,45 @@ async fn play_cricket_bowling_match(
     let side_b = side_id_for_user(&created, &batter.profile.id);
     let bowler_pid = player_id_for_user(&created, bowler_id);
 
-    let mut innings = models::CricketScoreInnings::new(
-        side_b.clone(),
-        side_a.clone(),
-        runs_conceded + 20,
+    let mut innings = models::CricketScoreInnings {
+        batting_side_id: side_b.clone(),
+        bowling_side_id: side_a.clone(),
+        runs: runs_conceded + 20,
         wickets,
-        models::Overs::new(20, 0),
-        false,
-    );
-    innings.bowling = Some(vec![models::CricketBowlingEntry::new(
-        bowler_pid,
+        overs: models::Overs {
+            overs: 20,
+            balls: 0,
+        },
+        declared: false,
+        batting: None,
+        bowling: None,
+        fall_of_wickets: None,
+        extras: None,
+    };
+    innings.bowling = Some(vec![models::CricketBowlingEntry {
+        player_id: bowler_pid,
         overs,
-        0,
+        maidens: 0,
         runs_conceded,
         wickets,
-        0,
-        0,
-    )]);
+        wides: 0,
+        no_balls: 0,
+    }]);
 
-    let score = models::Score::Cricket(Box::new(models::ScoreCricketScore::new(
-        vec![innings],
-        std::collections::HashMap::new(),
-        Default::default(),
-    )));
+    let score = models::Score::Cricket(Box::new(models::CricketScore {
+        innings: vec![innings],
+        recent_deliveries: None,
+        next_ball_context: None,
+        awaiting_next_innings: None,
+        players: std::collections::HashMap::new(),
+    }));
 
     grant_side_admin(bowler_config, &created.id, &side_b, &batter.profile.id).await;
     let updated = matches_match_id_patch(
         &batter_config,
         &created.id,
         models::UpdateMatchInput {
-            score: Some(Box::new(score)),
+            score: Some(score),
             winner_side_id: Some(side_a),
             ..Default::default()
         },

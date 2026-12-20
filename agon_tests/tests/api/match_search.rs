@@ -1,8 +1,8 @@
 use crate::support::assertions::{assert_status_with_content, eventually};
 use crate::support::auth::new_user;
 use crate::support::matches::match_between;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 #[tokio::test]
 async fn list_matches_accepts_filters() {
@@ -22,8 +22,8 @@ async fn list_matches_accepts_filters() {
         None,
         None,
         None,
-        Some("2026-01-01T00:00:00Z".to_string()),
-        Some("2026-12-31T00:00:00Z".to_string()),
+        Some("2026-01-01T00:00:00Z".parse().unwrap()),
+        Some("2026-12-31T00:00:00Z".parse().unwrap()),
         None,
         None,
         Some(10),
@@ -49,8 +49,8 @@ async fn list_matches_rejects_inverted_date_range() {
         None,
         None,
         None,
-        Some("2026-12-31T00:00:00Z".to_string()),
-        Some("2026-01-01T00:00:00Z".to_string()),
+        Some("2026-12-31T00:00:00Z".parse().unwrap()),
+        Some("2026-01-01T00:00:00Z".parse().unwrap()),
         None,
         None,
         None,

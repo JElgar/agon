@@ -1,7 +1,7 @@
 use crate::support::assertions::eventually;
 use crate::support::auth::config_for;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 use uuid::Uuid;
 
 // ---------------------------------------------------------------------------

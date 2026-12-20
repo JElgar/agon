@@ -1,31 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { fetchClient } from '@/lib/api-client'
+import { fetchClient, live } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { matchScoreQueryKey } from './useMatchScore'
 
-type LiveEvent = components['schemas']['LiveEvent']
 type NewLiveEventInput = components['schemas']['NewLiveEventInput']
 type FootballLiveEvent = components['schemas']['FootballLiveEvent']
 type CricketLiveEvent = components['schemas']['CricketLiveEvent']
 type NetballLiveEvent = components['schemas']['NetballLiveEvent']
 type TennisLiveEvent = components['schemas']['TennisLiveEvent']
-
-/** Drains every page of a match's raw live event log, oldest first. */
-async function drainLiveEvents(matchId: string): Promise<LiveEvent[]> {
-  const events: LiveEvent[] = []
-  let cursor: string | undefined
-  for (;;) {
-    const { data, response } = await fetchClient.GET('/matches/{match_id}/live/events', {
-      params: { path: { match_id: matchId }, query: { cursor, limit: 50 } },
-    })
-    if (response.status === 404) return []
-    if (!data) throw new Error('Failed to load live events')
-    events.push(...data.items)
-    if (!data.next_cursor) break
-    cursor = data.next_cursor
-  }
-  return events
-}
 
 /**
  * A match's raw live-scoring event log, in append order. Unlike the derived
@@ -42,24 +24,15 @@ export function useLiveEvents(matchId: string | undefined, options?: { enabled?:
   return useQuery({
     queryKey: ['live-events', matchId],
     enabled: !!matchId && (options?.enabled ?? true),
-    queryFn: () => drainLiveEvents(matchId!),
+    queryFn: ({ signal }) => live.events(matchId!, signal),
   })
-}
-
-/** The log's real physical tip — the highest `seq` an event actually exists
- *  at, 0 if none yet — by draining the raw event log and taking the max.
- *  Used by `useUndoTargetSeq` only. NOT safe for seeding `useLiveSeq`'s
- *  append token — see that hook's doc comment for why the two are not
- *  interchangeable once any event has ever been undone. */
-async function fetchLivePhysicalTip(matchId: string): Promise<number> {
-  const events = await drainLiveEvents(matchId)
-  return events.reduce((max, e) => Math.max(max, e.seq), 0)
 }
 
 /** The match's real `live_seq` counter, straight from the server —
  *  `GET /matches/:id/live/seq`. Shared queryFn for `useLiveSeq`'s seed. */
-async function fetchLiveSeq(matchId: string): Promise<number> {
+async function fetchLiveSeq(matchId: string, signal: AbortSignal): Promise<number> {
   const { data, response } = await fetchClient.GET('/matches/{match_id}/live/seq', {
+    signal,
     params: { path: { match_id: matchId } },
   })
   if (response.status === 404) return 0
@@ -104,7 +77,7 @@ export function useLiveSeq(matchId: string | undefined, options?: { enabled?: bo
     queryKey: liveSeqQueryKey(matchId),
     enabled: !!matchId && (options?.enabled ?? true),
     staleTime: Infinity,
-    queryFn: () => fetchLiveSeq(matchId!),
+    queryFn: ({ signal }) => fetchLiveSeq(matchId!, signal),
   })
 }
 
@@ -133,7 +106,7 @@ export function useUndoTargetSeq(matchId: string | undefined, options?: { enable
     queryKey: undoTargetSeqQueryKey(matchId),
     enabled: !!matchId && (options?.enabled ?? true),
     staleTime: Infinity,
-    queryFn: () => fetchLivePhysicalTip(matchId!),
+    queryFn: ({ signal }) => live.undoTarget(matchId!, signal),
   })
 }
 
@@ -151,17 +124,8 @@ export function useUndoTargetSeq(matchId: string | undefined, options?: { enable
  * feed queries — that's the only signal the scorer's own client has that the
  * status (and therefore other viewers' "Live" gate) may have just changed.
  *
- * `useLiveSeq`'s `staleTime: Infinity` means nothing ever refetches this
- * tab's cached tip in the background — so if another client (another tab,
- * or the Garmin watch app's own scorer, which has this exact same
- * optimistic-concurrency handshake) appends while this tab is open, the
- * very next append here comes back `409 Conflict` with a now-stale cached
- * tip that nothing was fixing, needing a full page reload to reseed it —
- * reported directly as "have to refresh the page after an event comes in
- * from the watch app". Fixed the same way the watch app's own client
- * retries after a conflict: re-fetch the real tip and retry this exact
- * event with it once, rather than just failing and leaving the cache
- * stale for next time too.
+ * Rust handles a definite sequence conflict with a single refresh and
+ * retry. Ambiguous network failures are never replayed automatically.
  */
 function useAppendLiveEvent<T extends { kind: string }>(
   matchId: string,
@@ -169,39 +133,13 @@ function useAppendLiveEvent<T extends { kind: string }>(
 ) {
   const queryClient = useQueryClient()
 
-  const sendAppend = (event: T, expected: number) => {
-    const input: NewLiveEventInput = {
-      occurred_at: new Date().toISOString(),
-      event: { sport, ...event } as NewLiveEventInput['event'],
-    }
-    return fetchClient.POST('/matches/{match_id}/live/events', {
-      params: { path: { match_id: matchId } },
-      body: {
-        expected_last_seq: expected,
-        events: [input],
-      },
-    })
-  }
-
   return useMutation({
-    mutationFn: async (event: T) => {
+    mutationFn: (event: T) => {
       const expected = queryClient.getQueryData<number>(liveSeqQueryKey(matchId)) ?? 0
-      let { data, error, response } = await sendAppend(event, expected)
-      if (response.status === 409) {
-        // staleTime: 0 forces a real network refetch regardless of
-        // useLiveSeq's own Infinity — fetchQuery takes the options given
-        // here, not whatever a hook elsewhere registered this key with —
-        // and its result also updates the shared cache, fixing it for
-        // every other reader too, not just this retry.
-        const realSeq = await queryClient.fetchQuery({
-          queryKey: liveSeqQueryKey(matchId),
-          queryFn: () => fetchLiveSeq(matchId),
-          staleTime: 0,
-        })
-        ;({ data, error, response } = await sendAppend(event, realSeq))
-      }
-      if (error || !data) throw new Error('Failed to record event')
-      return data
+      return live.record(matchId, expected, {
+        occurred_at: new Date().toISOString(),
+        event: { sport, ...event } as NewLiveEventInput['event'],
+      })
     },
     onSuccess: (data) => {
       queryClient.setQueryData(liveSeqQueryKey(matchId), data.last_seq)
@@ -211,6 +149,7 @@ function useAppendLiveEvent<T extends { kind: string }>(
       // the common (append) path.
       queryClient.setQueryData(undoTargetSeqQueryKey(matchId), data.last_seq)
       queryClient.setQueryData(matchScoreQueryKey(matchId), data.score)
+      queryClient.invalidateQueries({ queryKey: ['live-events', matchId] })
       queryClient.invalidateQueries({ queryKey: ['match', matchId] })
       queryClient.invalidateQueries({ queryKey: ['feed'] })
     },
@@ -271,6 +210,7 @@ export function useUndoLastLiveEvent(matchId: string) {
       queryClient.setQueryData(liveSeqQueryKey(matchId), data.last_seq)
       queryClient.invalidateQueries({ queryKey: undoTargetSeqQueryKey(matchId) })
       queryClient.setQueryData(matchScoreQueryKey(matchId), data.score)
+      queryClient.invalidateQueries({ queryKey: ['live-events', matchId] })
       queryClient.invalidateQueries({ queryKey: ['match', matchId] })
       queryClient.invalidateQueries({ queryKey: ['feed'] })
     },

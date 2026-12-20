@@ -8,17 +8,17 @@
 
 use crate::support::assertions::{assert_status, assert_status_with_content};
 use crate::support::auth::new_user;
-use crate::support::live::{append_live_events_raw, netball_goal_event_json};
+use crate::support::live::{append_live_events, netball_goal_event_json};
 use crate::support::matches::{
     accept_match_invitation, match_between, player_id_for_user, side_id_for_user,
 };
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::Client;
+use agon_client::api::*;
+use agon_client::models;
 use std::collections::{BTreeSet, HashMap};
 
 struct FourPlayerMatch {
-    owner: Configuration,
+    owner: Client,
     ids: [String; 4],
     match_: models::Match,
 }
@@ -55,16 +55,16 @@ impl FourPlayerMatch {
 /// Records `goals` for each `(side_id, count)` on `match_id`, from `last_seq`,
 /// returning the new last seq.
 async fn score_goals(
-    config: &Configuration,
+    config: &Client,
     match_id: &str,
-    last_seq: i32,
+    last_seq: u32,
     goals: &[(&str, usize)],
-) -> i32 {
+) -> u32 {
     let events: Vec<_> = goals
         .iter()
         .flat_map(|(side, n)| (0..*n).map(move |_| netball_goal_event_json(side, false)))
         .collect();
-    append_live_events_raw(config, match_id, last_seq, events)
+    append_live_events(config, match_id, last_seq, events)
         .await
         .last_seq
 }
@@ -75,28 +75,31 @@ fn assignments(match_: &models::Match, moves: &[(&str, &str)]) -> Vec<models::Se
     moves
         .iter()
         .map(|(user_id, side_id)| {
-            let mut a = models::SetPlayerSideInput::new(player_id_for_user(match_, user_id));
+            let mut a = models::SetPlayerSideInput {
+                player_id: player_id_for_user(match_, user_id),
+                side_id: None,
+            };
             a.side_id = Some(side_id.to_string());
             a
         })
         .collect()
 }
 
-async fn convert(
-    config: &Configuration,
-    match_: &models::Match,
-    moves: &[(&str, &str)],
-) -> models::Match {
+async fn convert(config: &Client, match_: &models::Match, moves: &[(&str, &str)]) -> models::Match {
     matches_match_id_convert_to_tournament_post(
         config,
         &match_.id,
-        models::ConvertMatchToTournamentInput::new(assignments(match_, moves)),
+        models::ConvertMatchToTournamentInput {
+            side_assignments: assignments(match_, moves),
+            score: None,
+            winner_side_id: None,
+        },
     )
     .await
     .expect("convert match")
 }
 
-async fn get(config: &Configuration, match_id: &str) -> models::Match {
+async fn get(config: &Client, match_id: &str) -> models::Match {
     matches_match_id_get(config, match_id)
         .await
         .expect("get match")
@@ -104,13 +107,13 @@ async fn get(config: &Configuration, match_id: &str) -> models::Match {
 
 /// Ends a live-scored match the way the live scoring screen does: complete it
 /// with the score its goals add up to.
-async fn finish(config: &Configuration, match_id: &str) {
+async fn finish(config: &Client, match_id: &str) {
     let score = matches_match_id_score_get(config, match_id)
         .await
         .expect("get score");
-    let mut update = models::UpdateMatchInput::new();
+    let mut update = models::UpdateMatchInput::default();
     update.status = Some(models::MatchStatus::Completed);
-    update.score = Some(Box::new(score));
+    update.score = Some(score);
     matches_match_id_patch(config, match_id, update)
         .await
         .expect("finish match");
@@ -131,7 +134,7 @@ fn users_on_side(match_: &models::Match, side_id: &str) -> BTreeSet<String> {
         .players
         .iter()
         .filter(|p| p.side_id.as_deref() == Some(side_id))
-        .filter_map(|p| match &*p.member {
+        .filter_map(|p| match &p.member {
             models::Member::User(u) => Some(u.user_id.clone()),
             _ => None,
         })
@@ -145,9 +148,9 @@ fn set(ids: &[&String]) -> BTreeSet<String> {
 /// `(played, won, drawn, lost, points)` for each player in a tournament's
 /// standings, keyed by user id.
 async fn standings(
-    config: &Configuration,
+    config: &Client,
     tournament_id: &str,
-) -> HashMap<String, (i32, i32, i32, i32, i32)> {
+) -> HashMap<String, (u32, u32, u32, u32, u32)> {
     tournaments_tournament_id_standings_get(config, tournament_id)
         .await
         .expect("get standings")
@@ -300,7 +303,7 @@ async fn changing_teams_mid_round_without_converting_credits_the_final_teams() {
 
     // Partway through round 2, p3 moves to the owner's side — a plain edit,
     // not a conversion.
-    let mut update = models::UpdateMatchInput::new();
+    let mut update = models::UpdateMatchInput::default();
     update.side_assignments = Some(assignments(&round2, &[(p3, &new_a)]));
     matches_match_id_patch(&t.owner, &round2.id, update)
         .await
@@ -341,7 +344,11 @@ async fn convert_is_refused_before_the_match_starts() {
     let res = matches_match_id_convert_to_tournament_post(
         &t.owner,
         &t.match_.id,
-        models::ConvertMatchToTournamentInput::new(assignments(&t.match_, &[(&t.ids[1], &side_b)])),
+        models::ConvertMatchToTournamentInput {
+            side_assignments: assignments(&t.match_, &[(&t.ids[1], &side_b)]),
+            score: None,
+            winner_side_id: None,
+        },
     )
     .await;
     assert_status_with_content(res, reqwest::StatusCode::BAD_REQUEST, "in progress");
@@ -366,10 +373,11 @@ async fn convert_is_refused_for_a_plain_player() {
     let res = matches_match_id_convert_to_tournament_post(
         &player,
         &created.id,
-        models::ConvertMatchToTournamentInput::new(assignments(
-            &created,
-            &[(&player_user.profile.id, &side_a)],
-        )),
+        models::ConvertMatchToTournamentInput {
+            side_assignments: assignments(&created, &[(&player_user.profile.id, &side_a)]),
+            score: None,
+            winner_side_id: None,
+        },
     )
     .await;
     assert_status(res, reqwest::StatusCode::FORBIDDEN);
@@ -384,33 +392,55 @@ async fn converting_a_series_match_shows_the_tournament_in_the_series() {
     let (owner, _owner_user) = new_user().await;
     let team = teams_post(
         &owner,
-        models::CreateTeamInput::new("Series FC".to_string(), vec![], vec![]),
+        models::CreateTeamInput {
+            name: "Series FC".to_string(),
+            logo_asset_id: None,
+            invited_user_ids: vec![],
+            invited_external_names: vec![],
+            invited_role: None,
+        },
     )
     .await
     .expect("create team");
 
     // A weekly derby (both sides are the same team) starting three days out.
     let starts_at = chrono::Utc::now() + chrono::Duration::days(3);
-    let weekday = chrono::Datelike::weekday(&starts_at).num_days_from_sunday() as i32;
-    let mut bibs = models::CreateMatchSeriesSideInput::new("a".to_string(), team.id.clone());
+    let weekday = chrono::Datelike::weekday(&starts_at).num_days_from_sunday() as u8;
+    let mut bibs = models::CreateMatchSeriesSideInput {
+        client_id: "a".to_string(),
+        team_id: team.id.clone(),
+        name: None,
+        colour: None,
+        max_players: None,
+    };
     bibs.name = Some("Bibs".to_string());
     bibs.colour = Some("#e8590c".to_string());
-    let mut skins = models::CreateMatchSeriesSideInput::new("b".to_string(), team.id.clone());
+    let mut skins = models::CreateMatchSeriesSideInput {
+        client_id: "b".to_string(),
+        team_id: team.id.clone(),
+        name: None,
+        colour: None,
+        max_players: None,
+    };
     skins.name = Some("Skins".to_string());
     skins.colour = Some("#2952D9".to_string());
     let created = match_series_post(
         &owner,
-        models::CreateMatchSeriesInput::new(
-            models::MatchType::Netball,
-            "Tuesday netball".to_string(),
-            String::new(),
-            starts_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            "UTC".to_string(),
-            "weekly".to_string(),
+        models::CreateMatchSeriesInput {
+            match_type: models::MatchType::Netball,
+            name: "Tuesday netball".to_string(),
+            description: String::new(),
+            location: None,
+            starts_at,
+            timezone: "UTC".to_string(),
+            frequency: "weekly".to_string(),
             weekday,
-            models::CreateMatchSeriesEndInput::Never(Default::default()),
-            vec![bibs, skins],
-        ),
+            ends: models::CreateMatchSeriesEndInput::Never(Box::new(
+                models::CreateMatchSeriesEndNeverInput(Default::default()),
+            )),
+            sides: vec![bibs, skins],
+            ranked: None,
+        },
     )
     .await
     .expect("create series");
@@ -432,13 +462,13 @@ async fn converting_a_series_match_shows_the_tournament_in_the_series() {
             .clone()
     };
     let (bibs_id, skins_id) = (side_named(&first, "Bibs"), side_named(&first, "Skins"));
-    let mut update = models::UpdateMatchInput::new();
+    let mut update = models::UpdateMatchInput::default();
     update.added_players = Some(
         users
             .iter()
             .enumerate()
             .map(|(i, user_id)| {
-                let mut p = models::AddMatchPlayerInput::new();
+                let mut p = models::AddMatchPlayerInput::default();
                 p.user_id = Some(user_id.clone());
                 p.side_id = Some(if i < 2 {
                     bibs_id.clone()
@@ -538,8 +568,8 @@ async fn a_guest_keeps_one_id_and_one_standings_row_across_rounds() {
     let side_a = side_id_for_user(&created, &owner_id);
     let side_b = side_id_for_user(&created, &friend_id);
 
-    let mut update = models::UpdateMatchInput::new();
-    let mut guest = models::AddMatchPlayerInput::new();
+    let mut update = models::UpdateMatchInput::default();
+    let mut guest = models::AddMatchPlayerInput::default();
     guest.display_name = Some("Dave".to_string());
     guest.side_id = Some(side_a.clone());
     update.added_players = Some(vec![guest]);
@@ -559,7 +589,11 @@ async fn a_guest_keeps_one_id_and_one_standings_row_across_rounds() {
     let round2 = matches_match_id_convert_to_tournament_post(
         &owner,
         &round1.id,
-        models::ConvertMatchToTournamentInput::new(vec![guest_move]),
+        models::ConvertMatchToTournamentInput {
+            side_assignments: vec![guest_move],
+            score: None,
+            winner_side_id: None,
+        },
     )
     .await
     .expect("convert");
@@ -570,7 +604,7 @@ async fn a_guest_keeps_one_id_and_one_standings_row_across_rounds() {
         round2
             .players
             .iter()
-            .find(|p| match &*p.member {
+            .find(|p| match &p.member {
                 models::Member::External(e) => e.id == guest_id,
                 _ => false,
             })
@@ -610,7 +644,7 @@ fn guest_player_id(match_: &models::Match, name: &str) -> String {
     match_
         .players
         .iter()
-        .find_map(|p| match &*p.member {
+        .find_map(|p| match &p.member {
             models::Member::External(e) if e.display_name == name => Some(e.id.clone()),
             _ => None,
         })
@@ -618,12 +652,16 @@ fn guest_player_id(match_: &models::Match, name: &str) -> String {
 }
 
 /// Adds each user to a rotating tournament's pool.
-async fn add_to_pool(config: &Configuration, tournament_id: &str, user_ids: &[&String]) {
+async fn add_to_pool(config: &Client, tournament_id: &str, user_ids: &[&String]) {
     for id in user_ids {
         tournaments_tournament_id_entries_post(
             config,
             tournament_id,
-            models::AddTournamentEntryInput::new((*id).clone()),
+            models::AddTournamentEntryInput {
+                entrant_id: (*id).clone(),
+                seed: None,
+                guest_name: None,
+            },
         )
         .await
         .expect("add to pool");
@@ -644,17 +682,30 @@ async fn a_rotating_tournament_can_be_created_directly_and_rounds_added() {
         u2.profile.id.clone(),
     ];
 
-    let mut input = models::CreateTournamentInput::new(
-        models::MatchType::Netball,
-        "Thursday rotation".to_string(),
-        String::new(),
-        models::TournamentFormat::Rotating,
-        models::TournamentEntryAudience::Players,
-        2,
-        crate::support::matches::iso_offset_hours(24),
-        "Europe/London".to_string(),
-        models::TournamentSeeding::Random,
-    );
+    let mut input = models::CreateTournamentInput {
+        match_type: models::MatchType::Netball,
+        name: "Thursday rotation".to_string(),
+        description: String::new(),
+        format: models::TournamentFormat::Rotating,
+        match_format: None,
+        entry_audience: models::TournamentEntryAudience::Players,
+        team_formation: None,
+        team_formation_auto_by: None,
+        squad_size: None,
+        min_teams: 2,
+        max_teams: None,
+        location: None,
+        frequency: None,
+        weekday: None,
+        first_round_starts_at: crate::support::matches::iso_offset_hours(24),
+        timezone: "Europe/London".to_string(),
+        points_win: None,
+        points_draw: None,
+        points_loss: None,
+        seeding: models::TournamentSeeding::Random,
+        generation: None,
+        open_join: None,
+    };
     input.max_teams = None;
     let tournament = tournaments_post(&owner, input)
         .await
@@ -685,7 +736,7 @@ async fn a_rotating_tournament_can_be_created_directly_and_rounds_added() {
     for (i, r) in rounds.iter().enumerate() {
         let info = r.tournament.as_ref().expect("in the tournament");
         assert_eq!(info.tournament_id, tournament.id);
-        assert_eq!(info.round, i as i32);
+        assert_eq!(info.round, i as u32);
     }
 
     let mut team_side = match_between("Bad", &[&ids[0]], &[&ids[1]]);
@@ -711,17 +762,30 @@ async fn a_direct_round_can_bring_in_new_players_and_let_others_sit_out() {
         u3.profile.id.clone(),
     ];
 
-    let mut input = models::CreateTournamentInput::new(
-        models::MatchType::Netball,
-        "Social rotation".to_string(),
-        String::new(),
-        models::TournamentFormat::Rotating,
-        models::TournamentEntryAudience::Players,
-        2,
-        crate::support::matches::iso_offset_hours(24),
-        "Europe/London".to_string(),
-        models::TournamentSeeding::Random,
-    );
+    let mut input = models::CreateTournamentInput {
+        match_type: models::MatchType::Netball,
+        name: "Social rotation".to_string(),
+        description: String::new(),
+        format: models::TournamentFormat::Rotating,
+        match_format: None,
+        entry_audience: models::TournamentEntryAudience::Players,
+        team_formation: None,
+        team_formation_auto_by: None,
+        squad_size: None,
+        min_teams: 2,
+        max_teams: None,
+        location: None,
+        frequency: None,
+        weekday: None,
+        first_round_starts_at: crate::support::matches::iso_offset_hours(24),
+        timezone: "Europe/London".to_string(),
+        points_win: None,
+        points_draw: None,
+        points_loss: None,
+        seeding: models::TournamentSeeding::Random,
+        generation: None,
+        open_join: None,
+    };
     input.max_teams = None;
     let tournament = tournaments_post(&owner, input)
         .await
@@ -754,7 +818,7 @@ async fn a_direct_round_can_bring_in_new_players_and_let_others_sit_out() {
     let on_match: BTreeSet<String> = second
         .players
         .iter()
-        .filter_map(|p| match &*p.member {
+        .filter_map(|p| match &p.member {
             models::Member::User(u) => Some(u.user_id.clone()),
             _ => None,
         })
@@ -769,12 +833,19 @@ async fn converting_cannot_add_a_player_who_is_not_on_the_match() {
     let t = FourPlayerMatch::start().await;
     let side_a = side_id_for_user(&t.match_, &t.ids[0]);
     score_goals(&t.owner, &t.match_.id, 0, &[(&side_a, 1)]).await;
-    let mut a = models::SetPlayerSideInput::new("not-a-player-on-this-match".to_string());
+    let mut a = models::SetPlayerSideInput {
+        player_id: "not-a-player-on-this-match".to_string(),
+        side_id: None,
+    };
     a.side_id = Some(side_a);
     let res = matches_match_id_convert_to_tournament_post(
         &t.owner,
         &t.match_.id,
-        models::ConvertMatchToTournamentInput::new(vec![a]),
+        models::ConvertMatchToTournamentInput {
+            side_assignments: vec![a],
+            score: None,
+            winner_side_id: None,
+        },
     )
     .await;
     assert_status_with_content(res, reqwest::StatusCode::BAD_REQUEST, "not on this match");
@@ -788,17 +859,30 @@ async fn the_pool_includes_guests_who_keep_their_id_in_rounds() {
     let (_, u1) = new_user().await;
     let ids = [owner_user.profile.id.clone(), u1.profile.id.clone()];
 
-    let mut input = models::CreateTournamentInput::new(
-        models::MatchType::Netball,
-        "Pool night".to_string(),
-        String::new(),
-        models::TournamentFormat::Rotating,
-        models::TournamentEntryAudience::Players,
-        2,
-        crate::support::matches::iso_offset_hours(24),
-        "Europe/London".to_string(),
-        models::TournamentSeeding::Random,
-    );
+    let mut input = models::CreateTournamentInput {
+        match_type: models::MatchType::Netball,
+        name: "Pool night".to_string(),
+        description: String::new(),
+        format: models::TournamentFormat::Rotating,
+        match_format: None,
+        entry_audience: models::TournamentEntryAudience::Players,
+        team_formation: None,
+        team_formation_auto_by: None,
+        squad_size: None,
+        min_teams: 2,
+        max_teams: None,
+        location: None,
+        frequency: None,
+        weekday: None,
+        first_round_starts_at: crate::support::matches::iso_offset_hours(24),
+        timezone: "Europe/London".to_string(),
+        points_win: None,
+        points_draw: None,
+        points_loss: None,
+        seeding: models::TournamentSeeding::Random,
+        generation: None,
+        open_join: None,
+    };
     input.max_teams = None;
     let tournament = tournaments_post(&owner, input).await.expect("create");
 
@@ -809,7 +893,11 @@ async fn the_pool_includes_guests_who_keep_their_id_in_rounds() {
             .await
             .is_err()
     );
-    let mut guest_input = models::AddTournamentEntryInput::new(String::new());
+    let mut guest_input = models::AddTournamentEntryInput {
+        entrant_id: String::new(),
+        seed: None,
+        guest_name: None,
+    };
     guest_input.guest_name = Some("Dave".to_string());
     let guest_entry = tournaments_tournament_id_entries_post(&owner, &tournament.id, guest_input)
         .await
@@ -834,11 +922,11 @@ async fn the_pool_includes_guests_who_keep_their_id_in_rounds() {
     m.tournament_id = Some(tournament.id.clone());
     let round = matches_post(&owner, m).await.expect("create round");
     let side_a = side_id_for_user(&round, &ids[0]);
-    let mut guest = models::AddMatchPlayerInput::new();
+    let mut guest = models::AddMatchPlayerInput::default();
     guest.display_name = Some("Dave".to_string());
     guest.player_id = Some(guest_entry.entrant_id.clone());
     guest.side_id = Some(side_a);
-    let mut update = models::UpdateMatchInput::new();
+    let mut update = models::UpdateMatchInput::default();
     update.added_players = Some(vec![guest]);
     matches_match_id_patch(&owner, &round.id, update)
         .await
@@ -851,10 +939,10 @@ async fn the_pool_includes_guests_who_keep_their_id_in_rounds() {
     );
 
     // An id that isn't a guest of this tournament is refused.
-    let mut stranger = models::AddMatchPlayerInput::new();
+    let mut stranger = models::AddMatchPlayerInput::default();
     stranger.display_name = Some("Eve".to_string());
     stranger.player_id = Some("not-a-guest".to_string());
-    let mut update = models::UpdateMatchInput::new();
+    let mut update = models::UpdateMatchInput::default();
     update.added_players = Some(vec![stranger]);
     assert!(
         matches_match_id_patch(&owner, &round.id, update)
@@ -869,10 +957,10 @@ async fn converting_seeds_the_pool_from_the_match() {
     let t = FourPlayerMatch::start().await;
     let side_a = side_id_for_user(&t.match_, &t.ids[0]);
     let side_b = side_id_for_user(&t.match_, &t.ids[2]);
-    let mut guest = models::AddMatchPlayerInput::new();
+    let mut guest = models::AddMatchPlayerInput::default();
     guest.display_name = Some("Dave".to_string());
     guest.side_id = Some(side_b.clone());
-    let mut update = models::UpdateMatchInput::new();
+    let mut update = models::UpdateMatchInput::default();
     update.added_players = Some(vec![guest]);
     matches_match_id_patch(&t.owner, &t.match_.id, update)
         .await
@@ -909,17 +997,30 @@ async fn a_rotating_tournament_can_cap_its_pool() {
     let (_, u1) = new_user().await;
     let (_, u2) = new_user().await;
 
-    let mut input = models::CreateTournamentInput::new(
-        models::MatchType::Netball,
-        "Capped".to_string(),
-        String::new(),
-        models::TournamentFormat::Rotating,
-        models::TournamentEntryAudience::Players,
-        2,
-        crate::support::matches::iso_offset_hours(24),
-        "Europe/London".to_string(),
-        models::TournamentSeeding::Random,
-    );
+    let mut input = models::CreateTournamentInput {
+        match_type: models::MatchType::Netball,
+        name: "Capped".to_string(),
+        description: String::new(),
+        format: models::TournamentFormat::Rotating,
+        match_format: None,
+        entry_audience: models::TournamentEntryAudience::Players,
+        team_formation: None,
+        team_formation_auto_by: None,
+        squad_size: None,
+        min_teams: 2,
+        max_teams: None,
+        location: None,
+        frequency: None,
+        weekday: None,
+        first_round_starts_at: crate::support::matches::iso_offset_hours(24),
+        timezone: "Europe/London".to_string(),
+        points_win: None,
+        points_draw: None,
+        points_loss: None,
+        seeding: models::TournamentSeeding::Random,
+        generation: None,
+        open_join: None,
+    };
     input.max_teams = Some(2);
     let tournament = tournaments_post(&owner, input).await.expect("create");
     assert_eq!(tournament.max_teams, Some(2));
@@ -932,27 +1033,44 @@ async fn a_rotating_tournament_can_cap_its_pool() {
     let third = tournaments_tournament_id_entries_post(
         &owner,
         &tournament.id,
-        models::AddTournamentEntryInput::new(u2.profile.id.clone()),
+        models::AddTournamentEntryInput {
+            entrant_id: u2.profile.id.clone(),
+            seed: None,
+            guest_name: None,
+        },
     )
     .await;
     assert!(third.is_err(), "the pool is full");
 }
 
 /// An existing pool has two entries. Only the new guest needs a place.
-async fn convert_with_guest(capacity: i32) {
+async fn convert_with_guest(capacity: u32) {
     let (owner, user) = new_user().await;
     let (opponent, other) = new_user().await;
-    let mut input = models::CreateTournamentInput::new(
-        models::MatchType::Netball,
-        "Pool".into(),
-        String::new(),
-        models::TournamentFormat::Rotating,
-        models::TournamentEntryAudience::Players,
-        2,
-        crate::support::matches::iso_offset_hours(24),
-        "Europe/London".into(),
-        models::TournamentSeeding::Random,
-    );
+    let mut input = models::CreateTournamentInput {
+        match_type: models::MatchType::Netball,
+        name: "Pool".into(),
+        description: String::new(),
+        format: models::TournamentFormat::Rotating,
+        match_format: None,
+        entry_audience: models::TournamentEntryAudience::Players,
+        team_formation: None,
+        team_formation_auto_by: None,
+        squad_size: None,
+        min_teams: 2,
+        max_teams: None,
+        location: None,
+        frequency: None,
+        weekday: None,
+        first_round_starts_at: crate::support::matches::iso_offset_hours(24),
+        timezone: "Europe/London".into(),
+        points_win: None,
+        points_draw: None,
+        points_loss: None,
+        seeding: models::TournamentSeeding::Random,
+        generation: None,
+        open_join: None,
+    };
     input.max_teams = Some(capacity);
     let id = tournaments_post(&owner, input).await.unwrap().id;
     add_to_pool(&owner, &id, &[&user.profile.id, &other.profile.id]).await;
@@ -965,10 +1083,10 @@ async fn convert_with_guest(capacity: i32) {
     let original = matches_post(&owner, input).await.unwrap();
     accept_match_invitation(&opponent, &original.id).await;
     let side = side_id_for_user(&original, &user.profile.id);
-    let mut guest = models::AddMatchPlayerInput::new();
+    let mut guest = models::AddMatchPlayerInput::default();
     guest.display_name = Some("Sam".into());
     guest.side_id = Some(side.clone());
-    let mut patch = models::UpdateMatchInput::new();
+    let mut patch = models::UpdateMatchInput::default();
     patch.added_players = Some(vec![guest]);
     matches_match_id_patch(&owner, &original.id, patch)
         .await
@@ -977,7 +1095,11 @@ async fn convert_with_guest(capacity: i32) {
     let result = matches_match_id_convert_to_tournament_post(
         &owner,
         &original.id,
-        models::ConvertMatchToTournamentInput::new(vec![]),
+        models::ConvertMatchToTournamentInput {
+            side_assignments: vec![],
+            score: None,
+            winner_side_id: None,
+        },
     )
     .await;
     let rounds = tournaments_tournament_id_matches_get(&owner, &id, None, None)
@@ -1008,7 +1130,7 @@ async fn convert_with_guest(capacity: i32) {
                 .any(|e| e.entrant_id == guest_player_id(&next, "Sam"))
         );
     }
-    assert_eq!(saved.entry_count, entries.len() as i32);
+    assert_eq!(saved.entry_count, entries.len() as u64);
 }
 
 #[tokio::test]
@@ -1038,10 +1160,10 @@ async fn converting_a_scheduled_match_opens_a_tournament_with_no_rounds() {
     let created = matches_post(&owner, input).await.expect("create match");
     accept_match_invitation(&joined, &created.id).await;
     let side_b = side_id_for_user(&created, &joined_user.profile.id);
-    let mut guest = models::AddMatchPlayerInput::new();
+    let mut guest = models::AddMatchPlayerInput::default();
     guest.display_name = Some("Dave".to_string());
     guest.side_id = Some(side_b);
-    let mut update = models::UpdateMatchInput::new();
+    let mut update = models::UpdateMatchInput::default();
     update.added_players = Some(vec![guest]);
     matches_match_id_patch(&owner, &created.id, update)
         .await
@@ -1109,7 +1231,10 @@ async fn ending_a_rotating_tournament_completes_it() {
     let side_b = side_id_for_user(&t.match_, p2);
     score_goals(&t.owner, &t.match_.id, 0, &[(&side_a, 2), (&side_b, 1)]).await;
     let round2 = convert(&t.owner, &t.match_, &[(p1, &side_b), (p2, &side_a)]).await;
-    let tournament_id = round2.tournament.expect("round 2 is in a tournament").tournament_id;
+    let tournament_id = round2
+        .tournament
+        .expect("round 2 is in a tournament")
+        .tournament_id;
 
     let (stranger, _) = new_user().await;
     let res = tournaments_tournament_id_end_post(&stranger, &tournament_id).await;

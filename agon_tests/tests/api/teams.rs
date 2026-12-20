@@ -2,8 +2,8 @@ use crate::support::assertions::assert_not_found;
 use crate::support::auth::new_user;
 use crate::support::matches::match_between;
 use crate::support::teams::{all_team_members, member_ids, membership_id_for};
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 #[tokio::test]
 async fn create_and_get_team() {
@@ -144,7 +144,7 @@ async fn team_members_have_hydrated_names() {
     ] {
         let found = members
             .iter()
-            .find_map(|m| match &*m.member {
+            .find_map(|m| match &m.member {
                 models::Member::User(u) if &u.user_id == user_id => Some(u),
                 _ => None,
             })
@@ -305,7 +305,7 @@ async fn team_created_with_initial_invite_can_be_accepted() {
         .items
         .iter()
         .find(|i| {
-            matches!(&*i.context,
+            matches!(&i.context,
             models::InvitationContext::Team(ctx) if ctx.team_id == team.id)
         })
         .expect("team invitation in inbox");
@@ -332,12 +332,12 @@ async fn team_created_with_initial_invite_can_be_accepted() {
         membership_id_for(&updated_members, &invitee.profile.id).expect("invitee still on roster");
     let member = updated_members
         .iter()
-        .find(|m| match &*m.member {
+        .find(|m| match &m.member {
             models::Member::User(u) => u.id == membership_id,
             models::Member::External(_) => false,
         })
         .expect("invitee's membership row");
-    match &*member.member {
+    match &member.member {
         models::Member::User(u) => {
             let invitation = u
                 .invitation
@@ -378,7 +378,7 @@ async fn initial_invitees_land_with_the_requested_role() {
     let members = all_team_members(&owner_config, &team.id).await;
     let invitee_role = members
         .iter()
-        .find_map(|m| match &*m.member {
+        .find_map(|m| match &m.member {
             models::Member::User(u) if u.user_id == invitee.profile.id => Some(m.role),
             _ => None,
         })
@@ -386,7 +386,7 @@ async fn initial_invitees_land_with_the_requested_role() {
     assert_eq!(invitee_role, models::TeamRole::Admin);
     let external_role = members
         .iter()
-        .find_map(|m| match &*m.member {
+        .find_map(|m| match &m.member {
             models::Member::External(e) if e.display_name == "Guest Coach" => Some(m.role),
             _ => None,
         })
@@ -432,7 +432,7 @@ async fn invitations_endpoint_honors_requested_role() {
     let members = all_team_members(&owner_config, &team.id).await;
     let role = members
         .iter()
-        .find_map(|m| match &*m.member {
+        .find_map(|m| match &m.member {
             models::Member::User(u) if u.user_id == invitee.profile.id => Some(m.role),
             _ => None,
         })

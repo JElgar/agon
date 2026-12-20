@@ -367,19 +367,19 @@ class LiveApiClient {
         // (see onSeqForRetry) if it comes back as a conflict — a fresh
         // call from recordGoal/recordPeriod always overwrites whatever
         // was pending (see the field's own doc comment on that).
-        _pendingEvent = event;
-        sendAppend(event);
+        // A rebase changes only the counter. Keep the original event time.
+        var entry = { "occurred_at" => nowIso(), "event" => event };
+        _pendingEvent = entry;
+        sendAppend(entry);
     }
 
     //! The actual POST — split out from `append` so `onSeqForRetry` can
     //! resend the same event after a conflict without re-deciding
     //! whether it should be tracked for retry (it already is).
-    function sendAppend(event as Dictionary) as Void {
+    function sendAppend(entry as Dictionary) as Void {
         var body = {
             "expected_last_seq" => _lastSeq,
-            "events" => [
-                { "occurred_at" => nowIso(), "event" => event }
-            ]
+            "events" => [entry]
         };
         var url = API_BASE_URL + "/matches/" + (_matchId as String) + "/live/events";
         var options = {
@@ -472,6 +472,13 @@ class LiveApiClient {
     //! per event rather than potentially looping forever against a match
     //! under heavy concurrent writes.
     function onSeqForRetry(responseCode as Number, data as Dictionary or String or Null) as Void {
+        // Do not retry with a stale counter if refresh failed.
+        if (responseCode != 200 || !(data instanceof Dictionary) ||
+            (data as Dictionary).get("last_seq") == null) {
+            _pendingEvent = null;
+            refreshScore();
+            return;
+        }
         onSeq(responseCode, data);
         System.println(
             "[live-api] onSeqForRetry responseCode=" + responseCode +

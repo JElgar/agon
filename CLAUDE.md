@@ -11,9 +11,9 @@ Agon is a Rust-based team management API service built with the Poem web framewo
 - **agon_core_wasm**: Thin wasm-bindgen shim over `agon_core` for the browser. Its TypeScript types are generated from `agon_core`'s structs (the `wasm` feature derives them with `tsify`), never hand-written. `npm run build:wasm` in `agon_ui` builds it into `agon_ui/src/wasm/agon_core` (gitignored); needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` at the version `agon_core_wasm` pins.
 - **agon_service**: Main API service using Poem framework with OpenAPI documentation
 - **agon_worker**: Async worker that consumes the DynamoDB stream (indexing to search, feed fan-out)
-- **agon_tests**: Integration tests that use the generated OpenAPI client
+- **agon_tests**: Integration tests that use the shared Rust client
 - **agon_infra**: Pulumi-based infrastructure configuration for deployment
-- **openapi_client**: Auto-generated Rust client from OpenAPI schema
+- **agon_client**: Typed Rust client for integration tests, wasm and UniFFI. Progenitor reads the checked-in API contract.
 
 ### Core Technologies
 - **Web Framework**: Poem with poem-openapi for automatic OpenAPI generation
@@ -58,7 +58,7 @@ fully local" section.
 
 ### Building
 ```bash
-make build  # Generates OpenAPI schema and builds entire workspace
+make build  # Builds the workspace from the pinned contract
 ```
 
 ### Running the Service
@@ -76,7 +76,7 @@ creds, or uncomment `AWS_ENDPOINT_URL` in `.env` for DynamoDB Local (see
 
 ### OpenAPI Schema Generation
 ```bash
-make generate-schema  # Generates schema.json and rebuilds openapi_client
+make generate-schema  # Generates schema.json and refreshes agon_client/api.json
 ```
 
 ### Frontend Changes
@@ -101,7 +101,7 @@ them in the session when they can't be uploaded. Without a backend, run
 - **DAO Layer**: `agon_services_core/src/dao/` handles all DynamoDB operations (keys in `keys.rs`, record shapes in `records.rs`, per-entity ops in the sibling modules)
 - **API Layer**: `agon_service/src/main.rs` wires startup and the CLI. `agon_service/src/api/mod.rs` registers the endpoint groups. Shared types live in `agon_service/src/models/`.
 - **Async Worker**: `agon_worker` consumes the DynamoDB stream for search indexing and feed fan-out
-- **Auto-generated Client**: Tests use the generated client in `openapi_client/`
+- **Auto-generated Client**: Tests use the shared client in `agon_client/`
 
 ### Environment Configuration
 Required environment variables (see `.env.example`):

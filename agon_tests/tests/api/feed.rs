@@ -4,8 +4,8 @@ use crate::support::feed::{
     assert_match_absent_from_feed, assert_match_reaches_feed, feed_contains,
 };
 use crate::support::matches::{create_match_input, match_between};
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::api::*;
+use agon_client::models;
 
 /// A created match fans out into its participants' feeds. Exercises the full
 /// async path: match write → DynamoDB stream → SQS → worker → Temporal
@@ -31,7 +31,10 @@ async fn creating_a_match_fans_out_to_a_participants_feed() {
             let page = feed_get(config, None, None, None, None, None, None)
                 .await
                 .ok()?;
-            page.items.into_iter().find(|item| &item.id == match_id)
+            page.items
+                .into_iter()
+                .map(|models::FeedItem::Match(item)| item)
+                .find(|item| &item.id == match_id)
         }
     })
     .await;

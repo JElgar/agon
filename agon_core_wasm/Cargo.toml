@@ -13,6 +13,11 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+agon_client = { path = "../agon_client" }
+wasm-bindgen-futures = "0.4"
+futures-util = "0.3"
+web-sys = { version = "0.3", features = ["AbortSignal", "EventTarget"] }
+serde_json = "1"
 agon_core = { path = "../agon_core", features = ["wasm"] }
 # Pinned exactly: the `wasm-bindgen` CLI that generates the JS glue must be
 # this same version (see agon_ui's `build:wasm` script and build-ui.yml).

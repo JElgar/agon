@@ -117,3 +117,6 @@ mod tests {
         assert!(matches!(auto_assign(players, 0), Err(TeamError::InvalidId)));
     }
 }
+
+mod api;
+pub use api::*;

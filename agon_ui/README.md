@@ -9,7 +9,7 @@ A modern React 19 application with Tailwind CSS, shadcn/ui, PWA support, and Sup
 - 📱 PWA support (installable app)
 - 🔐 Supabase authentication with Google OAuth
 - 🧩 shadcn/ui component library
-- 🔌 Typed API hooks backed by the shared Rust client
+- 🔌 Typed API hooks backed by browser Fetch via WASM
 - ⚡ Vite for fast development
 
 ## Setup
@@ -63,7 +63,7 @@ When deployed, users can install the app on their devices:
 
 ```
 src/
-├── api/               # Typed API hooks backed by the shared Rust client
+├── types/api.ts       # Generated service contract
 ├── components/
 │   ├── auth/          # Authentication components
 │   └── ui/            # shadcn/ui components
@@ -71,7 +71,7 @@ src/
 │   ├── useAuth.tsx    # Authentication state management
 │   └── useApi.ts      # API client hooks
 ├── lib/               # Utility functions and configurations
-│   ├── api-client.ts  # Typed query adapter for the Rust client
+│   ├── api-client.ts  # Typed query adapter for the WASM transport
 │   ├── supabase.ts    # Supabase client
 │   └── utils.ts       # General utilities
 └── App.tsx            # Main application component

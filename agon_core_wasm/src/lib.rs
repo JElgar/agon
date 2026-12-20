@@ -31,37 +31,4 @@ pub fn scopes() -> Vec<agon_core::scope::ScopeInfo> {
     agon_core::scope::all_scopes()
 }
 
-/// The host resolves the active session immediately before each operation.
-#[wasm_bindgen(js_name = apiRequest)]
-pub async fn api_request(
-    root: String,
-    token: Option<String>,
-    method: String,
-    path: String,
-    input: String,
-    signal: Option<web_sys::AbortSignal>,
-) -> Result<String, JsError> {
-    let client = match token {
-        Some(token) => agon_client::Client::new(&root, &token)?,
-        None => agon_client::Client::anonymous(&root)?,
-    };
-    // Dropping the reqwest future aborts its browser fetch. It also stops
-    // pagination or conflict recovery from starting another request.
-    let (request, handle) = futures_util::future::abortable(client.execute(&method, &path, &input));
-    let cancel = Closure::<dyn FnMut()>::new(move || handle.abort());
-    if let Some(signal) = &signal {
-        if signal.aborted() {
-            return Err(JsError::new("request aborted"));
-        }
-        signal
-            .add_event_listener_with_callback("abort", cancel.as_ref().unchecked_ref())
-            .map_err(|_| JsError::new("cannot attach abort signal"))?;
-    }
-    let reply = request.await;
-    if let Some(signal) = &signal {
-        let _ =
-            signal.remove_event_listener_with_callback("abort", cancel.as_ref().unchecked_ref());
-    }
-    let reply = reply??;
-    Ok(serde_json::to_string(&reply)?)
-}
+mod web_api;

@@ -121,3 +121,43 @@ for (const [path, methods] of Object.entries(spec.paths)) {
   }
 }
 console.log('Passed', tested, 'documented responses through the release WASM client')
+
+// Direct Fetch bypasses the native client. Exercise the browser's live
+// workflows independently, including the difference between seq and log tip.
+const live = async (action, args = {}) => JSON.parse(await apiRequest(
+  root, 'test', 'LIVE', action, JSON.stringify({ match_id: 'm1', ...args }),
+))
+const pages = [ { items: [{ seq: 1 }], next_cursor: 'a+/=' }, { items: [{ seq: 3 }] } ]
+globalThis.fetch = async request => {
+  const cursor = new URL(request.url).searchParams.get('cursor')
+  assert.ok(cursor === null || cursor === 'a+/=')
+  return Response.json(pages[cursor === null ? 0 : 1])
+}
+assert.equal(JSON.parse((await live('undoTarget')).body), 3)
+assert.deepEqual(JSON.parse((await live('events')).body), [{ seq: 1 }, { seq: 3 }])
+globalThis.fetch = async () => Response.json(pages[0])
+await assert.rejects(live('events'))
+
+const event = {
+  occurred_at: '2026-01-01T12:00:00Z',
+  event: { sport: 'Netball', kind: 'Goal', side_id: 'a', two_points: false },
+}
+const record = () => live('record', { expected_last_seq: 4, event })
+const attempts = []
+globalThis.fetch = async request => {
+  if (request.method === 'GET') {
+    assert.equal(new URL(request.url).pathname, '/api/matches/m1/live/seq')
+    return Response.json({ last_seq: 9 })
+  }
+  attempts.push(await request.json())
+  return Response.json({ message: 'conflict' }, { status: 409 })
+}
+assert.equal((await record()).status, 409)
+assert.deepEqual(attempts, [4, 9].map(expected_last_seq => ({ expected_last_seq, events: [event] })))
+let dropped = 0
+globalThis.fetch = async () => {
+  dropped++
+  throw new TypeError('connection dropped')
+}
+await assert.rejects(record())
+assert.equal(dropped, 1)

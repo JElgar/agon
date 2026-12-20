@@ -19,7 +19,7 @@ for external consumers and generated TypeScript types.
 
 Every operation has a typed Rust function, a generated binding route and a
 contract smoke test. The [client guide](../agon_client/README.md) explains
-the generator overrides. Shared application logic lives on `Client`. The
+the generator overrides. Native workflows live on `Client`. The
 service still enforces authorization, writes and concurrency.
 
 ### Consumers
@@ -28,8 +28,11 @@ service still enforces authorization, writes and concurrency.
   Two negative tests deliberately send malformed JSON shapes through the
   client. Presigned asset transfers use a separate, unauthenticated transport.
 - **Web** keeps TypeScript inference and React Query cache keys. An
-  `openapi-fetch` middleware returns the WASM response directly. Only Rust
-  sends the HTTP operation. The host resolves the session, forwards cancellation
+  `openapi-fetch` middleware passes the method, path template and inputs to
+  [the browser binding](../agon_core_wasm/src/web_api.rs). It checks the
+  method and route against a generated list and calls Fetch once per HTTP
+  operation. TypeScript checks callers at compile time. Most response bodies
+  pass through without Rust model validation. The host resolves the session, forwards cancellation
   and handles invalidation. Push registration uses the initiating session.
   Sign-out keeps a browser `keepalive` request to unregister the outgoing
   device. External uploads, redirects and authentication stay in the host.
@@ -53,6 +56,13 @@ sends once. A single new action may refresh the counter and retry once
 after a definite 409. Timeouts and dropped responses are ambiguous. Refresh
 the log before a user decides whether to try again. Never mirror a write
 through a second client.
+
+## Draft review
+
+The browser and native clients currently implement the live pagination and
+conflict recovery loops separately. Before rollout, decide whether to move
+those decisions into shared Rust functions. Keep the browser independent of
+Progenitor's generated request and response codecs when sharing these rules.
 
 ## Verification and release
 

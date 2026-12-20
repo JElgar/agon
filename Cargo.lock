@@ -62,9 +62,7 @@ dependencies = [
 name = "agon_core_wasm"
 version = "0.1.0"
 dependencies = [
- "agon_client",
  "agon_core",
- "futures-util",
  "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",

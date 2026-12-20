@@ -263,6 +263,8 @@ async fn main() {
                 role: None,
                 email,
                 device_scope: None,
+                client_id: None,
+                scope: None,
             };
 
             let mut header = Header::new(Algorithm::ES256);

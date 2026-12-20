@@ -6,6 +6,7 @@
 //! `serde-wasm-bindgen`). So `agon_ui` imports the generated types and never
 //! hand-copies a Rust struct, and a mismatch is a type error at build time.
 
+use agon_core::fold::{FoldInput, FoldOutput};
 use agon_core::team_builder::{PlanInput, PlanOutput};
 use wasm_bindgen::prelude::*;
 
@@ -14,4 +15,18 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(js_name = autoAssign)]
 pub fn auto_assign(input: PlanInput) -> Result<PlanOutput, JsError> {
     agon_core::team_builder::plan(&input).map_err(|e| JsError::new(&e.to_string()))
+}
+
+/// Fold a sport's ordered live-event log into its score and winner, with the
+/// same code the API runs.
+#[wasm_bindgen(js_name = foldEvents)]
+pub fn fold_events(input: FoldInput, side_ids: Vec<String>) -> FoldOutput {
+    agon_core::fold::fold(input, &side_ids)
+}
+
+/// Every scope an app can be approved for, with the wording a consent screen
+/// shows, from the same table the API enforces.
+#[wasm_bindgen(js_name = scopes)]
+pub fn scopes() -> Vec<agon_core::scope::ScopeInfo> {
+    agon_core::scope::all_scopes()
 }

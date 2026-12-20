@@ -1,0 +1,57 @@
+# Third-party API access (OAuth)
+
+Third-party apps and MCP clients call the Agon API with an OAuth 2.1 access
+token issued by Supabase Auth's OAuth server, on behalf of the user who
+approved the app. There is no separate Agon token format: the token is a
+normal Supabase JWT, so `JwtVerifier` verifies it against the same JWKS as a
+login, and `require_uid` maps its `sub` to the user's internal id.
+
+## Flow
+
+1. The client discovers the server at
+   `https://<project-ref>.supabase.co/.well-known/oauth-authorization-server/auth/v1`
+   and registers itself (dynamic client registration) or uses a client created
+   in the Supabase dashboard.
+2. It sends the user to the authorization endpoint with PKCE. Supabase
+   redirects to `<agon_ui>/oauth/consent?authorization_id=...`
+   (`OAuthConsentPage`), where the user approves or denies.
+3. The client exchanges the code for an access and refresh token and sends
+   `Authorization: Bearer <access token>` to the API.
+
+## What a client token can do
+
+A token issued to a third-party client (a `client_id` that isn't one of
+Agon's own, see `AGON_FIRST_PARTY_CLIENT_IDS`) holds only the Agon scopes the
+user approved for it, taken from the token's `scope` claim (a list of strings).
+The scopes are Agon's own, defined once in `agon_core::scope` (`Scope` and its `ScopeInfo` wording, which the consent page reads through wasm); the client asks
+for them in the authorization request, the user approves them on the consent
+screen, and each endpoint declares which one it needs:
+
+| Scope | Endpoint |
+| --- | --- |
+| `matches:write` | `POST /matches`: the approving user is the creator. |
+| `matches:read` | `GET /matches/{match_id}`: visibility rules are the same as for the user. |
+| `live_scoring` | The live-scoring endpoints, and finishing a match (nothing else about it can be edited). Also held by a paired device's token. |
+
+Scopes Agon doesn't define (`openid`, `email`, ...) grant nothing, so a client
+approved for none of Agon's can call nothing. Every other endpoint rejects a
+client token with 403, the same default-closed rule as a paired device's
+token, which holds `live_scoring` and `matches:read` (its match picker reads a match). A device token minted before `matches:read` was added holds `live_scoring` alone and is treated as also holding `matches:read`, so watches don't need to re-pair.
+
+## Supabase setup (once per environment)
+
+In the Supabase dashboard, under Authentication, OAuth Server:
+
+- Enable the OAuth server.
+- Set the authorization path to `/oauth/consent` on the Agon UI origin.
+- Enable dynamic client registration if MCP clients should register
+  themselves. The consent screen is what gates each registered client.
+
+## Verifier settings
+
+- `AGON_JWT_AUDIENCE`: accepted `aud` values, comma-separated (default
+  `authenticated`). Add the MCP resource URL if the authorization server sets
+  `aud` to the requested resource.
+- `AGON_FIRST_PARTY_CLIENT_IDS`: comma-separated `client_id` values of Agon's
+  own apps, for an authorization server that stamps `client_id` on every token.
+  A token with any other `client_id` is treated as a third-party client's.

@@ -403,13 +403,7 @@ fn incremental_and_full_fold_agree() {
 
     // Apply the same events one at a time, incrementally, and check the
     // final state matches the full fold exactly.
-    let mut incremental = CricketScore {
-        innings: Vec::new(),
-        recent_deliveries: None,
-        next_ball_context: None,
-        awaiting_next_innings: Some(true),
-        players: HashMap::new(),
-    };
+    let mut incremental = Cricket::new_score();
     for (occurred_at, event) in &events {
         Cricket::apply_event(&mut incremental, *occurred_at, event, None);
     }

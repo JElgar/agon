@@ -48,7 +48,6 @@ import { ConvertScheduledMatch } from '@/components/agon/ConvertScheduledMatch'
 import { useJoinMatch } from '@/hooks/useJoinMatch'
 import { MatchRosterEditor } from '@/components/agon/MatchRosterEditor'
 import { InvitePlayers } from '@/components/agon/InvitePlayers'
-import { MatchJoinLinksDialog } from '@/components/agon/MatchJoinLinksDialog'
 import { MatchComments } from '@/components/agon/MatchComments'
 import { useSetMatchPlayerRole } from '@/hooks/useSetMatchPlayerRole'
 import {
@@ -558,11 +557,6 @@ export function ScheduledMatchInvite({
                       <UserPlus className="size-4" /> Invite players
                     </Button>
                   )}
-                  <MatchJoinLinksDialog match={match}>
-                    <Button variant="outline" className="gap-1.5 rounded-full">
-                      <Link2 className="size-4" /> Join links
-                    </Button>
-                  </MatchJoinLinksDialog>
                 </div>
               )}
               {canEdit && editingRoster && (

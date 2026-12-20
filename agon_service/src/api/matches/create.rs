@@ -1,4 +1,4 @@
-use crate::access::require_uid;
+use crate::access::{DeviceTouchCache, require_uid_scoped};
 use crate::api::team_invites::new_team_invite;
 use crate::assets::Assets;
 use crate::auth::JwtClaims;
@@ -19,6 +19,7 @@ use crate::permissions::{
     caller_can_manage_team, caller_is_tournament_admin, caller_match_authority_role,
 };
 use crate::util::{new_id, now_iso};
+use agon_core::scope::Scope;
 use agon_services_core::dao;
 use poem::Result;
 
@@ -41,12 +42,13 @@ pub(super) enum CreateMatchResponse {
 
 pub(super) async fn create_match(
     dao: &dao::Dao,
+    device_touch: &DeviceTouchCache,
     assets: &Assets,
     jwt_data: JwtClaims,
     mut input: CreateMatchInput,
 ) -> Result<CreateMatchResponse> {
     info!("Creating match {}", input.name);
-    let uid = require_uid(dao, &jwt_data).await?;
+    let uid = require_uid_scoped(dao, device_touch, &jwt_data, Scope::MatchesWrite).await?;
 
     // For a manual league, resolve each side's `team_id`/`tournament_squad`
     // against the tournament's accepted entrants up front, so every

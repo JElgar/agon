@@ -553,7 +553,21 @@ impl TournamentsApi {
         }
 
         let mut rows: Vec<TournamentStandingsRow> = rows.into_values().collect();
-        rows.sort_by_key(|r| std::cmp::Reverse(r.points));
+        // Rows come out of a HashMap, so ties need a full tie-break to keep
+        // the table in the same order on every read.
+        rows.sort_by(|a, b| {
+            b.points
+                .cmp(&a.points)
+                .then(b.won.cmp(&a.won))
+                .then(a.played.cmp(&b.played))
+                .then_with(|| {
+                    let name = |r: &TournamentStandingsRow| {
+                        r.display_name.clone().unwrap_or_default().to_lowercase()
+                    };
+                    name(a).cmp(&name(b))
+                })
+                .then_with(|| a.entrant_id.cmp(&b.entrant_id))
+        });
         Ok(GetTournamentStandingsResponse::Standings(Json(
             TournamentStandings { rows },
         )))
@@ -756,11 +770,15 @@ impl TournamentsApi {
         dao.set_tournament_status(&tournament_id, "in_progress", "completed")
             .await
             .map_err(dao_internal)?;
-        let tournament = dao
+        let Some(tournament) = dao
             .get_tournament(&tournament_id)
             .await
             .map_err(dao_internal)?
-            .unwrap_or(tournament);
+        else {
+            return Ok(EndTournamentResponse::NotFound(PlainText(
+                "tournament not found".into(),
+            )));
+        };
         Ok(EndTournamentResponse::Tournament(Json(
             tournament_from_record(&tournament),
         )))

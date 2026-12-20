@@ -10,6 +10,10 @@
  */
 import init, {
   autoAssign as rawAutoAssign,
+  foldEvents as rawFoldEvents,
+  scopes as rawScopes,
+  type FoldInput,
+  type FoldOutput,
   type Level,
   type Method,
   type PlanInput,
@@ -18,11 +22,21 @@ import init, {
   type PlannedPlayer,
   type PlannedSide,
   type Scope,
+  type ScopeInfo,
   type Signal,
   type Verdict,
 } from '@/wasm/agon_core/agon_core_wasm'
 
-export type { PlanInput, PlanOutput, PlanPlayer, PlannedPlayer, PlannedSide }
+export type {
+  FoldInput,
+  FoldOutput,
+  PlanInput,
+  PlanOutput,
+  PlanPlayer,
+  PlannedPlayer,
+  PlannedSide,
+  ScopeInfo,
+}
 export type AutoAssignMethod = Method
 export type AutoAssignScope = Scope
 export type PlayerLevel = Level
@@ -42,6 +56,20 @@ export function loadAgonCore(): Promise<unknown> {
 export async function autoAssign(input: PlanInput): Promise<PlanOutput> {
   await loadAgonCore()
   return rawAutoAssign(input)
+}
+
+/** Fold a sport's ordered live-event log into its score and winner, with
+ *  the same code the API runs. `sideIds` are the match's own sides. */
+export async function foldEvents(input: FoldInput, sideIds: string[]): Promise<FoldOutput> {
+  await loadAgonCore()
+  return rawFoldEvents(input, sideIds)
+}
+
+/** Every scope an app can be approved for, with the wording a consent
+ *  screen shows: the table the API enforces. */
+export async function scopeInfos(): Promise<ScopeInfo[]> {
+  await loadAgonCore()
+  return rawScopes()
 }
 
 /** A fresh seed that's an exact integer in both JS and Rust. */

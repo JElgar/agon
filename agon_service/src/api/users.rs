@@ -1,5 +1,5 @@
 use crate::access::{
-    AuthSchema, DeviceTouchCache, check_scope, require_uid, touch_device_last_used,
+    AuthSchema, DeviceTouchCache, require_any, require_uid, touch_device_last_used,
 };
 use crate::hydrate::hydrate_user_profiles;
 use crate::mapping::{
@@ -105,7 +105,7 @@ impl UsersApi {
         // its match picker — see docs/garmin-live-scoring.md), and this is
         // the only endpoint that hands that back for "whoever this token
         // belongs to" rather than needing the id already in hand.
-        check_scope(&jwt_data, Some(Scope::LiveScoring))?;
+        require_any(&jwt_data, &[Scope::LiveScoring])?;
         info!("Getting current user");
         // Resolve sub -> internal id. A caller who hasn't signed up yet maps to
         // nothing → 404 (the existing contract for /users/me).
@@ -321,7 +321,7 @@ impl UsersApi {
         // explicitly regardless, for the same reason every other endpoint
         // is closed by default: signup should never be something a paired
         // device's credential can even attempt.
-        check_scope(&jwt_data, None)?;
+        require_any(&jwt_data, &[])?;
         info!("Creating user");
         let input = input.0;
         // Identity comes entirely from the verified JWT: `sub` is the id, `email`

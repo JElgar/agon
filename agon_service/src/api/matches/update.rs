@@ -1,4 +1,4 @@
-use crate::access::{DeviceTouchCache, check_scope, require_uid_scoped};
+use crate::access::{DeviceTouchCache, require_any, require_uid_scoped};
 use crate::assets::Assets;
 use crate::auth::JwtClaims;
 use crate::hydrate::{hydrate_match, tournaments_for_matches};
@@ -61,7 +61,7 @@ pub(super) async fn update_match(
     // A scoped credential (a paired watch, or an app approved for live
     // scoring) may only finish a match (`status: completed`, scoring fields
     // at most); it can't edit anything else about it.
-    check_scope(&jwt_data, Some(Scope::LiveScoring))?;
+    require_any(&jwt_data, &[Scope::LiveScoring])?;
     let scoped_caller = jwt_data.granted_scopes().is_some();
     if scoped_caller
         && !(update_match_input_is_scoring_only(&input)

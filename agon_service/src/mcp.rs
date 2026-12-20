@@ -1,32 +1,45 @@
 //! A remote MCP server (streamable HTTP transport) exposing match creation
 //! and lookup as tools.
 //!
-//! It is an OAuth resource server: clients find the authorization server
-//! through `/.well-known/oauth-protected-resource`, get a token from it (see
-//! `docs/api-access.md`), and send that token to `POST /mcp`. Each tool call
-//! runs the same handler as the REST endpoint with the caller's own claims,
-//! so scope checks, validation and visibility rules are identical to calling
-//! the API directly.
+//! The protocol itself (initialization, version negotiation, JSON-RPC
+//! framing, error shapes) is `rmcp`'s. This module supplies the tools and the
+//! OAuth resource-server behaviour around it: clients find the authorization
+//! server through `/.well-known/oauth-protected-resource`, get a token from it
+//! (see `docs/api-access.md`), and send that token to `POST /mcp`. Each tool
+//! call runs the same handler as the REST endpoint with the caller's own
+//! claims, so scope checks, validation and visibility rules are identical to
+//! calling the API directly.
 //!
 //! Stateless: no sessions and no server-initiated messages, so `GET /mcp`
 //! answers 405.
 
+use std::sync::Arc;
+
+use http_body_util::BodyExt;
 use poem::http::{HeaderMap, StatusCode, header};
-use poem::web::{Data, Json as PoemJson};
-use poem::{IntoResponse, Request, Response, handler};
+use poem::web::Json as PoemJson;
+use poem::{Endpoint, IntoResponse, Request, Response, handler};
 use poem_openapi::payload::{Json, PlainText};
 use poem_openapi::types::{ParseFromJSON, ToJSON};
+use rmcp::handler::server::common::schema_for_type;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+};
+use rmcp::service::RequestContext;
+use rmcp::transport::streamable_http_server::session::never::NeverSessionManager;
+use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
+use rmcp::{ErrorData, RoleServer, ServerHandler};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::access::DeviceTouchCache;
 use crate::api::matches::{CreateMatchResponse, GetMatchResponse, create_match, get_match};
 use crate::assets::Assets;
-use crate::auth::JwtVerifier;
+use crate::auth::{JwtClaims, JwtVerifier};
 use crate::models::CreateMatchInput;
 use agon_core::scope::Scope;
 use agon_services_core::dao;
-
-const SUPPORTED_PROTOCOL_VERSIONS: [&str; 2] = ["2025-06-18", "2025-03-26"];
 
 /// Where the authorization server lives, advertised in the protected resource
 /// metadata. `AGON_OAUTH_ISSUER` wins; otherwise it is derived from the
@@ -40,35 +53,170 @@ pub fn oauth_issuer() -> Option<String> {
         .map(str::to_string)
 }
 
-/// Tool definitions, built once from the generated OpenAPI document so the
-/// input schema is the API's own and can't drift from it.
-#[derive(Clone)]
-pub struct McpTools(Value);
+#[derive(Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct GetMatchArgs {
+    /// The match id.
+    match_id: String,
+}
 
-impl McpTools {
-    pub fn new(openapi_spec: &str) -> Self {
+/// The tools and what they need to run. The service factory builds one per
+/// request, so everything here is cheap to clone.
+#[derive(Clone)]
+struct AgonMcp {
+    dao: dao::Dao,
+    device_touch: DeviceTouchCache,
+    assets: Assets,
+    tools: Arc<Vec<Tool>>,
+}
+
+impl AgonMcp {
+    /// Tool definitions. `create_match`'s input schema is taken from the
+    /// generated OpenAPI document so it is the API's own and can't drift from
+    /// it.
+    fn tools(openapi_spec: &str) -> Vec<Tool> {
         let spec: Value = serde_json::from_str(openapi_spec).unwrap_or(Value::Null);
-        let schemas = spec["components"]["schemas"].clone();
         let create_match_schema = json!({
             "$ref": "#/components/schemas/CreateMatchInput",
-            "components": { "schemas": schemas },
+            "components": { "schemas": spec["components"]["schemas"].clone() },
         });
-        Self(json!([
-            {
-                "name": "create_match",
-                "description": "Create a match for the authorized user. Times are UTC (RFC 3339). The user is the creator; set creator_side_client_id to also play in it. A user cannot invite themselves.",
-                "inputSchema": create_match_schema,
-            },
-            {
-                "name": "get_match",
-                "description": "Get a match by id.",
-                "inputSchema": {
-                    "type": "object",
-                    "properties": { "match_id": { "type": "string" } },
-                    "required": ["match_id"],
-                },
-            },
-        ]))
+        let Value::Object(create_match_schema) = create_match_schema else {
+            unreachable!("json! built an object")
+        };
+        vec![
+            Tool::new(
+                "create_match",
+                "Create a match for the authorized user. Times are UTC (RFC 3339). The user is the creator; set creator_side_client_id to also play in it. A user cannot invite themselves.",
+                create_match_schema,
+            ),
+            Tool::new(
+                "get_match",
+                "Get a match by id.",
+                schema_for_type::<GetMatchArgs>(),
+            ),
+        ]
+    }
+}
+
+fn tool_error(text: impl Into<String>) -> CallToolResponse {
+    CallToolResult::error(vec![ContentBlock::text(text)]).into()
+}
+
+fn tool_ok(value: Value) -> CallToolResponse {
+    CallToolResult::success(vec![ContentBlock::text(value.to_string())]).into()
+}
+
+impl ServerHandler for AgonMcp {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, ErrorData> {
+        Ok(ListToolsResult::with_all_items(self.tools.to_vec()))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        // The HTTP handler verified the bearer token and left the claims on the
+        // request.
+        let claims = context
+            .extensions
+            .get::<poem::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<JwtClaims>())
+            .cloned()
+            .ok_or_else(|| ErrorData::internal_error("missing caller claims", None))?;
+        let args = Value::Object(request.arguments.unwrap_or_default());
+
+        match request.name.as_ref() {
+            "create_match" => {
+                let input = match CreateMatchInput::parse_from_json(Some(args)) {
+                    Ok(i) => i,
+                    Err(e) => {
+                        return Ok(tool_error(format!(
+                            "invalid arguments: {}",
+                            e.into_message()
+                        )));
+                    }
+                };
+                Ok(
+                    match create_match(&self.dao, &self.device_touch, &self.assets, claims, input)
+                        .await
+                    {
+                        Ok(CreateMatchResponse::Match(Json(m))) => {
+                            tool_ok(m.to_json().unwrap_or(Value::Null))
+                        }
+                        Ok(CreateMatchResponse::ValidationError(PlainText(msg))) => tool_error(msg),
+                        Err(e) => tool_error(e.to_string()),
+                    },
+                )
+            }
+            "get_match" => {
+                let args: GetMatchArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(tool_error(format!("invalid arguments: {e}"))),
+                };
+                Ok(
+                    match get_match(
+                        &self.dao,
+                        &self.device_touch,
+                        &self.assets,
+                        claims,
+                        args.match_id,
+                    )
+                    .await
+                    {
+                        Ok(GetMatchResponse::Match(Json(m))) => {
+                            tool_ok(m.to_json().unwrap_or(Value::Null))
+                        }
+                        Ok(GetMatchResponse::NotFound(Json(e))) => tool_error(e.message),
+                        Err(e) => tool_error(e.to_string()),
+                    },
+                )
+            }
+            other => Err(ErrorData::invalid_params(
+                format!("unknown tool: {other}"),
+                None,
+            )),
+        }
+    }
+}
+
+/// The `/mcp` endpoint's protocol service, built once at startup.
+#[derive(Clone)]
+pub struct McpService(Arc<StreamableHttpService<AgonMcp, NeverSessionManager>>);
+
+impl McpService {
+    pub(crate) fn new(
+        dao: dao::Dao,
+        device_touch: DeviceTouchCache,
+        assets: Assets,
+        openapi_spec: &str,
+    ) -> Self {
+        let server = AgonMcp {
+            dao,
+            device_touch,
+            assets,
+            tools: Arc::new(AgonMcp::tools(openapi_spec)),
+        };
+        // Stateless, answering with plain JSON. Requests arrive through the
+        // deployment's own host routing, so rmcp's loopback-only Host check
+        // (meant for local servers) is off.
+        let config = StreamableHttpServerConfig::default()
+            .with_legacy_session_mode(false)
+            .with_json_response(true)
+            .disable_allowed_hosts();
+        Self(Arc::new(StreamableHttpService::new(
+            move || Ok(server.clone()),
+            Arc::new(NeverSessionManager::default()),
+            config,
+        )))
     }
 }
 
@@ -121,119 +269,65 @@ pub fn get_not_allowed() -> StatusCode {
     StatusCode::METHOD_NOT_ALLOWED
 }
 
-#[handler]
-pub async fn post(
-    req: &Request,
-    Data(dao): Data<&dao::Dao>,
-    Data(device_touch): Data<&DeviceTouchCache>,
-    Data(assets): Data<&Assets>,
-    Data(verifier): Data<&JwtVerifier>,
-    Data(tools): Data<&McpTools>,
-    PoemJson(msg): PoemJson<Value>,
-) -> Response {
-    let Some(token) = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|h| h.to_str().ok())
-        .and_then(|h| h.strip_prefix("Bearer "))
-    else {
-        return unauthorized(req);
-    };
-    let Ok(claims) = verifier.verify(token).await else {
-        return unauthorized(req);
-    };
-
-    // A message with no id is a notification: acknowledge, no body.
-    let Some(id) = msg.get("id").cloned() else {
-        return Response::builder().status(StatusCode::ACCEPTED).finish();
-    };
-
-    let result = match msg["method"].as_str().unwrap_or_default() {
-        "initialize" => {
-            let requested = msg["params"]["protocolVersion"]
-                .as_str()
-                .unwrap_or_default();
-            let version = SUPPORTED_PROTOCOL_VERSIONS
-                .iter()
-                .find(|v| **v == requested)
-                .unwrap_or(&SUPPORTED_PROTOCOL_VERSIONS[0]);
-            Ok(json!({
-                "protocolVersion": version,
-                "capabilities": { "tools": {} },
-                "serverInfo": { "name": "agon", "version": env!("CARGO_PKG_VERSION") },
-            }))
-        }
-        "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools.0 })),
-        "tools/call" => Ok(call_tool(dao, device_touch, assets, claims, &msg["params"]).await),
-        other => Err(json!({ "code": -32601, "message": format!("method not found: {other}") })),
-    };
-
-    let body = match result {
-        Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
-        Err(error) => json!({ "jsonrpc": "2.0", "id": id, "error": error }),
-    };
-    PoemJson(body).into_response()
+/// `POST /mcp`: verifies the bearer token, then hands the request to rmcp with
+/// the caller's claims attached.
+pub struct McpEndpoint {
+    service: McpService,
+    verifier: JwtVerifier,
 }
 
-fn tool_result(text: String, is_error: bool) -> Value {
-    json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
+impl McpEndpoint {
+    pub fn new(service: McpService, verifier: JwtVerifier) -> Self {
+        Self { service, verifier }
+    }
 }
 
-async fn call_tool(
-    dao: &dao::Dao,
-    device_touch: &DeviceTouchCache,
-    assets: &Assets,
-    claims: crate::auth::JwtClaims,
-    params: &Value,
-) -> Value {
-    let args = params["arguments"].clone();
-    match params["name"].as_str().unwrap_or_default() {
-        "create_match" => {
-            let input = match CreateMatchInput::parse_from_json(Some(args)) {
-                Ok(i) => i,
-                Err(e) => {
-                    return tool_result(format!("invalid arguments: {}", e.into_message()), true);
-                }
-            };
-            match create_match(dao, device_touch, assets, claims, input).await {
-                Ok(CreateMatchResponse::Match(Json(m))) => {
-                    tool_result(m.to_json().unwrap_or(Value::Null).to_string(), false)
-                }
-                Ok(CreateMatchResponse::ValidationError(PlainText(msg))) => tool_result(msg, true),
-                Err(e) => tool_result(e.to_string(), true),
-            }
-        }
-        "get_match" => {
-            let Some(match_id) = args["match_id"].as_str() else {
-                return tool_result("match_id is required".into(), true);
-            };
-            match get_match(dao, device_touch, assets, claims, match_id.to_string()).await {
-                Ok(GetMatchResponse::Match(Json(m))) => {
-                    tool_result(m.to_json().unwrap_or(Value::Null).to_string(), false)
-                }
-                Ok(GetMatchResponse::NotFound(Json(e))) => tool_result(e.message, true),
-                Err(e) => tool_result(e.to_string(), true),
-            }
-        }
-        other => tool_result(format!("unknown tool: {other}"), true),
+impl Endpoint for McpEndpoint {
+    type Output = Response;
+
+    async fn call(&self, mut req: Request) -> poem::Result<Response> {
+        let Some(token) = req
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.strip_prefix("Bearer "))
+        else {
+            return Ok(unauthorized(&req));
+        };
+        let Ok(claims) = self.verifier.verify(token).await else {
+            return Ok(unauthorized(&req));
+        };
+        req.extensions_mut().insert(claims);
+
+        // Stateless JSON replies are small, so the body is read whole.
+        let (parts, body) = self.service.0.handle(req.into()).await.into_parts();
+        let body = body
+            .collect()
+            .await
+            .map(|c| c.to_bytes())
+            .unwrap_or_default();
+        let mut response = Response::from((parts.status, body));
+        *response.headers_mut() = parts.headers;
+        Ok(response)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use poem::Endpoint;
 
     #[test]
-    fn tool_schema_embeds_the_api_schemas() {
+    fn create_match_schema_embeds_the_api_schemas() {
         let spec = r##"{"components":{"schemas":{"CreateMatchInput":{"type":"object"}}}}"##;
-        let tools = McpTools::new(spec).0;
-        assert_eq!(tools[0]["name"], "create_match");
+        let tools = AgonMcp::tools(spec);
+        assert_eq!(tools[0].name, "create_match");
         assert_eq!(
-            tools[0]["inputSchema"]["components"]["schemas"]["CreateMatchInput"]["type"],
+            tools[0].input_schema["components"]["schemas"]["CreateMatchInput"]["type"],
             "object"
         );
-        assert_eq!(tools[1]["name"], "get_match");
+        assert_eq!(tools[1].name, "get_match");
+        assert!(tools[1].input_schema["properties"]["match_id"].is_object());
     }
 
     #[test]
@@ -242,5 +336,114 @@ mod tests {
         h.insert(header::HOST, "api.example.com".parse().unwrap());
         h.insert("x-forwarded-proto", "https".parse().unwrap());
         assert_eq!(origin(&h), "https://api.example.com");
+    }
+
+    async fn endpoint() -> McpEndpoint {
+        let spec = r##"{"components":{"schemas":{"CreateMatchInput":{"type":"object"}}}}"##;
+        let service = McpService::new(
+            dao::Dao::from_env("agon-test").await,
+            DeviceTouchCache::new(),
+            Assets::from_env().await,
+            spec,
+        );
+        McpEndpoint::new(service, crate::auth::tests::static_verifier())
+    }
+
+    async fn rpc(
+        ep: &McpEndpoint,
+        token: Option<String>,
+        body: Value,
+    ) -> (StatusCode, Option<String>, Value) {
+        let mut req = Request::builder()
+            .method(poem::http::Method::POST)
+            .uri(poem::http::Uri::from_static("http://api.example.com/mcp"))
+            .header(header::HOST, "api.example.com")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::ACCEPT, "application/json, text/event-stream");
+        if let Some(t) = token {
+            req = req.header(header::AUTHORIZATION, format!("Bearer {t}"));
+        }
+        let resp = ep.call(req.body(body.to_string())).await.unwrap();
+        let status = resp.status();
+        let challenge = resp
+            .headers()
+            .get(header::WWW_AUTHENTICATE)
+            .map(|h| h.to_str().unwrap().to_string());
+        let bytes = resp.into_body().into_bytes().await.unwrap();
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, challenge, json)
+    }
+
+    #[tokio::test]
+    async fn a_request_without_a_valid_token_gets_the_resource_metadata_challenge() {
+        let ep = endpoint().await;
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
+        for token in [None, Some("not-a-jwt".to_string())] {
+            let (status, challenge, _) = rpc(&ep, token, body.clone()).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            assert_eq!(
+                challenge.as_deref(),
+                Some(
+                    "Bearer resource_metadata=\"https://api.example.com/.well-known/oauth-protected-resource\""
+                )
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn initialize_and_tools_list_work_with_a_token() {
+        let ep = endpoint().await;
+        let token = crate::auth::tests::valid_token();
+
+        let init = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1"},
+            },
+        });
+        let (status, _, body) = rpc(&ep, Some(token.clone()), init).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            body["result"]["capabilities"]["tools"].is_object(),
+            "{body}"
+        );
+
+        let list = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+        let (status, _, body) = rpc(&ep, Some(token), list).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let names: Vec<_> = body["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["create_match", "get_match"]);
+    }
+
+    #[tokio::test]
+    async fn a_client_token_without_the_matches_scopes_cannot_call_the_tools() {
+        use crate::auth::tests::{client_claims, sign_with};
+        let ep = endpoint().await;
+        let token = sign_with(
+            &client_claims(Some(vec!["openid".into()])),
+            Some("agon-test"),
+            jsonwebtoken::Algorithm::ES256,
+        );
+        let call = json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": { "name": "get_match", "arguments": { "match_id": "m1" } },
+        });
+        let (status, _, body) = rpc(&ep, Some(token), call).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["result"]["isError"], true, "{body}");
+        assert!(
+            body["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("cannot call this endpoint"),
+            "{body}"
+        );
     }
 }

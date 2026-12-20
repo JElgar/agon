@@ -250,6 +250,27 @@ pub fn well_known(req: &Request) -> Response {
     protected_resource_metadata(req)
 }
 
+/// `/.well-known/oauth-authorization-server` and `/.well-known/openid-configuration`
+/// on the API host (with or without the `/mcp` suffix). Clients that look for
+/// the authorization server's metadata next to the MCP server rather than
+/// through the protected resource metadata are sent to the authorization
+/// server's own document.
+#[handler]
+pub fn authorization_server_metadata(req: &Request) -> Response {
+    let Some(issuer) = oauth_issuer() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let document = if req.uri().path().contains("openid-configuration") {
+        "openid-configuration"
+    } else {
+        "oauth-authorization-server"
+    };
+    Response::builder()
+        .status(StatusCode::TEMPORARY_REDIRECT)
+        .header(header::LOCATION, format!("{issuer}/.well-known/{document}"))
+        .finish()
+}
+
 fn unauthorized(req: &Request) -> Response {
     let metadata = format!(
         "{}/.well-known/oauth-protected-resource",
@@ -262,11 +283,6 @@ fn unauthorized(req: &Request) -> Response {
             format!("Bearer resource_metadata=\"{metadata}\""),
         )
         .finish()
-}
-
-#[handler]
-pub fn get_not_allowed() -> StatusCode {
-    StatusCode::METHOD_NOT_ALLOWED
 }
 
 /// `POST /mcp`: verifies the bearer token, then hands the request to rmcp with
@@ -298,6 +314,15 @@ impl Endpoint for McpEndpoint {
             return Ok(unauthorized(&req));
         };
         req.extensions_mut().insert(claims);
+        // Authentication comes first for every method, so a client probing
+        // with GET still learns where to sign in. There is no server-initiated
+        // stream: signed-in GETs are refused.
+        if req.method() != poem::http::Method::POST {
+            return Ok(Response::builder()
+                .status(StatusCode::METHOD_NOT_ALLOWED)
+                .header(header::ALLOW, "POST")
+                .finish());
+        }
 
         // Stateless JSON replies are small, so the body is read whole.
         let (parts, body) = self.service.0.handle(req.into()).await.into_parts();

@@ -5,7 +5,7 @@ import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { Switch } from '@/components/ui/switch'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/components/ui/sheet'
-import { joinLink, sideDisplayName, shareLink, tournamentJoinLink } from '@/lib/members'
+import { isHeadToHead, joinLink, sideDisplayName, shareLink, tournamentJoinLink } from '@/lib/members'
 import { resolveSideColour } from '@/lib/sideColours'
 import { cn } from '@/lib/utils'
 
@@ -326,7 +326,7 @@ export function ShareMatchSheet({
     if (open) openedAt.current = Date.now()
   }, [open])
 
-  const hasTeams = match.sides.length > 1
+  const hasTeams = match.sides.length > 1 && !isHeadToHead(match)
   const modes: Mode[] = hasTeams ? ['off', 'any', 'specific'] : ['off', 'any']
 
   const scope: JoinLinkScope | null =
@@ -402,7 +402,7 @@ export function ShareMatchSheet({
           ))}
         </div>
       )}
-      {mode !== 'off' && match.allow_unassigned && (
+      {mode !== 'off' && match.allow_unassigned && !isHeadToHead(match) && (
         <label className="flex items-center gap-2.5 rounded-2xl border border-edge p-4">
           <span className="flex flex-1 flex-col gap-0.5">
             <span className="text-[15px] font-semibold">Also let people join without a team</span>

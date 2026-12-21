@@ -9,6 +9,7 @@ use crate::cricket::{self, Cricket};
 use crate::football::{self, Football};
 use crate::netball::{self, Netball};
 use crate::sport::Sport;
+use crate::tennis::{self, Tennis};
 
 /// A live event with the device-clock time it was recorded.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,6 +44,12 @@ pub enum FoldInput {
         #[cfg_attr(feature = "wasm", tsify(optional))]
         format: Option<netball::NetballFormat>,
     },
+    Tennis {
+        events: Vec<Timed<tennis::TennisLiveEvent>>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
+        format: Option<tennis::TennisFormat>,
+    },
 }
 
 /// The folded score and its winner, tagged by sport.
@@ -63,6 +70,11 @@ pub enum FoldOutput {
     },
     Netball {
         score: netball::NetballScore,
+        #[cfg_attr(feature = "wasm", tsify(optional))]
+        winner: Option<String>,
+    },
+    Tennis {
+        score: tennis::TennisScore,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
     },
@@ -98,6 +110,15 @@ pub fn fold(input: FoldInput, side_ids: &[String]) -> FoldOutput {
             let score = Netball::from_events(&events, format.as_ref());
             let winner = Netball::winner(&score, side_ids);
             FoldOutput::Netball { score, winner }
+        }
+        FoldInput::Tennis { events, format } => {
+            let events: Vec<_> = events
+                .into_iter()
+                .map(|t| (t.occurred_at, t.event))
+                .collect();
+            let score = Tennis::from_events(&events, format.as_ref());
+            let winner = Tennis::winner(&score, side_ids);
+            FoldOutput::Tennis { score, winner }
         }
     }
 }
@@ -166,6 +187,26 @@ mod tests {
         };
         assert_eq!(score.score["a"], 2);
         assert_eq!(winner.as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn folds_tennis_points() {
+        let point = |side: &str| {
+            format!(
+                r#"{{"occurred_at":"2023-11-14T22:13:20Z","event":{{"kind":"Point","side_id":"{side}"}}}}"#
+            )
+        };
+        let events = ["a", "a", "a", "a"].map(point).join(",");
+        let input: FoldInput = serde_json::from_str(&format!(
+            r#"{{"sport":"tennis","events":[{events}],"format":{{"sets_to_win":2,"games_per_set":6,
+            "no_ad":false,"tiebreak_points":7,"final_set_match_tiebreak":false,"match_tiebreak_points":10}}}}"#
+        ))
+        .unwrap();
+        let FoldOutput::Tennis { score, winner } = fold(input, &["a".into(), "b".into()]) else {
+            panic!("expected tennis")
+        };
+        assert_eq!(score.sets["a"], vec![1]);
+        assert_eq!(winner, None);
     }
 
     #[test]

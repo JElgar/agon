@@ -421,6 +421,14 @@ export function sidePlayerCountLabel(side: MatchSide | undefined): string {
   return `${count} ${count === 1 ? 'player' : 'players'}`
 }
 
+/** A match capped at two players overall (squash, singles tennis, ...):
+ *  everyone is on a side by definition, so there is nothing to choose
+ *  between sides and nothing to rotate into a tournament. */
+export function isHeadToHead(match: Match): boolean {
+  const caps = match.sides.map((s) => s.max_players)
+  return caps.length > 0 && caps.every((c) => c != null) && caps.reduce<number>((sum, c) => sum + (c ?? 0), 0) <= 2
+}
+
 /** "12/20 players" (capped) or "12 players" (uncapped) — the match's overall
  *  headcount, alongside the per-side counts from `sidePlayerCountLabel`.
  *  Unlike those, this counts everyone on the match (`match.players`),

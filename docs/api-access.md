@@ -47,6 +47,24 @@ In the Supabase dashboard, under Authentication, OAuth Server:
 - Enable dynamic client registration if MCP clients should register
   themselves. The consent screen is what gates each registered client.
 
+## Remote MCP server
+
+In the cluster, `/mcp` and `/.well-known/oauth-protected-resource` are routed to the API at the host root (`agon-mcp-ingress`), while the REST API sits under `/api`.
+
+`agon_service` also serves an MCP server at `POST /mcp`, built on the official
+Rust SDK (`rmcp`), which handles the protocol: initialization, version
+negotiation and JSON-RPC framing. It uses the streamable HTTP transport,
+stateless, answering with plain JSON. The tools are `create_match` and `get_match`. It is an OAuth
+resource server: an unauthenticated request gets a 401 whose
+`WWW-Authenticate` header points at
+`/.well-known/oauth-protected-resource`, which names the authorization server and the Agon
+scopes (`scopes_supported`); the issuer is `AGON_OAUTH_ISSUER`, or derived from
+`SUPABASE_JWKS_URL`. Each tool runs the REST handler with the caller's own
+token, so scope and visibility rules are the same as calling the API.
+
+The `create_match` input schema is generated from the OpenAPI document, and
+`get_match`'s from its argument type.
+
 ## Verifier settings
 
 - `AGON_JWT_AUDIENCE`: accepted `aud` values, comma-separated (default
@@ -55,3 +73,37 @@ In the Supabase dashboard, under Authentication, OAuth Server:
 - `AGON_FIRST_PARTY_CLIENT_IDS`: comma-separated `client_id` values of Agon's
   own apps, for an authorization server that stamps `client_id` on every token.
   A token with any other `client_id` is treated as a third-party client's.
+
+## Authorizer (staging)
+
+Staging also trusts tokens from [Authorizer](https://github.com/authorizerdev/authorizer)
+at `https://auth.staging.get-agon.com`, deployed in `agon_infra`. Supabase
+tokens keep working. The web app signs in through Authorizer once
+`pulumi config set authorizerLogin true` is applied on the stack, which sets
+`VITE_AUTHORIZER_URL` on the UI (`agon_ui/src/lib/auth`); without it the UI
+uses Supabase. Import the users first (the script below).
+
+- `AUTHORIZER_JWKS_URL` is verified alongside `SUPABASE_JWKS_URL`. An unknown
+  `kid` refreshes both, and one being down does not reject the other's tokens.
+- Web: Authorizer's own client, `agon-web` (`--client-id`). It is in
+  `AGON_FIRST_PARTY_CLIENT_IDS`, so its tokens are normal logins, with `aud`
+  `agon-web`.
+- MCP and other third-party clients: they register themselves through dynamic
+  client registration (`--enable-dynamic-client-registration`), and Authorizer
+  shows its own consent screen for them. Their `client_id` is not first party,
+  so only the Agon scopes the user approved apply. The MCP resource URL is in
+  `AGON_JWT_AUDIENCE` for clients that request it as `resource`, and
+  `AGON_OAUTH_ISSUER` points the protected-resource metadata at Authorizer.
+- Watch: not an Authorizer client. Paired devices keep using Agon's own device
+  tokens (`AGON_DEVICE_JWKS`).
+
+### Dynamic client registration
+
+MCP clients such as Claude register themselves with `token_endpoint_auth_method`
+`client_secret_post`. Authorizer only registers public clients dynamically, so
+`POST /oauth/register` on Authorizer's host is routed to the API
+(`authorizer-register-ingress`). It asks Authorizer for a public client (`none`)
+instead and relays the answer, which names the method actually registered; the
+client then uses PKCE without a secret. All other registration metadata is
+passed through unchanged, and Authorizer still validates it and shows its
+consent screen for the client.

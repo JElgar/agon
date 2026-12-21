@@ -78,11 +78,14 @@ fn mock_user_profile(id: String, name: String) -> UserProfile {
             asset_id: None,
         }),
         stats: mapping::user_stats_from_record(&dao::records::UserStatsRecord {
-            tennis: Some(dao::records::GenericSportStatsRecord {
-                matches_played: 12,
-                wins: 7,
-                draws: 0,
-                losses: 5,
+            tennis: Some(agon_services_core::sports::tennis::TennisStatsRecord {
+                common: dao::records::GenericSportStatsRecord {
+                    matches_played: 12,
+                    wins: 7,
+                    draws: 0,
+                    losses: 5,
+                },
+                ..Default::default()
             }),
             ..Default::default()
         }),

@@ -11,3 +11,4 @@ pub mod netball;
 pub mod scope;
 pub mod sport;
 pub mod team_builder;
+pub mod tennis;

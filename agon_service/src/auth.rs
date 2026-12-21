@@ -2,7 +2,9 @@
 //! An unknown key ID triggers one refresh to handle rotation. Verification also requires
 //! a valid signature, expiry, audience and subject.
 
+use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
 
 use agon_core::scope::Scope;
 use jsonwebtoken::jwk::{Jwk, JwkSet};
@@ -15,7 +17,7 @@ use tracing::{info, warn};
 /// Map the verified subject to an internal user ID. Signup trusts the token email only.
 /// Paired devices carry a single `device_scope` restriction. The separate name avoids
 /// collisions with OAuth scopes issued by the identity provider.
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct JwtClaims {
     pub sub: String,
     pub exp: usize,
@@ -88,12 +90,11 @@ pub struct JwtVerifier {
 
 struct Inner {
     http: reqwest::Client,
-    /// Supabase JWKS endpoint, if configured (production real-user tokens).
-    jwks_url: Option<String>,
+    /// Keys of the identity providers whose tokens are trusted: Supabase Auth
+    /// and/or Authorizer.
+    remote: RemoteJwks,
     /// Always-trusted device and test keys.
     static_keys: Vec<Jwk>,
-    /// Cache of the last-fetched remote JWKS. Refetched on an unknown `kid`.
-    remote_cache: RwLock<Vec<Jwk>>,
     /// Accepted `aud` claims; a token must carry one of them. Supabase issues
     /// `authenticated` for logged-in users.
     expected_audiences: Vec<String>,
@@ -104,20 +105,59 @@ struct Inner {
     leeway_secs: u64,
 }
 
+/// Earliest a remote JWKS may be fetched again after the last attempt, so
+/// tokens with made-up key ids can't make every request fetch from the
+/// identity providers.
+const JWKS_MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(10);
+
+/// The remote identity providers' signing keys, cached per JWKS URL so a
+/// provider that is down keeps the keys it was last fetched with.
+struct RemoteJwks {
+    urls: Vec<String>,
+    keys: RwLock<HashMap<String, Vec<Jwk>>>,
+    /// When the last fetch attempt started. Held across a fetch, so requests
+    /// that arrive meanwhile wait for it instead of fetching again.
+    last_refresh: tokio::sync::Mutex<Option<Instant>>,
+    min_refresh_interval: Duration,
+}
+
+impl RemoteJwks {
+    fn new(urls: Vec<String>) -> Self {
+        Self::with_refresh_interval(urls, JWKS_MIN_REFRESH_INTERVAL)
+    }
+
+    fn with_refresh_interval(urls: Vec<String>, min_refresh_interval: Duration) -> Self {
+        Self {
+            urls,
+            keys: RwLock::new(HashMap::new()),
+            last_refresh: tokio::sync::Mutex::new(None),
+            min_refresh_interval,
+        }
+    }
+
+    fn find(&self, kid: &str) -> Option<Jwk> {
+        let keys = self.keys.read().expect("jwks cache poisoned");
+        keys.values().find_map(|set| find_by_kid(set, kid))
+    }
+}
+
 /// Verification failure. Callers map this to a 401.
 #[derive(Debug)]
 pub struct AuthError(pub String);
 
 impl JwtVerifier {
-    /// Configure rotating keys with `SUPABASE_JWKS_URL`, device keys with `AGON_DEVICE_JWKS`
+    /// Configure rotating keys with `SUPABASE_JWKS_URL` and/or `AUTHORIZER_JWKS_URL`
+    /// (both are trusted when both are set), device keys with `AGON_DEVICE_JWKS`
     /// and local test keys with `AGON_STATIC_JWKS`. Without a trusted key, all tokens fail.
     /// `AGON_JWT_AUDIENCE` lists the accepted audiences, comma-separated, defaulting to
     /// `authenticated`. `AGON_FIRST_PARTY_CLIENT_IDS` lists Agon's own `client_id` values;
     /// a token with any other `client_id` is treated as a third-party client's.
     pub fn from_env() -> Self {
-        let jwks_url = std::env::var("SUPABASE_JWKS_URL")
-            .ok()
-            .filter(|s| !s.is_empty());
+        let jwks_urls: Vec<String> = ["SUPABASE_JWKS_URL", "AUTHORIZER_JWKS_URL"]
+            .iter()
+            .filter_map(|var| std::env::var(var).ok())
+            .filter(|s| !s.is_empty())
+            .collect();
 
         let expected_audiences = csv_env("AGON_JWT_AUDIENCE")
             .filter(|v| !v.is_empty())
@@ -127,9 +167,9 @@ impl JwtVerifier {
         let mut static_keys = load_jwk_set_env("AGON_STATIC_JWKS");
         static_keys.extend(load_jwk_set_env("AGON_DEVICE_JWKS"));
 
-        if jwks_url.is_none() && static_keys.is_empty() {
+        if jwks_urls.is_empty() && static_keys.is_empty() {
             warn!(
-                "no JWT trust configured (set SUPABASE_JWKS_URL and/or AGON_STATIC_JWKS); \
+                "no JWT trust configured (set SUPABASE_JWKS_URL, AUTHORIZER_JWKS_URL and/or AGON_STATIC_JWKS); \
                  all tokens will be rejected"
             );
         }
@@ -137,9 +177,8 @@ impl JwtVerifier {
         Self {
             inner: Arc::new(Inner {
                 http: reqwest::Client::new(),
-                jwks_url,
+                remote: RemoteJwks::new(jwks_urls),
                 static_keys,
-                remote_cache: RwLock::new(Vec::new()),
                 expected_audiences,
                 first_party_client_ids,
                 leeway_secs: 60,
@@ -162,10 +201,9 @@ impl JwtVerifier {
             return self.decode_with(token, &jwk, header.alg);
         }
 
-        // Unknown kid: refetch the remote JWKS once (handles key rotation) and retry.
-        if self.refresh_remote().await?
-            && let Some(jwk) = self.find_remote_cached(&kid)
-        {
+        // Unknown kid: refetch the remote JWKS (handles key rotation) and retry.
+        self.refresh_remote().await?;
+        if let Some(jwk) = self.find_remote_cached(&kid) {
             return self.decode_with(token, &jwk, header.alg);
         }
 
@@ -207,33 +245,62 @@ impl JwtVerifier {
     }
 
     fn find_remote_cached(&self, kid: &str) -> Option<Jwk> {
-        let cache = self.inner.remote_cache.read().expect("jwks cache poisoned");
-        find_by_kid(&cache, kid)
+        self.inner.remote.find(kid)
     }
 
-    /// Fetch the Supabase JWKS and replace the cache. Returns whether a fetch
-    /// actually happened (false if no URL is configured).
-    async fn refresh_remote(&self) -> Result<bool, AuthError> {
-        let Some(url) = &self.inner.jwks_url else {
-            return Ok(false);
-        };
-        info!("refreshing remote JWKS from {url}");
-        let set: JwkSet = self
-            .inner
+    /// Fetch every configured JWKS, replacing each provider's cached keys with
+    /// what it returned. A provider that can't be fetched keeps its cached
+    /// keys, and the call only fails when none of them could be fetched.
+    /// Does nothing if a fetch started less than `min_refresh_interval` ago, so
+    /// a caller waiting on another request's fetch finds its keys already
+    /// cached.
+    async fn refresh_remote(&self) -> Result<(), AuthError> {
+        let remote = &self.inner.remote;
+        if remote.urls.is_empty() {
+            return Ok(());
+        }
+        let mut last_refresh = remote.last_refresh.lock().await;
+        if last_refresh.is_some_and(|at| at.elapsed() < remote.min_refresh_interval) {
+            return Ok(());
+        }
+        *last_refresh = Some(Instant::now());
+
+        let mut fetched_any = false;
+        let mut last_err = None;
+        for url in &remote.urls {
+            info!("refreshing remote JWKS from {url}");
+            match self.fetch_jwks(url).await {
+                Ok(set) => {
+                    fetched_any = true;
+                    remote
+                        .keys
+                        .write()
+                        .expect("jwks cache poisoned")
+                        .insert(url.clone(), set.keys);
+                }
+                Err(e) => {
+                    warn!("JWKS refresh from {url} failed: {}", e.0);
+                    last_err = Some(e);
+                }
+            }
+        }
+        match last_err {
+            Some(e) if !fetched_any => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    async fn fetch_jwks(&self, url: &str) -> Result<JwkSet, AuthError> {
+        self.inner
             .http
             .get(url)
             .send()
             .await
+            .and_then(|response| response.error_for_status())
             .map_err(|e| AuthError(format!("fetch JWKS: {e}")))?
             .json()
             .await
-            .map_err(|e| AuthError(format!("parse JWKS: {e}")))?;
-        *self
-            .inner
-            .remote_cache
-            .write()
-            .expect("jwks cache poisoned") = set.keys;
-        Ok(true)
+            .map_err(|e| AuthError(format!("parse JWKS: {e}")))
     }
 }
 
@@ -269,7 +336,7 @@ fn load_jwk_set_env(var: &str) -> Vec<Jwk> {
 }
 
 /// Mint live-scoring tokens for paired devices. Every verifier needs the matching
-/// public key in `AGON_DEVICE_JWKS`. Device access is restricted by `access::check_scope`.
+/// public key in `AGON_DEVICE_JWKS`. Device access is restricted by `access::require_all`.
 #[derive(Clone)]
 pub struct DeviceTokenSigner {
     private_key_pem: String,
@@ -328,7 +395,7 @@ impl DeviceTokenSigner {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use jsonwebtoken::{EncodingKey, Header, encode};
 
@@ -343,14 +410,13 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
 
     const TEST_JWKS: &str = r#"{"keys":[{"kty":"EC","crv":"P-256","alg":"ES256","use":"sig","kid":"agon-test","x":"BfABiGvViutZXbhJ94phPDxQiSsx8srjwuS_GXDa_8I","y":"w9keuf1Io98x-EiIT0DLSeP7ttIUvPdBp9kOTq3p9tE"}]}"#;
 
-    fn static_verifier() -> JwtVerifier {
+    pub(crate) fn static_verifier() -> JwtVerifier {
         let keys = serde_json::from_str::<JwkSet>(TEST_JWKS).unwrap().keys;
         JwtVerifier {
             inner: Arc::new(Inner {
                 http: reqwest::Client::new(),
-                jwks_url: None,
+                remote: RemoteJwks::new(Vec::new()),
                 static_keys: keys,
-                remote_cache: RwLock::new(Vec::new()),
                 expected_audiences: vec!["authenticated".into()],
                 first_party_client_ids: vec!["agon-web".into()],
                 leeway_secs: 60,
@@ -376,7 +442,7 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
         }
     }
 
-    fn sign_with(claims: &JwtClaims, kid: Option<&str>, alg: Algorithm) -> String {
+    pub(crate) fn sign_with(claims: &JwtClaims, kid: Option<&str>, alg: Algorithm) -> String {
         let mut header = Header::new(alg);
         header.kid = kid.map(str::to_string);
         encode(
@@ -388,7 +454,7 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
     }
 
     /// A valid token: trusted kid, ES256, future expiry, expected audience.
-    fn valid_token() -> String {
+    pub(crate) fn valid_token() -> String {
         sign_with(
             &claims(FUTURE, Some("authenticated")),
             Some("agon-test"),
@@ -411,9 +477,8 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
         JwtVerifier {
             inner: Arc::new(Inner {
                 http: reqwest::Client::new(),
-                jwks_url: None,
+                remote: RemoteJwks::new(Vec::new()),
                 static_keys: keys,
-                remote_cache: RwLock::new(Vec::new()),
                 expected_audiences: audiences.iter().map(|a| a.to_string()).collect(),
                 first_party_client_ids: vec!["agon-web".into()],
                 leeway_secs: 60,
@@ -464,7 +529,7 @@ yuPC5L8ZcNr/wsPZHrn9SKPfMfhIiE9Ay0nj+7bSFLz3QafZDk6t6fbR\n\
         );
     }
 
-    fn client_claims(scope: Option<Vec<String>>) -> JwtClaims {
+    pub(crate) fn client_claims(scope: Option<Vec<String>>) -> JwtClaims {
         let mut c = claims(FUTURE, Some("authenticated"));
         c.client_id = Some("some-mcp-client".into());
         c.scope = scope;
@@ -602,9 +667,8 @@ rdMKmVzU3xhtCEnDnDWxqRISC9Ylad533olIZCkeALgwXkkDIW+V1ePB\n\
         JwtVerifier {
             inner: Arc::new(Inner {
                 http: reqwest::Client::new(),
-                jwks_url: None,
+                remote: RemoteJwks::new(Vec::new()),
                 static_keys: keys,
-                remote_cache: RwLock::new(Vec::new()),
                 expected_audiences: vec!["authenticated".into()],
                 first_party_client_ids: vec!["agon-web".into()],
                 leeway_secs: 60,
@@ -660,5 +724,141 @@ rdMKmVzU3xhtCEnDnDWxqRISC9Ylad533olIZCkeALgwXkkDIW+V1ePB\n\
     fn unverified_sub_is_none_for_garbage_input() {
         assert_eq!(unverified_sub("not-a-jwt"), None);
         assert_eq!(unverified_sub(""), None);
+    }
+
+    /// A JWKS endpoint the tests can switch between serving a key and failing.
+    struct Provider {
+        kid: &'static str,
+        down: std::sync::atomic::AtomicBool,
+        hits: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Provider {
+        fn new(kid: &'static str) -> Arc<Self> {
+            Arc::new(Self {
+                kid,
+                down: Default::default(),
+                hits: Default::default(),
+            })
+        }
+
+        fn set_down(&self, down: bool) {
+            self.down.store(down, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn hits(&self) -> usize {
+            self.hits.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[poem::handler]
+    fn serve_jwks(poem::web::Data(p): poem::web::Data<&Arc<Provider>>) -> poem::Response {
+        use std::sync::atomic::Ordering::SeqCst;
+        p.hits.fetch_add(1, SeqCst);
+        if p.down.load(SeqCst) {
+            return poem::http::StatusCode::INTERNAL_SERVER_ERROR.into();
+        }
+        poem::Response::builder()
+            .content_type("application/json")
+            .body(TEST_JWKS.replace("agon-test", p.kid))
+    }
+
+    /// Serves each provider's JWKS on its own path and returns the base URL.
+    async fn serve_providers(providers: &[(&str, &Arc<Provider>)]) -> String {
+        use poem::EndpointExt;
+        let mut app = poem::Route::new();
+        for (path, provider) in providers {
+            app = app.at(*path, poem::get(serve_jwks).data((*provider).clone()));
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let acceptor = poem::listener::TcpAcceptor::from_tokio(listener).unwrap();
+        tokio::spawn(poem::Server::new_with_acceptor(acceptor).run(app));
+        base
+    }
+
+    fn verifier_with_remote(urls: Vec<String>, min_refresh_interval: Duration) -> JwtVerifier {
+        JwtVerifier {
+            inner: Arc::new(Inner {
+                http: reqwest::Client::new(),
+                remote: RemoteJwks::with_refresh_interval(urls, min_refresh_interval),
+                static_keys: Vec::new(),
+                expected_audiences: vec!["authenticated".into()],
+                first_party_client_ids: Vec::new(),
+                leeway_secs: 60,
+            }),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_is_down_keeps_the_keys_it_was_last_fetched_with() {
+        let supabase = Provider::new("supabase-key");
+        let authorizer = Provider::new("authorizer-key");
+        let base = serve_providers(&[("/supabase", &supabase), ("/authorizer", &authorizer)]).await;
+        let verifier = verifier_with_remote(
+            vec![format!("{base}/supabase"), format!("{base}/authorizer")],
+            Duration::ZERO,
+        );
+
+        verifier.refresh_remote().await.unwrap();
+        assert!(verifier.find_remote_cached("supabase-key").is_some());
+        assert!(verifier.find_remote_cached("authorizer-key").is_some());
+
+        authorizer.set_down(true);
+        verifier.refresh_remote().await.unwrap();
+        assert!(verifier.find_remote_cached("supabase-key").is_some());
+        assert!(
+            verifier.find_remote_cached("authorizer-key").is_some(),
+            "a provider that failed to refresh lost its cached keys"
+        );
+    }
+
+    #[tokio::test]
+    async fn refreshing_fails_only_when_no_provider_can_be_fetched() {
+        let supabase = Provider::new("supabase-key");
+        let authorizer = Provider::new("authorizer-key");
+        let base = serve_providers(&[("/supabase", &supabase), ("/authorizer", &authorizer)]).await;
+        let verifier = verifier_with_remote(
+            vec![format!("{base}/supabase"), format!("{base}/authorizer")],
+            Duration::ZERO,
+        );
+
+        authorizer.set_down(true);
+        verifier.refresh_remote().await.unwrap();
+        assert!(verifier.find_remote_cached("supabase-key").is_some());
+
+        supabase.set_down(true);
+        assert!(verifier.refresh_remote().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn unknown_key_ids_cannot_make_every_request_fetch_the_keys() {
+        let supabase = Provider::new("supabase-key");
+        let base = serve_providers(&[("/supabase", &supabase)]).await;
+        let verifier =
+            verifier_with_remote(vec![format!("{base}/supabase")], Duration::from_secs(3600));
+
+        for _ in 0..5 {
+            verifier.refresh_remote().await.unwrap();
+        }
+        assert_eq!(supabase.hits(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_token_signed_with_a_remote_key_verifies_after_one_fetch() {
+        let supabase = Provider::new("supabase-key");
+        let base = serve_providers(&[("/supabase", &supabase)]).await;
+        let verifier =
+            verifier_with_remote(vec![format!("{base}/supabase")], Duration::from_secs(3600));
+        let token = sign_with(
+            &claims(FUTURE, Some("authenticated")),
+            Some("supabase-key"),
+            Algorithm::ES256,
+        );
+
+        let (a, b) = tokio::join!(verifier.verify(&token), verifier.verify(&token));
+        assert_eq!(a.unwrap().sub, "user-1");
+        assert_eq!(b.unwrap().sub, "user-1");
+        assert_eq!(supabase.hits(), 1);
     }
 }

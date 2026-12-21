@@ -118,7 +118,11 @@ export function FeedPage() {
           m.viewer_can_join_side_ids.length > 0) &&
         new Date(m.starts_at).getTime() >= upcomingCutoff,
     )
-    .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime())
+    .sort(
+      (a, b) =>
+        comingUpRank(a) - comingUpRank(b) ||
+        new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime(),
+    )
 
   const comingUp = upcoming.length > 0 && (
     <div className="flex flex-col gap-3">
@@ -133,9 +137,9 @@ export function FeedPage() {
           variant="ghost"
           size="sm"
           className="h-auto p-0 text-sm font-semibold text-primary hover:bg-transparent"
-          onClick={() => navigate('/matches/search?tab=scheduled')}
+          onClick={() => navigate('/matches')}
         >
-          Browse all matches
+          See all ›
         </Button>
       </div>
       {/* A horizontal snap-scroll strip below `xl`; a plain vertical stack
@@ -322,4 +326,18 @@ function FeedSkeleton() {
       ))}
     </div>
   )
+}
+
+/**
+ * "Coming up" order: invitations the viewer hasn't answered first, then
+ * games they could join, then ones they're going to (soonest first within
+ * each).
+ */
+function comingUpRank(m: {
+  viewer_is_going: boolean
+  viewer_invitation_pending: boolean
+}): number {
+  if (m.viewer_invitation_pending && !m.viewer_is_going) return 0
+  if (!m.viewer_is_going) return 1
+  return 2
 }

@@ -1741,6 +1741,18 @@ new k8s.core.v1.ConfigMap("agon-dashboard", {
 	data: { "agon-api.json": JSON.stringify(agonDashboard) },
 }, { provider: k8sProvider, dependsOn: [kubePrometheusStack] });
 
+// Authorizer (staging only, see the Authorizer section at the end). The API
+// trusts its tokens alongside Supabase's while users move over.
+const authorizerEnabled = pulumi.getStack() === "staging";
+const authorizerUrl = `https://auth.${baseDomain}`;
+// `client_id` of the web app's login client, the one Authorizer seeds from
+// `--client-id`. The API treats tokens issued to it as normal logins; any
+// other client_id (e.g. a dynamically registered MCP client) is a third-party
+// client restricted to the matches API.
+const authorizerWebClientId = "agon-web";
+// The MCP server's resource URL (`/mcp` on the API host).
+const mcpResourceUrl = `${agonUiUrl}/mcp`;
+
 const serviceAppLabels = { app: "agon" };
 new k8s.apps.v1.Deployment("agon-deployment", {
 	metadata: { name: "agon" },
@@ -1821,6 +1833,18 @@ new k8s.apps.v1.Deployment("agon-deployment", {
 							// after rendering their OG tags server-side. Same var/value as
 							// agon_worker's push-notification deep links below.
 							{ name: "AGON_UI_URL", value: agonUiUrl },
+							...(authorizerEnabled ? [
+								{ name: "AUTHORIZER_JWKS_URL", value: `${authorizerUrl}/.well-known/jwks.json` },
+								// Supabase tokens carry `authenticated`; Authorizer's
+								// carry the client they were issued to, or the MCP
+								// resource when the client asked for it.
+								{ name: "AGON_JWT_AUDIENCE", value: ["authenticated", authorizerWebClientId, mcpResourceUrl].join(",") },
+								{ name: "AGON_FIRST_PARTY_CLIENT_IDS", value: authorizerWebClientId },
+								{ name: "AGON_OAUTH_ISSUER", value: authorizerUrl },
+								// Where the API reaches Authorizer for the client
+								// registration it relays (see `/oauth/register`).
+								{ name: "AGON_AUTHORIZER_INTERNAL_URL", value: "http://authorizer.default.svc.cluster.local:8080" },
+							] : []),
 						]
 					},
 				],
@@ -1934,6 +1958,17 @@ new k8s.apps.v1.Deployment("agon-ui-deployment", {
 							{
 								name: "VITE_SUPABASE_ANON_KEY",
 								value: config.get("supabaseAnonKey"),
+							},
+							// Set `authorizerLogin` once the users have been imported
+							// into Authorizer: the web app then signs in there instead of
+							// Supabase.
+							{
+								name: "VITE_AUTHORIZER_URL",
+								value: authorizerEnabled && config.getBoolean("authorizerLogin") ? authorizerUrl : "",
+							},
+							{
+								name: "VITE_AUTHORIZER_CLIENT_ID",
+								value: authorizerWebClientId,
 							},
 							// Firebase Web SDK config for push notifications — all
 							// public/client-safe values, pulled straight from the
@@ -2099,6 +2134,45 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 	},
 }, { provider: k8sProvider, dependsOn: [ctrl] });
 
+// The MCP server and its OAuth discovery documents are served from the
+// host root (not under /api), so clients find them at the URL the metadata
+// advertises. No rewrite: the service routes these paths as they are.
+new k8s.networking.v1.Ingress("agon-mcp-ingress", {
+	metadata: {
+		namespace: "default",
+		annotations: {
+			"kubernetes.io/ingress.class": "nginx",
+			// Shares `agon-cert` with `agon-ingress`, see agon-api-ingress.
+		},
+	},
+	spec: {
+		tls: [{
+			hosts: [fullDomain],
+			secretName: "agon-cert",
+		}],
+		rules: [{
+			host: fullDomain,
+			http: {
+				paths: [
+					"/mcp",
+					"/.well-known/oauth-protected-resource",
+					"/.well-known/oauth-authorization-server",
+					"/.well-known/openid-configuration",
+				].map((path) => ({
+					path,
+					pathType: "Prefix",
+					backend: {
+						service: {
+							name: service.metadata.name,
+							port: { number: 7000 },
+						},
+					},
+				})),
+			},
+		}],
+	},
+}, { provider: k8sProvider, dependsOn: [ctrl] });
+
 export const temporalDomain = `temporal.${baseDomain}`;
 const temporalIngress = new k8s.networking.v1.Ingress("temporal-ingress", {
 	metadata: {
@@ -2148,9 +2222,8 @@ export const agonDomain = fullDomain;
 // The `authorizer_` table prefix is fixed by Authorizer, so two stacks in the
 // same AWS account and region would share tables. That is why this is gated to
 // staging until prod gets its own answer.
-if (pulumi.getStack() === "staging") {
+if (authorizerEnabled) {
 	const authorizerDomain = `auth.${baseDomain}`;
-	const authorizerUrl = `https://${authorizerDomain}`;
 	// 2.5.3-rc.1 is the first release with the DynamoDB session lookup fix
 	// (authorizerdev/authorizer#979).
 	const authorizerImage = config.get("authorizerImage") ?? "quay.io/authorizer/authorizer:2.5.3-rc.1";
@@ -2220,7 +2293,6 @@ if (pulumi.getStack() === "staging") {
 		length: 40,
 		special: false,
 	});
-	const authorizerClientId = new random.RandomUuid("authorizer-client-id");
 
 	const authorizerSecret = new k8s.core.v1.Secret("authorizer-config", {
 		metadata: { name: "authorizer-config", namespace: "default" },
@@ -2230,7 +2302,7 @@ if (pulumi.getStack() === "staging") {
 			AWS_SECRET_ACCESS_KEY: authorizerAccessKey.secret,
 			ADMIN_SECRET: authorizerAdminSecret.result,
 			ENCRYPTION_KEY: authorizerEncryptionKey.result,
-			CLIENT_ID: authorizerClientId.result,
+			CLIENT_ID: authorizerWebClientId,
 			CLIENT_SECRET: authorizerClientSecret.result,
 			JWT_PRIVATE_KEY: authorizerJwtKey.privateKeyPem,
 			JWT_PUBLIC_KEY: authorizerJwtKey.publicKeyPem,
@@ -2266,8 +2338,22 @@ if (pulumi.getStack() === "staging") {
 							"--fga-store=memory",
 							"--admin-secret=$(ADMIN_SECRET)",
 							"--encryption-key=$(ENCRYPTION_KEY)",
+							// The web app's login client (a stable id: the API trusts it
+							// as first party, see authorizerWebClientId).
 							"--client-id=$(CLIENT_ID)",
 							"--client-secret=$(CLIENT_SECRET)",
+							// Only the web app and Authorizer's own pages (its hosted
+							// login and consent screens call its GraphQL API from here)
+							// may redirect back to or call it.
+							`--allowed-origins=${agonUiUrl},${authorizerUrl}`,
+							// MCP clients register themselves (RFC 7591). They are
+							// public, self-asserted clients, so Authorizer always shows
+							// a consent screen for them.
+							"--enable-dynamic-client-registration",
+							// Agon has no second-factor screens. With MFA on (the default)
+							// a login answers "Proceed to mfa setup" instead of issuing
+							// tokens, which the web app's own form can't complete.
+							"--disable-mfa",
 							"--jwt-type=RS256",
 							"--jwt-private-key=$(JWT_PRIVATE_KEY)",
 							"--jwt-public-key=$(JWT_PUBLIC_KEY)",
@@ -2332,6 +2418,33 @@ if (pulumi.getStack() === "staging") {
 						path: "/",
 						pathType: "Prefix",
 						backend: { service: { name: authorizerService.metadata.name, port: { number: 8080 } } },
+					}],
+				},
+			}],
+		},
+	}, { provider: k8sProvider, dependsOn: [ctrl] });
+
+	// Dynamic client registration goes to the API first, which turns a request
+	// for a confidential client into a public one (Authorizer refuses those) and
+	// relays the rest to Authorizer. Everything else on this host is Authorizer.
+	new k8s.networking.v1.Ingress("authorizer-register-ingress", {
+		metadata: {
+			namespace: "default",
+			annotations: {
+				"kubernetes.io/ingress.class": "nginx",
+				// Shares `authorizer-cert` with `authorizer-ingress`, which carries
+				// the cert-manager annotation.
+			},
+		},
+		spec: {
+			tls: [{ hosts: [authorizerDomain], secretName: "authorizer-cert" }],
+			rules: [{
+				host: authorizerDomain,
+				http: {
+					paths: [{
+						path: "/oauth/register",
+						pathType: "Exact",
+						backend: { service: { name: service.metadata.name, port: { number: 7000 } } },
 					}],
 				},
 			}],

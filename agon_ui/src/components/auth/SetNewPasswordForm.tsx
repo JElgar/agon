@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { supabase } from '@/lib/supabase'
+import { auth } from '@/lib/auth'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -27,9 +27,9 @@ export function SetNewPasswordForm({ onDone }: { onDone: () => void }) {
 
     setLoading(true)
     try {
-      const { error } = await supabase.auth.updateUser({ password })
+      const { error } = await auth.updatePassword(password)
       if (error) {
-        setError(error.message)
+        setError(error)
       } else {
         onDone()
       }

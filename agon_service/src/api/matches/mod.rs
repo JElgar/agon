@@ -7,8 +7,7 @@ mod update;
 
 use crate::access::{AuthSchema, DeviceTouchCache, require_uid_scoped};
 use crate::assets::Assets;
-use agon_core::scope::Scope;
-
+use crate::auth::JwtClaims;
 use crate::hydrate::{
     batch_team_metas, hydrate_confirmed_pending_score_players, hydrate_match,
     hydrate_sides_from_cache, tournaments_for_matches, viewer_rating_delta,
@@ -26,9 +25,10 @@ use crate::models::{
 use crate::pagination::{opensearch_internal, page_limit, search_cursor, search_offset};
 use crate::permissions::{caller_is_participant, caller_match_authority_role};
 use crate::team::TeamMatchMode;
+use agon_core::scope::Scope;
 use agon_services_core::dao;
 use convert_to_tournament::ConvertMatchToTournamentResponse;
-use create::CreateMatchResponse;
+pub(crate) use create::{CreateMatchResponse, create_match};
 use poem::Result;
 use poem::web::Data;
 use poem_openapi::param::{Path, Query};
@@ -38,7 +38,7 @@ use tracing::info;
 use update::UpdateMatchResponse;
 
 #[derive(ApiResponse)]
-enum GetMatchResponse {
+pub(crate) enum GetMatchResponse {
     #[oai(status = 200)]
     Match(Json<Match>),
 
@@ -57,6 +57,51 @@ enum ListMatchesResponse {
     /// `PlainText` every other 400 in this file uses.
     #[oai(status = 400)]
     ValidationError(Json<ErrorMessage>),
+}
+
+pub(crate) async fn get_match(
+    dao: &dao::Dao,
+    device_touch: &DeviceTouchCache,
+    assets: &Assets,
+    jwt_data: JwtClaims,
+    match_id: String,
+) -> Result<GetMatchResponse> {
+    info!("Getting match {match_id}");
+    // Scoped (not just require_uid): a paired device (which holds
+    // `matches:read` for its picker, see docs/garmin-live-scoring.md) or an
+    // OAuth client can read a match it was authorized for.
+    let uid = require_uid_scoped(dao, device_touch, &jwt_data, Scope::MatchesRead).await?;
+    let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
+        Some(a) => a,
+        None => {
+            return Ok(GetMatchResponse::NotFound(Json(ErrorMessage {
+                message: "match not found".into(),
+            })));
+        }
+    };
+    let i_liked = dao
+        .has_liked_match(&match_id, &uid)
+        .await
+        .map_err(dao_internal)?;
+    let tournaments = tournaments_for_matches(dao, [&agg.match_]).await?;
+    let mut m = match_from_records(&agg.match_, &agg.sides, &agg.players, i_liked, &tournaments);
+    m.viewer_role =
+        caller_match_authority_role(&agg.match_, &uid).map(match_player_role_from_record);
+    // Only worth the extra team lookups for a non-participant on a match
+    // that actually offers team self-join somewhere. Checked against the
+    // roster (`caller_is_participant`), not `viewer_role`: a match's
+    // owner/admin can hold authority without ever being on the roster
+    // (e.g. a series occurrence's organiser never plays in the
+    // template), so gating on `viewer_role.is_none()` hid this caller's
+    // own eligibility to join their own match as a player.
+    if !caller_is_participant(&agg.players, &uid) && agg.sides.iter().any(|s| s.team_join_enabled) {
+        let eligible = caller_team_join_sides(dao, &agg, &uid).await?;
+        m.viewer_team_join_side_ids = (!eligible.is_empty()).then_some(eligible);
+    }
+    m.viewer_rating_delta = viewer_rating_delta(dao, &agg.match_, &uid).await?;
+    sign_match_headers(assets, &mut m);
+    let m = hydrate_match(dao, m).await?;
+    Ok(GetMatchResponse::Match(Json(m)))
 }
 
 pub(super) struct MatchesApi;
@@ -279,45 +324,7 @@ impl MatchesApi {
         AuthSchema(jwt_data): AuthSchema,
         Path(match_id): Path<String>,
     ) -> Result<GetMatchResponse> {
-        info!("Getting match {match_id}");
-        // Scoped (not just require_uid): a paired device (which holds
-        // `matches:read` for its picker, see docs/garmin-live-scoring.md) or
-        // an OAuth client can read a match it was authorized for.
-        let uid = require_uid_scoped(dao, device_touch, &jwt_data, Scope::MatchesRead).await?;
-        let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
-            Some(a) => a,
-            None => {
-                return Ok(GetMatchResponse::NotFound(Json(ErrorMessage {
-                    message: "match not found".into(),
-                })));
-            }
-        };
-        let i_liked = dao
-            .has_liked_match(&match_id, &uid)
-            .await
-            .map_err(dao_internal)?;
-        let tournaments = tournaments_for_matches(dao, [&agg.match_]).await?;
-        let mut m =
-            match_from_records(&agg.match_, &agg.sides, &agg.players, i_liked, &tournaments);
-        m.viewer_role =
-            caller_match_authority_role(&agg.match_, &uid).map(match_player_role_from_record);
-        // Only worth the extra team lookups for a non-participant on a match
-        // that actually offers team self-join somewhere. Checked against the
-        // roster (`caller_is_participant`), not `viewer_role`: a match's
-        // owner/admin can hold authority without ever being on the roster
-        // (e.g. a series occurrence's organiser never plays in the
-        // template), so gating on `viewer_role.is_none()` hid this caller's
-        // own eligibility to join their own match as a player.
-        if !caller_is_participant(&agg.players, &uid)
-            && agg.sides.iter().any(|s| s.team_join_enabled)
-        {
-            let eligible = caller_team_join_sides(dao, &agg, &uid).await?;
-            m.viewer_team_join_side_ids = (!eligible.is_empty()).then_some(eligible);
-        }
-        m.viewer_rating_delta = viewer_rating_delta(dao, &agg.match_, &uid).await?;
-        sign_match_headers(assets, &mut m);
-        let m = hydrate_match(dao, m).await?;
-        Ok(GetMatchResponse::Match(Json(m)))
+        get_match(dao, device_touch, assets, jwt_data, match_id).await
     }
 
     #[oai(path = "/matches", method = "post")]

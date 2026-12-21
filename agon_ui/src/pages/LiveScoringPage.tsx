@@ -12,6 +12,7 @@ import { LiveIndicator } from '@/components/agon/live/LiveIndicator'
 import { UndoLastEventButton } from '@/components/agon/live/UndoLastEventButton'
 import { CricketLiveScoringPage } from './CricketLiveScoringPage'
 import { NetballLiveScoringPage } from './NetballLiveScoringPage'
+import { TennisLiveScoringPage } from './TennisLiveScoringPage'
 import { footballFormat } from '@/lib/matchFormat'
 import {
   currentMinute,
@@ -89,6 +90,9 @@ export function LiveScoringPage() {
   }
   if (match.match_type === 'netball') {
     return <NetballLiveScoringPage match={match} />
+  }
+  if (match.match_type === 'tennis') {
+    return <TennisLiveScoringPage match={match} />
   }
   return <FootballLiveScoringPage match={match} />
 }

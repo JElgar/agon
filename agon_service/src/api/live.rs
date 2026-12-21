@@ -140,92 +140,56 @@ enum AmendLiveEventResponse {
     NotFound(PlainText<String>),
 }
 
-/// The incremental fast path for an append, either sport: applies just
-/// the newly-appended events to the persisted checkpoint, rather than
-/// refolding the whole log. Returns `None` (meaning "fall back to a full
-/// refold") when there's no usable checkpoint to build on — missing,
-/// unparseable, or not caught up to exactly the start of this batch (a
-/// correction landing between the last append and this one, or the very
-/// first event this match has ever recorded).
-async fn apply_live_events_incrementally(
+/// The score once `new_events` have been appended after `expected_last_seq`,
+/// worked out before anything is written so the events and the score can be
+/// saved in one transaction (`Dao::append_live_events`).
+///
+/// The fast path applies just the new events to the saved score, when that
+/// score is caught up to exactly `expected_last_seq`. Otherwise (the match's
+/// first event, or a correction landed since the last append) it folds the
+/// whole log plus the new events. `None` means `sport` doesn't support live
+/// scoring.
+async fn score_after_append(
     dao: &dao::Dao,
     match_id: &str,
     sport: &str,
     format: Option<&dao::records::MatchFormatRecord>,
     new_events: &[NewLiveEventInput],
+    new_records: &[dao::live_score_ops::NewLiveEvent],
     expected_last_seq: u32,
-    new_last_seq: u32,
-) -> Result<Option<LiveScoreSnapshot>> {
-    let Some(record) = dao
+) -> Result<Option<Score>> {
+    if let Some(record) = dao
         .get_match_score(match_id, sport)
         .await
         .map_err(dao_internal)?
-    else {
-        return Ok(None);
-    };
-    if record.last_seq != Some(expected_last_seq) {
-        return Ok(None);
-    }
-    let mut score = match_score_from_record(&record);
-
-    if !apply_new_live_events(&mut score, new_events, format) {
-        return Ok(None);
+        && record.last_seq == Some(expected_last_seq)
+    {
+        let mut score = match_score_from_record(&record);
+        if apply_new_live_events(&mut score, new_events, format) {
+            return Ok(Some(score));
+        }
     }
 
-    persist_score(dao, match_id, &score, Some(new_last_seq)).await;
-
-    Ok(Some(LiveScoreSnapshot {
-        last_seq: new_last_seq,
-        score,
-    }))
+    let mut records = dao.list_live_events(match_id).await.map_err(dao_internal)?;
+    records.extend(
+        new_records
+            .iter()
+            .enumerate()
+            .map(|(i, e)| dao::records::LiveEventRecord {
+                seq: expected_last_seq + 1 + i as u32,
+                payload: e.payload.clone(),
+                recorded_by_user_id: e.recorded_by_user_id.clone(),
+                occurred_at: e.occurred_at.clone(),
+                recorded_at: e.recorded_at.clone(),
+            }),
+    );
+    Ok(derive_live_score(sport, &records, format))
 }
 
-/// Derives the current score by folding the full event log — the slow
-/// path: bootstrapping a match's first live-scoring record, recovering
-/// from a missing persisted record, and rebuilding after an undo
-/// (removing the tip isn't a single incremental step the way appending
-/// is — see `apply_live_events_incrementally` for that fast path).
-/// Persists the result so subsequent reads and the next incremental
-/// append have a fresh checkpoint to build on. Returns `None` if `sport`
-/// doesn't support live scoring.
-///
-/// `live_seq` is the authoritative tip — the match's `live_seq` counter —
-/// and must come from the caller rather than be recomputed as
-/// `max(records.seq)` here. An append and a delete (see
-/// `Dao::delete_live_event`) both advance the real counter without
-/// necessarily leaving a matching physical event at every number (a
-/// delete's own seq, and the number it bumps past, are both permanently
-/// skipped), so the physical log's max can lag behind it. Persisting
-/// that lower, recomputed value as the checkpoint's `last_seq` — the
-/// same value the client then caches as its next `expected_last_seq` —
-/// would desync it from the real counter, so every subsequent append's
-/// conditional update would fail with a `Conflict` (see
-/// `append_live_events`'s `live_seq = :expected` check).
-async fn derive_live_snapshot(
-    dao: &dao::Dao,
-    match_id: &str,
-    sport: &str,
-    format: Option<&dao::records::MatchFormatRecord>,
-    live_seq: u32,
-) -> Result<Option<LiveScoreSnapshot>> {
-    let records = dao.list_live_events(match_id).await.map_err(dao_internal)?;
-
-    let Some(score) = derive_live_score(sport, &records, format) else {
-        return Ok(None);
-    };
-
-    persist_score(dao, match_id, &score, Some(live_seq)).await;
-
-    Ok(Some(LiveScoreSnapshot {
-        last_seq: live_seq,
-        score,
-    }))
-}
-
-/// Best-effort persisted-record write, shared by the incremental append
-/// path and the full-refold path — never fails the caller's request;
-/// the record is always safely recomputable from the event log if this
-/// write is lost or the record goes stale.
+/// Best-effort write of a score recovered from the event log by a read
+/// (`get_match_score`). Never fails the caller's request: the score is
+/// always recomputable from the log. Appends and undos save the score in
+/// the same transaction as their events instead.
 async fn persist_score(dao: &dao::Dao, match_id: &str, score: &Score, last_seq: Option<u32>) {
     let record = match_score_to_record(score, last_seq);
     if let Err(e) = dao.put_match_score(match_id, &record).await {
@@ -239,10 +203,10 @@ pub(super) struct LiveApi;
 impl LiveApi {
     /// Get a match's current score.
     ///
-    /// Both sports' persisted records are kept incrementally correct by
-    /// every live-scoring append (see `apply_live_events_incrementally`), so
-    /// this trusts the persisted record directly, with a full refold only as
-    /// a recovery path for a missing record. Manual entry (no live log at
+    /// The persisted record is saved in the same transaction as every
+    /// live-scoring append and undo, so this trusts it directly. It refolds
+    /// the log only for a match whose record was never saved (written before
+    /// records were transactional, or entered by hand). Manual entry (no live log at
     /// all) always reads the persisted record too — there's nothing else
     /// for it to be caught up with. Not status-gated: this serves the same
     /// `Score` whether the match is still being scored or long finished.
@@ -297,9 +261,9 @@ impl LiveApi {
                         message: "match has no score".into(),
                     })));
                 };
-                // `agg.match_.live_seq`, not `max(records.seq)` — see
-                // `derive_live_snapshot`'s doc comment for why the latter can
-                // undercount once an undo has removed the log's former tip.
+                // `agg.match_.live_seq`, not `max(records.seq)`: an undo
+                // removes the log's tip but still advances the counter, so the
+                // physical log's max can lag behind it.
                 persist_score(dao, &match_id, &score, Some(agg.match_.live_seq)).await;
                 score
             }
@@ -399,11 +363,36 @@ impl LiveApi {
             .map(|e| new_live_event_to_dao(e, &uid, &recorded_at))
             .collect();
 
-        let new_last_seq = match dao
-            .append_live_events(&match_id, input.expected_last_seq, &new_events)
+        let Some(score) = score_after_append(
+            dao,
+            &match_id,
+            &sport,
+            agg.match_.format.as_ref(),
+            &input.events,
+            &new_events,
+            input.expected_last_seq,
+        )
+        .await?
+        else {
+            return Ok(AppendLiveEventsResponse::ValidationError(Json(
+                ErrorMessage {
+                    message: format!("sport `{sport}` does not support live scoring"),
+                },
+            )));
+        };
+        let new_last_seq = input.expected_last_seq + new_events.len() as u32;
+        let score_record = match_score_to_record(&score, Some(new_last_seq));
+
+        match dao
+            .append_live_events(
+                &match_id,
+                input.expected_last_seq,
+                &new_events,
+                &score_record,
+            )
             .await
         {
-            Ok(new_last_seq) => new_last_seq,
+            Ok(_) => {}
             Err(dao::DaoError::Conflict(msg)) => {
                 return Ok(AppendLiveEventsResponse::Conflict(Json(ErrorMessage {
                     message: msg,
@@ -436,42 +425,10 @@ impl LiveApi {
             .map_err(dao_internal)?;
         }
 
-        // Applies just the new events to the last-known checkpoint, whatever
-        // the sport — falls back to a full refold itself if the checkpoint
-        // is missing or behind (e.g. this is the match's first event, or a
-        // correction landed between the last append and this one).
-        let snapshot = match apply_live_events_incrementally(
-            dao,
-            &match_id,
-            &sport,
-            agg.match_.format.as_ref(),
-            &input.events,
-            input.expected_last_seq,
-            new_last_seq,
-        )
-        .await?
-        {
-            Some(snapshot) => Some(snapshot),
-            None => {
-                derive_live_snapshot(
-                    dao,
-                    &match_id,
-                    &sport,
-                    agg.match_.format.as_ref(),
-                    new_last_seq,
-                )
-                .await?
-            }
-        };
-
-        match snapshot {
-            Some(snapshot) => Ok(AppendLiveEventsResponse::Ok(Json(snapshot))),
-            None => Ok(AppendLiveEventsResponse::ValidationError(Json(
-                ErrorMessage {
-                    message: format!("sport `{sport}` does not support live scoring"),
-                },
-            ))),
-        }
+        Ok(AppendLiveEventsResponse::Ok(Json(LiveScoreSnapshot {
+            last_seq: new_last_seq,
+            score,
+        })))
     }
 
     /// Get the match's live-scoring sequence counter.
@@ -603,7 +560,27 @@ impl LiveApi {
             })));
         }
 
-        let deleted = match dao.delete_live_event(&match_id, seq).await {
+        // The score without this event, saved in the same transaction as the
+        // delete. The counter after the delete is one past the one read now.
+        let sport = &agg.match_.match_type;
+        let mut remaining = dao
+            .list_live_events(&match_id)
+            .await
+            .map_err(dao_internal)?;
+        remaining.retain(|e| e.seq != seq);
+        let Some(score) = derive_live_score(sport, &remaining, agg.match_.format.as_ref()) else {
+            return Ok(DeleteLiveEventResponse::ValidationError(Json(
+                ErrorMessage {
+                    message: format!("sport `{sport}` does not support live scoring"),
+                },
+            )));
+        };
+        let score_record = match_score_to_record(&score, Some(agg.match_.live_seq + 1));
+
+        let deleted = match dao
+            .delete_live_event(&match_id, seq, agg.match_.live_seq, &score_record)
+            .await
+        {
             Ok(deleted) => deleted,
             Err(dao::DaoError::NotFound(_)) => {
                 return Ok(DeleteLiveEventResponse::NotFound(Json(ErrorMessage {
@@ -650,28 +627,10 @@ impl LiveApi {
             .map_err(dao_internal)?;
         }
 
-        match derive_live_snapshot(
-            dao,
-            &match_id,
-            &agg.match_.match_type,
-            agg.match_.format.as_ref(),
-            // The DAO's freshly-bumped counter, not `agg.match_.live_seq`
-            // (fetched before the delete — now stale, since the delete
-            // itself advances the counter).
-            deleted.new_tip,
-        )
-        .await?
-        {
-            Some(snapshot) => Ok(DeleteLiveEventResponse::Ok(Json(snapshot))),
-            None => Ok(DeleteLiveEventResponse::ValidationError(Json(
-                ErrorMessage {
-                    message: format!(
-                        "sport `{}` does not support live scoring",
-                        agg.match_.match_type
-                    ),
-                },
-            ))),
-        }
+        Ok(DeleteLiveEventResponse::Ok(Json(LiveScoreSnapshot {
+            last_seq: deleted.new_tip,
+            score,
+        })))
     }
 
     /// Amend a live event (unsupported).

@@ -17,17 +17,18 @@ use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem, Up
 use super::client::Dao;
 use super::error::{DaoError, DaoResult};
 use super::is_update_conditional_failure;
-use super::item::{ATTR_PK, ATTR_SK, from_item, item_sk, s, to_item};
+use super::item::{ATTR_PK, ATTR_SK, item_sk, s, to_item};
 use super::keys::{Pk, Sk};
 use super::page::Page;
-use super::records::{LiveEventPayloadRecord, LiveEventRecord};
+use super::records::{LiveEventPayloadRecord, LiveEventRecord, MatchScoreRecord};
 
 pub const TYPE_LIVE_EVENT: &str = "live_event";
 
-/// DynamoDB caps `TransactWriteItems` at 100 items per call. One of those is
-/// the seq-counter reservation, leaving this many for the events themselves.
-/// Callers with a larger offline backlog split it into multiple batches.
-pub const MAX_LIVE_EVENTS_PER_BATCH: usize = 99;
+/// DynamoDB caps `TransactWriteItems` at 100 items per call. Two of those are
+/// the seq-counter reservation and the score record, leaving this many for
+/// the events themselves. Callers with a larger offline backlog split it into
+/// multiple batches.
+pub const MAX_LIVE_EVENTS_PER_BATCH: usize = 98;
 
 /// One event to append, before a seq has been assigned by the DAO.
 #[derive(Debug, Clone)]
@@ -64,14 +65,20 @@ impl Dao {
     /// concurrency check and the seq reservation, so there's no window where a
     /// range is reserved but not yet committed to being written.
     ///
+    /// `score` is the match's score with these events folded in; it is written
+    /// in the same transaction, so a match never has events without the score
+    /// that goes with them. Its `last_seq` must be the new tip (`expected_last_seq`
+    /// plus the number of events).
+    ///
     /// Returns the new tip seq on success. `events` must be non-empty and at
     /// most [`MAX_LIVE_EVENTS_PER_BATCH`].
-    #[tracing::instrument(skip(self))]
+    #[tracing::instrument(skip(self, events, score))]
     pub async fn append_live_events(
         &self,
         match_id: &str,
         expected_last_seq: u32,
         events: &[NewLiveEvent],
+        score: &MatchScoreRecord,
     ) -> DaoResult<u32> {
         if events.is_empty() {
             return Err(DaoError::Malformed("no events to append".into()));
@@ -153,6 +160,13 @@ impl Dao {
             tx = tx.transact_items(TransactWriteItem::builder().put(put).build());
         }
 
+        let score_put = Put::builder()
+            .table_name(self.table())
+            .set_item(Some(self.match_score_item(match_id, score)?))
+            .build()
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+        tx = tx.transact_items(TransactWriteItem::builder().put(score_put).build());
+
         match tx.send().await {
             Ok(_) => Ok(new_tip),
             Err(e) if super::is_transaction_conditional_failure(&e) => Err(DaoError::Conflict(
@@ -200,18 +214,24 @@ impl Dao {
     /// the client's next `expected_last_seq`, not `live_tip_seq` (which is
     /// internal-only; see that field's doc comment on `MatchRecord`).
     ///
-    /// That return value is *not* simply `seq + 1`, even though it was
-    /// exactly that in an earlier version of this method (back when the
-    /// tip-bump's condition was on `live_seq` itself — see this method's
-    /// doc comment above — `seq + 1` only equals the post-transaction
-    /// `live_seq` when `seq` happened to equal the pre-transaction
-    /// `live_seq`, true for a match's very first undo but false for every
-    /// undo after that, once `seq` is a real event's number well below the
-    /// climbing counter). So this reads the counter back for real —
-    /// strongly consistent, since it's read immediately after this same
-    /// method's own write and must reflect it.
-    #[tracing::instrument(skip(self))]
-    pub async fn delete_live_event(&self, match_id: &str, seq: u32) -> DaoResult<DeletedLiveEvent> {
+    /// That return value is *not* `seq + 1`: `seq` is a real event's number,
+    /// usually well below the climbing counter after earlier undos. It is
+    /// `expected_live_seq + 1`, which the transaction's condition on
+    /// `live_seq` makes exact.
+    ///
+    /// `expected_live_seq` is the match's `live_seq` as the caller read it, and
+    /// is also checked at commit time. The new counter is therefore
+    /// `expected_live_seq + 1`, which is what `score_after` (the score with
+    /// the event removed) must carry as its `last_seq`, and it is written in
+    /// the same transaction as the delete.
+    #[tracing::instrument(skip(self, score_after))]
+    pub async fn delete_live_event(
+        &self,
+        match_id: &str,
+        seq: u32,
+        expected_live_seq: u32,
+        score_after: &MatchScoreRecord,
+    ) -> DaoResult<DeletedLiveEvent> {
         // Resolve what `live_tip_seq` must become if this delete succeeds,
         // before starting the transaction: the next-highest surviving
         // event's seq, or none if deleting `seq` empties the log. A plain
@@ -244,9 +264,14 @@ impl Dao {
             .key(ATTR_PK, s(Pk::Match(match_id.into()).to_string()))
             .key(ATTR_SK, s(Sk::Meta.to_string()))
             .condition_expression(
-                "(attribute_not_exists(live_tip_seq) AND live_seq = :seq) OR live_tip_seq = :seq",
+                "((attribute_not_exists(live_tip_seq) AND live_seq = :seq) OR live_tip_seq = :seq) \
+                 AND live_seq = :expected_live_seq",
             )
-            .expression_attribute_values(":seq", AttributeValue::N(seq.to_string()));
+            .expression_attribute_values(":seq", AttributeValue::N(seq.to_string()))
+            .expression_attribute_values(
+                ":expected_live_seq",
+                AttributeValue::N(expected_live_seq.to_string()),
+            );
         bump_tip = match previous_seq {
             Some(prev) => bump_tip
                 .update_expression("SET live_seq = live_seq + :one, live_tip_seq = :prev")
@@ -260,6 +285,12 @@ impl Dao {
             .build()
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
 
+        let score_put = Put::builder()
+            .table_name(self.table())
+            .set_item(Some(self.match_score_item(match_id, score_after)?))
+            .build()
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+
         // Order matters: `delete_live_event_failure` below reads position
         // 0/1 off the cancellation reasons to tell which condition failed.
         let result = self
@@ -267,17 +298,15 @@ impl Dao {
             .transact_write_items()
             .transact_items(TransactWriteItem::builder().delete(delete_event).build())
             .transact_items(TransactWriteItem::builder().update(bump_tip).build())
+            .transact_items(TransactWriteItem::builder().put(score_put).build())
             .send()
             .await;
 
         match result {
-            Ok(_) => {
-                let new_tip = self.live_seq_after_delete(match_id).await?;
-                Ok(DeletedLiveEvent {
-                    new_tip,
-                    log_now_empty: previous_seq.is_none(),
-                })
-            }
+            Ok(_) => Ok(DeletedLiveEvent {
+                new_tip: expected_live_seq + 1,
+                log_now_empty: previous_seq.is_none(),
+            }),
             Err(e) => match delete_live_event_failure(&e) {
                 Some(DeleteLiveEventFailure::EventMissing) => Err(DaoError::NotFound(format!(
                     "live event {seq} on match {match_id}"
@@ -288,42 +317,6 @@ impl Dao {
                 None => Err(DaoError::Dynamo(e.to_string())),
             },
         }
-    }
-
-    /// The authoritative `live_seq` to hand back from `delete_live_event`
-    /// once its transaction has committed — a strongly consistent point
-    /// read of the meta item's counter, not a value derived from `seq` (see
-    /// `delete_live_event`'s doc comment on why that shortcut doesn't
-    /// generalize past the first undo). `consistent_read` matters here
-    /// specifically because this runs immediately after this same call's
-    /// own write to the same item: an eventually-consistent read could
-    /// still see the pre-delete value and hand the client a stale counter.
-    async fn live_seq_after_delete(&self, match_id: &str) -> DaoResult<u32> {
-        #[derive(serde::Deserialize)]
-        struct LiveSeqOnly {
-            #[serde(default)]
-            live_seq: u32,
-        }
-
-        let out = self
-            .client
-            .get_item()
-            .table_name(self.table())
-            .key(ATTR_PK, s(Pk::Match(match_id.into()).to_string()))
-            .key(ATTR_SK, s(Sk::Meta.to_string()))
-            .projection_expression("live_seq")
-            .consistent_read(true)
-            .send()
-            .await
-            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
-
-        let item = out.item.ok_or_else(|| {
-            DaoError::Dynamo(format!(
-                "match {match_id} meta item missing right after a live-event delete committed"
-            ))
-        })?;
-        let record: LiveSeqOnly = from_item(item)?;
-        Ok(record.live_seq)
     }
 
     /// The seq of the highest live event still standing below `before_seq`,

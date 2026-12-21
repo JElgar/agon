@@ -299,12 +299,6 @@ function usePendingLinkCapture(): PendingInvite | null {
 /** Whether the signed-in account has completed Agon signup. */
 type ProfileGate = 'has-profile' | 'needs-profile'
 
-const PROFILE_RETRIES = 4
-const PROFILE_TIMEOUT_MS = 15_000
-
-/** The API answered 401: the session's token isn't accepted. */
-class UnauthorizedError extends Error {}
-
 function AuthenticatedApp() {
   const { user, session, signOut, loading: authLoading, recovering, finishRecovery } = useAuth()
   const [forgotPassword, setForgotPassword] = useState(false)
@@ -335,15 +329,9 @@ function AuthenticatedApp() {
   const gate = useQuery({
     queryKey: ['profile-gate'],
     enabled: !!session,
-    // A refused token is final; anything else (no network, timeout, 5xx) is
-    // retried with backoff while the "Checking your profile…" screen shows.
-    retry: (failures, error) => !(error instanceof UnauthorizedError) && failures < PROFILE_RETRIES,
-    retryDelay: (failures) => 1000 * 2 ** failures,
     queryFn: async ({ signal }): Promise<ProfileGate> => {
       try {
-        const { data, response } = await fetchClient.GET('/users/me', {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(PROFILE_TIMEOUT_MS)]),
-        })
+        const { data, response } = await fetchClient.GET('/users/me', { signal })
         signal.throwIfAborted()
         if (data) {
           queryClient.setQueryData(currentUserQuery.queryKey, data)
@@ -355,7 +343,6 @@ function AuthenticatedApp() {
           setHasProfileCache(user.id, false)
           return 'needs-profile'
         }
-        if (response.status === 401) throw new UnauthorizedError()
         throw new Error(`Failed to load profile (${response.status})`)
       } catch (err) {
         if (!isOnline && getHasProfileCache(user.id)) return 'has-profile'
@@ -363,12 +350,6 @@ function AuthenticatedApp() {
       }
     },
   })
-
-  // The API refused the session's token: go back to the login screen.
-  const unauthorized = gate.error instanceof UnauthorizedError
-  useEffect(() => {
-    if (unauthorized) void signOut()
-  }, [unauthorized, signOut])
 
   if (authLoading) {
     return <CenteredMessage>Loading…</CenteredMessage>

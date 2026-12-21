@@ -14,11 +14,18 @@ interface Award {
 
 /**
  * Up to three award tiles from the team's leaderboard in one sport: its top
- * scorer (goals, or runs for cricket), most assists (football) and most
- * appearances. Each is left out when nobody has any yet; the section is
+ * scorer (goals; runs for cricket), most assists (wickets for cricket) and
+ * most appearances ("Ever-present"). Each is left out when nobody has any yet; the section is
  * left out when none remain.
  */
-export function TeamTopPerformers({ leaderboard }: { leaderboard: TeamLeaderboard }) {
+export function TeamTopPerformers({
+  leaderboard,
+  caption = 'All matches',
+}: {
+  leaderboard: TeamLeaderboard
+  /** What the awards count over, on the right of the heading. */
+  caption?: string
+}) {
   const { rows, sport } = leaderboard
   const best = (score: (r: TeamLeaderboardRow) => number): [TeamLeaderboardRow, number] | null => {
     let top: [TeamLeaderboardRow, number] | null = null
@@ -32,13 +39,19 @@ export function TeamTopPerformers({ leaderboard }: { leaderboard: TeamLeaderboar
   const awards: Award[] = []
   const scorer = best((r) => headlineStat(sport, r.stats)?.value ?? 0)
   if (scorer) {
-    const label = sport === 'cricket' ? 'Top run-scorer' : 'Top scorer'
+    const label = sport === 'cricket' ? 'Most runs' : 'Top scorer'
     awards.push({ label, row: scorer[0], value: scorer[1] })
   }
-  const assists = best((r) => r.stats.football?.assists ?? 0)
-  if (assists) awards.push({ label: 'Most assists', row: assists[0], value: assists[1] })
+  const second =
+    sport === 'cricket'
+      ? best((r) => r.stats.cricket?.wickets ?? 0)
+      : best((r) => r.stats.football?.assists ?? 0)
+  if (second) {
+    const label = sport === 'cricket' ? 'Most wickets' : 'Most assists'
+    awards.push({ label, row: second[0], value: second[1] })
+  }
   const apps = best((r) => r.played)
-  if (apps) awards.push({ label: 'Most appearances', row: apps[0], value: apps[1] })
+  if (apps) awards.push({ label: 'Ever-present', row: apps[0], value: apps[1] })
 
   if (awards.length === 0) return null
 
@@ -50,6 +63,7 @@ export function TeamTopPerformers({ leaderboard }: { leaderboard: TeamLeaderboar
       <div className="flex items-center gap-2">
         <Trophy className="size-4 text-warning" />
         <h2 className="font-display text-base font-bold">Top performers</h2>
+        <span className="ml-auto text-xs text-background/70">{caption}</span>
       </div>
       <div className="grid grid-cols-3 gap-2">
         {awards.map((a) => (

@@ -11,7 +11,8 @@ export type TeamMatchKind = components['schemas']['TeamMatchKind']
 
 /**
  * A team's stats summary (`GET /teams/{id}/summary`) for one sport, or for
- * its most-played sport when `sport` is omitted. Everything on the Teams tab
+ * its most-played sport when `sport` is omitted; `range` limits the records
+ * (not form or next match) to matches in that window. Everything on the Teams tab
  * and the team page that isn't the roster comes from here: the sports it
  * plays, its record, form, streak and next match.
  *
@@ -19,15 +20,33 @@ export type TeamMatchKind = components['schemas']['TeamMatchKind']
  * tab is already cached. A failure (including 503 when the stats store isn't
  * configured) isn't retried: callers just leave the stats out.
  */
-export function useTeamSummary(teamId: string | undefined, sport?: MatchType) {
+export function useTeamSummary(
+  teamId: string | undefined,
+  sport?: MatchType,
+  range?: { from?: string; to?: string },
+) {
+  const from = range?.from
+  const to = range?.to
   return useQuery({
-    queryKey: sport ? ['team-summary', teamId, sport] : ['team-summary', teamId],
+    queryKey:
+      from || to
+        ? ['team-summary', teamId, sport ?? null, from ?? null, to ?? null]
+        : sport
+          ? ['team-summary', teamId, sport]
+          : ['team-summary', teamId],
     enabled: !!teamId,
     retry: false,
     staleTime: 60_000,
     queryFn: async (): Promise<TeamSummary> => {
       const { data, error } = await fetchClient.GET('/teams/{team_id}/summary', {
-        params: { path: { team_id: teamId! }, query: sport ? { sport } : {} },
+        params: {
+          path: { team_id: teamId! },
+          query: {
+            ...(sport ? { sport } : {}),
+            ...(from ? { from } : {}),
+            ...(to ? { to } : {}),
+          },
+        },
       })
       if (error || !data) throw new Error('Failed to load team stats')
       return data

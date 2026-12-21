@@ -1,3 +1,4 @@
+use agon_core::cricket::RECENT_DELIVERIES_LIMIT;
 use chrono::{DateTime, TimeZone, Utc};
 use poem_openapi::types::ToJSON;
 
@@ -198,7 +199,7 @@ fn next_ball_context_rotates_strike_on_odd_runs_and_over_boundary() {
         }),
         CricketLiveEvent::Delivery(ball("patel", "sharma", "verma", 1)),
     ];
-    let ctx = score(&events).next_ball_context.unwrap();
+    let ctx = score(&events).inner.next_ball_context.unwrap();
     assert_eq!(ctx.striker_player_id.as_deref(), Some("verma"));
     assert_eq!(ctx.non_striker_player_id.as_deref(), Some("sharma"));
     assert_eq!(ctx.bowler_player_id.as_deref(), Some("patel"));
@@ -211,7 +212,7 @@ fn next_ball_context_rotates_strike_on_odd_runs_and_over_boundary() {
             "patel", "verma", "sharma", 0,
         )));
     }
-    let ctx = score(&all_events).next_ball_context.unwrap();
+    let ctx = score(&all_events).inner.next_ball_context.unwrap();
     assert_eq!(
         ctx.over, 1,
         "over completes after 6 legal balls (with the standard 6-ball-over default)"
@@ -245,7 +246,7 @@ fn a_wicket_vacates_the_dismissed_batters_slot() {
             ..ball("patel", "sharma", "verma", 0)
         }),
     ];
-    let ctx = score(&events).next_ball_context.unwrap();
+    let ctx = score(&events).inner.next_ball_context.unwrap();
     assert!(ctx.striker_player_id.is_none());
     assert_eq!(ctx.non_striker_player_id.as_deref(), Some("verma"));
 }
@@ -490,7 +491,7 @@ fn cricket_score_round_trips_through_dao_mirror() {
 
     let scores = vec![
         // A manually-entered cricket result: totals only, no per-player detail.
-        Score::Cricket(CricketScore {
+        scoring::CricketScore {
             innings: vec![
                 CricketScoreInnings {
                     batting_side_id: "warriors".into(),
@@ -526,10 +527,9 @@ fn cricket_score_round_trips_through_dao_mirror() {
             recent_deliveries: None,
             next_ball_context: None,
             awaiting_next_innings: None,
-            players: HashMap::new(),
-        }),
+        },
         // A live-scored cricket result: full per-player detail.
-        Score::Cricket(CricketScore {
+        scoring::CricketScore {
             innings: vec![CricketScoreInnings {
                 batting_side_id: "warriors".into(),
                 bowling_side_id: "mill_lane".into(),
@@ -594,11 +594,14 @@ fn cricket_score_round_trips_through_dao_mirror() {
                 runs_conceded_this_over: 1,
             }),
             awaiting_next_innings: Some(false),
-            players: HashMap::new(),
-        }),
+        },
     ];
 
-    for score in scores {
+    for inner in scores {
+        let score = Score::Cricket(CricketScore {
+            inner,
+            players: HashMap::new(),
+        });
         let original_json = score.to_json();
         let round_tripped =
             crate::mapping::score_from_record(&crate::mapping::score_to_record(&score));

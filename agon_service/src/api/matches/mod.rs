@@ -35,7 +35,7 @@ use poem_openapi::param::{Path, Query};
 use poem_openapi::payload::Json;
 use poem_openapi::{ApiResponse, OpenApi};
 use tracing::info;
-use update::UpdateMatchResponse;
+pub(crate) use update::{UpdateMatchResponse, update_match};
 
 #[derive(ApiResponse)]
 pub(crate) enum GetMatchResponse {

@@ -29,7 +29,7 @@ screen, and each endpoint declares which one it needs:
 
 | Scope | Endpoint |
 | --- | --- |
-| `matches:write` | `POST /matches`: the approving user is the creator. |
+| `matches:write` | `POST /matches` (the approving user is the creator) and `PATCH /matches/{match_id}` on matches the user administers, with the same rules as for the user. |
 | `matches:read` | `GET /matches/{match_id}`: visibility rules are the same as for the user. Also the MCP match tools below (search, score, live events). |
 | `users:read` | Player search, profiles and stats (MCP `search_players`, `get_player`, `get_player_summary`). |
 | `live_scoring` | The live-scoring endpoints, and finishing a match (nothing else about it can be edited). Also held by a paired device's token. |
@@ -55,7 +55,7 @@ In the cluster, `/mcp` and `/.well-known/oauth-protected-resource` are routed to
 `agon_service` also serves an MCP server at `POST /mcp`, built on the official
 Rust SDK (`rmcp`), which handles the protocol: initialization, version
 negotiation and JSON-RPC framing. It uses the streamable HTTP transport,
-stateless, answering with plain JSON. The tools are `create_match`, `get_match`, `search_matches`, `get_match_score`, `list_match_events` (`matches:read`/`matches:write`), and `search_players`, `get_player`, `get_player_summary` (`users:read`). It is an OAuth
+stateless, answering with plain JSON. The tools are `create_match`, `update_match`, `get_match`, `search_matches`, `get_match_score`, `list_match_events` (`matches:read`/`matches:write`), and `search_players`, `get_player`, `get_player_summary` (`users:read`). It is an OAuth
 resource server: an unauthenticated request gets a 401 whose
 `WWW-Authenticate` header points at
 `/.well-known/oauth-protected-resource`, which names the authorization server and the Agon

@@ -39,15 +39,15 @@ use crate::api::live::{
     GetMatchScoreResponse, ListLiveEventsResponse, get_match_score, list_live_events,
 };
 use crate::api::matches::{
-    CreateMatchResponse, GetMatchResponse, ListMatchesResponse, MatchSearch, create_match,
-    get_match, search_matches,
+    CreateMatchResponse, GetMatchResponse, ListMatchesResponse, MatchSearch, UpdateMatchResponse,
+    create_match, get_match, search_matches, update_match,
 };
 use crate::api::users::{
     GetUserProfileResponse, SearchUsersResponse, get_user_profile, search_users,
 };
 use crate::assets::Assets;
 use crate::auth::{JwtClaims, JwtVerifier};
-use crate::models::{CreateMatchInput, MatchStatus, MatchType, SortOrder};
+use crate::models::{CreateMatchInput, MatchStatus, MatchType, SortOrder, UpdateMatchInput};
 use crate::team_stats::StatsStore;
 use crate::user_stats::{UserSummaryResponse, user_summary};
 use agon_core::scope::Scope;
@@ -213,11 +213,31 @@ impl AgonMcp {
         let Value::Object(create_match_schema) = create_match_schema else {
             unreachable!("json! built an object")
         };
+        let update_match_schema = json!({
+            "type": "object",
+            "properties": {
+                "match_id": { "type": "string", "description": "The match to edit." },
+                "changes": {
+                    "$ref": "#/components/schemas/UpdateMatchInput",
+                    "description": "Only the fields to change; omitted fields are left alone.",
+                },
+            },
+            "required": ["match_id", "changes"],
+            "components": { "schemas": spec["components"]["schemas"].clone() },
+        });
+        let Value::Object(update_match_schema) = update_match_schema else {
+            unreachable!("json! built an object")
+        };
         vec![
             Tool::new(
                 "create_match",
                 "Create a match for the authorized user. Times are UTC (RFC 3339). The user is the creator; set creator_side_client_id to also play in it. A user cannot invite themselves.",
                 create_match_schema,
+            ),
+            Tool::new(
+                "update_match",
+                "Edit a match you organise: name, description, time, location, status (e.g. cancel), roster, sides' names and colours, and score. Send only the fields to change inside `changes`.",
+                update_match_schema,
             ),
             Tool::new(
                 "get_match",
@@ -325,6 +345,45 @@ impl ServerHandler for AgonMcp {
                             tool_ok(m.to_json().unwrap_or(Value::Null))
                         }
                         Ok(CreateMatchResponse::ValidationError(PlainText(msg))) => tool_error(msg),
+                        Err(e) => tool_error(e.to_string()),
+                    },
+                )
+            }
+            "update_match" => {
+                let Some(match_id) = args.get("match_id").and_then(Value::as_str) else {
+                    return Ok(tool_error("invalid arguments: match_id is required"));
+                };
+                let match_id = match_id.to_string();
+                let changes = match UpdateMatchInput::parse_from_json(args.get("changes").cloned())
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return Ok(tool_error(format!(
+                            "invalid arguments: {}",
+                            e.into_message()
+                        )));
+                    }
+                };
+                Ok(
+                    match update_match(
+                        &self.dao,
+                        &self.assets,
+                        &self.device_touch,
+                        claims,
+                        match_id,
+                        changes,
+                    )
+                    .await
+                    {
+                        Ok(UpdateMatchResponse::Match(Json(m))) => {
+                            tool_ok(m.to_json().unwrap_or(Value::Null))
+                        }
+                        Ok(
+                            UpdateMatchResponse::ValidationError(PlainText(msg))
+                            | UpdateMatchResponse::Forbidden(PlainText(msg))
+                            | UpdateMatchResponse::NotFound(PlainText(msg))
+                            | UpdateMatchResponse::Conflict(PlainText(msg)),
+                        ) => tool_error(msg),
                         Err(e) => tool_error(e.to_string()),
                     },
                 )
@@ -815,6 +874,7 @@ mod tests {
             names,
             [
                 "create_match",
+                "update_match",
                 "get_match",
                 "search_matches",
                 "get_match_score",

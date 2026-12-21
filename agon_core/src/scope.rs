@@ -62,8 +62,8 @@ impl Scope {
             },
             Scope::MatchesWrite => ScopeInfo {
                 name: "matches:write",
-                label: "Create matches for you",
-                description: "Create matches with you as the organiser.",
+                label: "Create and edit matches for you",
+                description: "Create matches with you as the organiser, and edit the matches you organise.",
             },
             Scope::LiveScoring => ScopeInfo {
                 name: "live_scoring",

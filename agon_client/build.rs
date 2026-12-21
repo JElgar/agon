@@ -1,13 +1,16 @@
-//! Compile the pinned Poem contract without a running service or JVM.
+//! Compile the local Poem schema without a running service or JVM.
 use heck::ToUpperCamelCase;
 use progenitor::{GenerationSettings, Generator};
 use serde_json::Value;
 use std::{env, fmt::Write, fs, path::PathBuf};
 
 fn main() {
-    println!("cargo:rerun-if-changed=api.json");
+    println!("cargo:rerun-if-changed=../schema.json");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let mut api: Value = serde_json::from_str(include_str!("api.json")).unwrap();
+    let schema = fs::read("../schema.json")
+        .expect("Run `make generate-api-spec` at the repository root before building agon_client");
+    let mut api: Value = serde_json::from_slice(&schema).unwrap();
+    prepare_schema(&mut api);
     let mut settings = GenerationSettings::default();
     let mut enums = String::new();
     // Poem represents tagged payloads as allOf[tag, payload]. Use named
@@ -121,6 +124,60 @@ fn main() {
     fs::write(out.join("endpoints.rs"), functions).unwrap();
     fs::write(out.join("api.rs"), prettyplease::unparse(&file)).unwrap();
     fs::write(out.join("unions.rs"), enums).unwrap();
+}
+
+// Keep the service export intact for TypeScript and the WASM route table.
+fn prepare_schema(api: &mut Value) {
+    let mut ids = std::collections::HashSet::new();
+    for (path, methods) in api["paths"].as_object_mut().unwrap() {
+        let name = path
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("_");
+        for (method, op) in methods.as_object_mut().unwrap() {
+            let id = op
+                .as_object_mut()
+                .unwrap()
+                .entry("operationId")
+                .or_insert_with(|| Value::String(format!("{name}_{method}")));
+            assert!(
+                ids.insert(id.as_str().unwrap()),
+                "Duplicate operation ID {id}"
+            );
+        }
+    }
+
+    // Poem wraps annotated references in allOf. Typify would generate a
+    // duplicate type for each wrapper. Retain any real extra constraints.
+    for schema in api["components"]["schemas"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        let Some(fields) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        for field in fields.values_mut() {
+            if let Some([reference, note]) = field["allOf"].as_array().map(Vec::as_slice)
+                && only_key(reference, "$ref")
+                && only_key(note, "description")
+                && field
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .all(|k| k == "allOf" || k == "description")
+            {
+                *field = reference.clone();
+            }
+        }
+    }
+}
+
+fn only_key(value: &Value, key: &str) -> bool {
+    value
+        .as_object()
+        .is_some_and(|obj| obj.len() == 1 && obj.contains_key(key))
 }
 
 // Typify defaults optional collections to empty and drops them on write.

@@ -31,7 +31,7 @@ fn every_sport_and_kind_round_trips() {
     ];
 
     // A new service variant needs a sample too, even if no caller uses it yet.
-    let spec: Value = serde_json::from_str(include_str!("../api.json")).unwrap();
+    let spec: Value = serde_json::from_str(include_str!("../../schema.json")).unwrap();
     let schemas = &spec["components"]["schemas"];
     let mut remaining = std::collections::BTreeSet::new();
     for sport in schemas["LiveEventInput"]["discriminator"]["mapping"]

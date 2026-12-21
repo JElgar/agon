@@ -16,7 +16,8 @@ worker:
   - 'Cargo.lock'
   - 'agon_worker/**'
 ui:
-  - 'agon_client/**'
+  - 'agon_service/**'
+  - 'agon_services_core/**'
   - 'agon_ui/**'
   - '.github/workflows/build-ui.yml'
   - 'Cargo.toml'
@@ -37,6 +38,8 @@ mobile_common:
   - 'Cargo.toml'
   - 'Cargo.lock'
 mobile_shared:
+  - 'agon_service/**'
+  - 'agon_services_core/**'
   - '.github/workflows/build-mobile-shared.yml'
 android:
   - 'agon_android/**'

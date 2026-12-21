@@ -24,22 +24,19 @@ AGON_TEST_JWT_PRIVATE_KEY ?= $(shell cat local/agon-test-key.pem 2>/dev/null)
 # and Compose's parsers, same as AGON_STATIC_JWKS.
 AGON_DEVICE_JWT_PRIVATE_KEY ?= $(shell cat local/agon-device-key.pem 2>/dev/null)
 
-.PHONY: generate-api-spec generate-client-spec generate-schema generate build
+.PHONY: generate-api-spec generate-schema generate build test test-staging
 generate-api-spec:
 	cargo run --locked -p agon_service -- generate-schema
 
-generate-client-spec: generate-api-spec
-	python3 agon_client/snapshot.py
-
-generate-schema: generate-client-spec
+generate-schema: generate-api-spec
 
 generate: generate-schema
 	cd agon_ui && npm run generate
 
-build:
+build: generate-api-spec
 	cargo build --locked
 
-test:
+test: generate-api-spec
 	cargo test --manifest-path agon_tests/Cargo.toml
 
 # Run the integration tests against a deployed environment. Fetches the ES256
@@ -50,7 +47,7 @@ test:
 STACK ?= staging
 STAGING_URL ?= https://staging.get-agon.com/api
 
-test-staging:
+test-staging: generate-api-spec
 	AGON_SERVICE_URL=$(STAGING_URL) \
 	AGON_TEST_JWT_PRIVATE_KEY="$$(cd agon_infra && pulumi config get agonTestJwtPrivateKey --stack $(STACK))" \
 	cargo test --manifest-path agon_tests/Cargo.toml -- --test-threads=1

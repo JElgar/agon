@@ -11,7 +11,7 @@ agon_ui/
 # of the build context, not because it's absent.
 agon_tests/
 
-# The full client contract is checked in at agon_client/api.json.
+# Generated locally for client builds.
 schema.json
 
 # Docs/CI/VCS/editor cruft — irrelevant to the compiled binaries, but still

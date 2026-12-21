@@ -8,8 +8,9 @@ See [mobile development](docs/mobile.md) for the SwiftUI and Jetpack Compose pro
 
 Native bindings and integration tests use the [shared Rust client](agon_client/README.md).
 The browser uses the same contract with a [direct Fetch transport](agon_core_wasm/src/web_api.rs).
-After editing the service contract, run `make generate` and commit the updated
-`agon_client/api.json`. See [migration and release checks](docs/client-migration.md).
+Run `make generate-api-spec` before building the clients with Cargo and after
+changing the service contract. For web development, `make generate` also
+refreshes TypeScript types. Both outputs are ignored by Git. See [migration and release checks](docs/client-migration.md).
 
 ## Working on the Rust API
 

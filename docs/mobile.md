@@ -19,14 +19,16 @@ workspace uses edition 2024) and Bash on Linux or macOS.
 | `agon_ios` | iOS 17+ SwiftUI app and XCUITests |
 
 ```sh
+make generate-api-spec
 cargo test --locked -p agon_core -p agon_core_mobile -p agon_design
 cargo fmt -p agon_design -p agon_core_mobile --check
 cargo clippy --locked -p agon_design -p agon_core_mobile --all-targets -- -D warnings
 agon_core_mobile/generate.sh
 ```
 
-The last command builds the host library and matching UniFFI CLI from the
-workspace lockfile. It writes ignored files under `agon_ios/generated` and
+The last command exports the schema automatically, then builds the host
+library and matching UniFFI CLI from the workspace lockfile. It writes
+ignored files under `agon_ios/generated` and
 `agon_android/generated/kotlin`. Run the platform's prepare script after
 changing Rust, UniFFI configuration or the lockfile. It generates both
 interfaces and builds the corresponding native libraries. The CLI feature

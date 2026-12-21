@@ -1,8 +1,10 @@
 use std::{env, fs, path::PathBuf};
 fn main() {
-    println!("cargo:rerun-if-changed=../agon_client/api.json");
-    let api: serde_json::Value =
-        serde_json::from_str(include_str!("../agon_client/api.json")).unwrap();
+    println!("cargo:rerun-if-changed=../schema.json");
+    let schema = fs::read("../schema.json").expect(
+        "Run `make generate-api-spec` at the repository root before building agon_core_wasm",
+    );
+    let api: serde_json::Value = serde_json::from_slice(&schema).unwrap();
     let routes: Vec<_> = api["paths"]
         .as_object()
         .unwrap()

@@ -1,9 +1,9 @@
 # Agon client migration
 
-The repository now builds `agon_client` directly from the checked-in Poem
-contract. The Rust integration suite and app builds no longer download the
-Java generator from Sonatype. The public OpenAPI document remains the source
-for external consumers and generated TypeScript types.
+The Rust client, WASM route list and TypeScript types all use the same
+local `schema.json` exported by Poem. Git ignores these files.
+The Rust integration suite and app builds no longer download the Java
+generator from Sonatype.
 
 ## Coverage
 
@@ -71,7 +71,6 @@ Run from the repository root with the workspace Rust toolchain, the
 
 ```sh
 make generate-api-spec
-python3 agon_client/snapshot.py --check
 cargo test --locked -p agon_client -p agon_core_mobile
 cargo test --locked --manifest-path agon_tests/Cargo.toml --no-run
 agon_core_mobile/generate.sh

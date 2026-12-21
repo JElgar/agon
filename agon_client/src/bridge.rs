@@ -1,36 +1,40 @@
 //! Single binding boundary. Only the cross-language arguments use JSON.
-//! All HTTP operations pass through the typed Rust API.
-use crate::{Client, Error, Pairing, api};
+
+use crate::{Client, Error, backend};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{Pairing, api};
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[derive(Debug, Serialize)]
 pub struct Reply {
     pub status: u16,
     pub body: Option<String>,
-    pub content_type: &'static str,
+    pub content_type: String,
 }
 
 impl Reply {
+    #[cfg(not(target_arch = "wasm32"))]
     fn empty(status: u16) -> Self {
         Self {
             status,
             body: None,
-            content_type: "",
+            content_type: "".into(),
         }
     }
-    fn text(status: u16, body: String) -> Self {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn text(status: u16, body: String) -> Self {
         Self {
             status,
             body: Some(body),
-            content_type: "text/plain",
+            content_type: "text/plain".into(),
         }
     }
-    fn json(status: u16, data: &impl Serialize) -> Result<Self, Error> {
+    pub(crate) fn json(status: u16, data: &impl Serialize) -> Result<Self, Error> {
         Ok(Self {
             status,
             body: Some(serde_json::to_string(data).map_err(Error::Decode)?),
-            content_type: "application/json",
+            content_type: "application/json".into(),
         })
     }
 }
@@ -49,19 +53,18 @@ async fn run(client: &Client, method: &str, path: &str, input: &Value) -> Result
         let id = string(&input["match_id"])?;
         return match path {
             "events" => Reply::json(200, &client.live_events(id).await?),
-            "undoTarget" => Reply::json(
-                200,
-                &client.live_events(id).await?.last().map_or(0, |e| e.seq),
-            ),
-            "record" => Reply::json(
-                200,
-                &client
+            "undoTarget" => Reply::json(200, &client.undo_target(id).await?),
+            "record" => backend::snapshot_reply(
+                client
                     .record(id, arg(&input["expected_last_seq"])?, arg(&input["event"])?)
                     .await?,
             ),
             _ => Err(Error::Request("unknown live scoring operation".into())),
         };
     }
+    #[cfg(target_arch = "wasm32")]
+    return Ok(client.0.send(method, path, input).await?);
+    #[cfg(not(target_arch = "wasm32"))]
     include!(concat!(env!("OUT_DIR"), "/dispatch.rs"))
 }
 
@@ -70,17 +73,8 @@ impl Client {
     /// cross the boundary with their status, unlike network or decoding errors.
     pub async fn execute(&self, method: &str, path: &str, input: &str) -> Result<Reply, Error> {
         let input: Value = serde_json::from_str(input).map_err(Error::Decode)?;
-        match run(self, method, path, &input).await {
-            Err(Error::Conflict(c)) => Reply::json(409, &c),
-            Err(Error::Api {
-                status,
-                message,
-                json: true,
-            }) => Reply::json(status, &json!({"message":message})),
-            Err(Error::Api {
-                status, message, ..
-            }) => Ok(Reply::text(status, message)),
-            result => result,
-        }
+        run(self, method, path, &input)
+            .await
+            .or_else(Error::into_reply)
     }
 }

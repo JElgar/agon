@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build:wasm": "cargo build --locked -p agon_core_wasm --target wasm32-unknown-unknown --release && wasm-bindgen ../target/wasm32-unknown-unknown/release/agon_core_wasm.wasm --target web --out-dir src/wasm/agon_core",
+    "build:wasm": "cargo build --locked -p agon_core_wasm --target wasm32-unknown-unknown --profile wasm && wasm-bindgen ../target/wasm32-unknown-unknown/wasm/agon_core_wasm.wasm --target web --remove-name-section --out-dir src/wasm/agon_core",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "format": "eslint . --fix",

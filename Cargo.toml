@@ -4,3 +4,10 @@ resolver = "2"
 # Integration tests are opt-in and require a configured service.
 members = ["agon_services_core", "agon_core", "agon_client", "agon_core_wasm", "agon_core_mobile", "agon_design", "agon_service", "agon_worker"]
 exclude = ["agon_tests"]
+
+# Optimize only the browser download. Server and mobile keep their own profiles.
+[profile.wasm]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1

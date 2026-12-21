@@ -19,6 +19,9 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "thiserror",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

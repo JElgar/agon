@@ -13,7 +13,7 @@ Agon is a Rust-based team management API service built with the Poem web framewo
 - **agon_worker**: Async worker that consumes the DynamoDB stream (indexing to search, feed fan-out)
 - **agon_tests**: Integration tests that use the shared Rust client
 - **agon_infra**: Pulumi-based infrastructure configuration for deployment
-- **agon_client**: Typed Rust client for integration tests and UniFFI. The browser builds a route list from the same local schema export.
+- **agon_client**: Shared Rust workflows for integration tests, UniFFI and WASM. Native builds use Progenitor. Browser builds use Fetch and a generated route table.
 
 ### Core Technologies
 - **Web Framework**: Poem with poem-openapi for automatic OpenAPI generation

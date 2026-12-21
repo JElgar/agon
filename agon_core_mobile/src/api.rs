@@ -62,7 +62,7 @@ pub async fn api_request(
         Ok(ApiReply {
             status: reply.status,
             body: reply.body,
-            content_type: reply.content_type.into(),
+            content_type: reply.content_type,
         })
     });
     // Dropping a plain JoinHandle would detach a request on cancellation.

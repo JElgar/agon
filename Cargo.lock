@@ -26,6 +26,9 @@ dependencies = [
  "syn 2.0.119",
  "thiserror 2.0.21",
  "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wiremock",
 ]
 
@@ -62,8 +65,8 @@ dependencies = [
 name = "agon_core_wasm"
 version = "0.1.0"
 dependencies = [
+ "agon_client",
  "agon_core",
- "serde_json",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

@@ -155,3 +155,32 @@ async fn stops_on_repeated_cursor() {
         Err(Error::RepeatedCursor)
     ));
 }
+
+#[tokio::test]
+async fn undo_keeps_the_last_surviving_event_across_an_empty_page() {
+    let server = MockServer::start().await;
+    let goal = json!({"sport":"Netball","kind":"Goal","side_id":"a","two_points":false});
+    Mock::given(method("GET"))
+        .and(path("/matches/m1/live/events"))
+        .and(query_param_is_missing("cursor"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "items":[item(3, goal)], "next_cursor":"end"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/matches/m1/live/events"))
+        .and(query_param("cursor", "end"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"items":[]})))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Client::anonymous(&server.uri()).unwrap();
+    let reply = client
+        .execute("LIVE", "undoTarget", r#"{"match_id":"m1"}"#)
+        .await
+        .unwrap();
+    assert_eq!(reply.body.as_deref(), Some("3"));
+}

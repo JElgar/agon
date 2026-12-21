@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use crate::{Client, Page, Reply};
 
 use agon_core::{cricket, football, netball, tennis};
 use chrono::{DateTime, Utc};
@@ -167,8 +167,38 @@ pub(crate) async fn finish<T, E: Into<ErrorBody>>(
     })
 }
 
-#[derive(Clone)]
-pub struct Client(pub(crate) generated::Client);
+pub(crate) type Transport = generated::Client;
+pub type NewEvent = models::NewLiveEventInput;
+pub type Snapshot = models::LiveScoreSnapshot;
+
+pub(crate) fn event_seq(item: &LiveEvent) -> Result<u32, Error> {
+    Ok(item.seq)
+}
+
+impl Error {
+    pub(crate) fn into_reply(self) -> Result<Reply, Self> {
+        match self {
+            Self::Conflict(c) => Reply::json(409, &c),
+            Self::Api {
+                status,
+                message,
+                json: true,
+            } => Reply::json(status, &serde_json::json!({"message": message})),
+            Self::Api {
+                status, message, ..
+            } => Ok(Reply::text(status, message)),
+            error => Err(error),
+        }
+    }
+
+    pub(crate) fn stale_sequence(&self) -> bool {
+        matches!(self, Self::Api { status: 409, .. })
+    }
+}
+
+pub(crate) fn snapshot_reply(snapshot: Snapshot) -> Result<Reply, Error> {
+    Reply::json(200, &snapshot)
+}
 
 impl Client {
     pub fn new(base_url: &str, token: &str) -> Result<Self, Error> {
@@ -199,7 +229,6 @@ impl Client {
             headers.insert(AUTHORIZATION, auth);
         }
         let builder = reqwest::Client::builder().default_headers(headers);
-        #[cfg(not(target_arch = "wasm32"))]
         let builder = builder
             .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(30));
@@ -209,35 +238,29 @@ impl Client {
         )))
     }
 
-    /// Fetch the complete log in server order. After an undo, the highest
-    /// event seq can be less than the counter needed to append another event.
-    pub async fn live_events(&self, match_id: &str) -> Result<Vec<LiveEvent>, Error> {
-        let mut events = Vec::new();
-        let mut seen = HashSet::new();
-        let mut cursor = None;
-        loop {
-            let page =
-                api::matches_match_id_live_events_get(self, match_id, cursor.as_deref(), Some(50))
-                    .await?;
-            events.extend(page.items.into_iter().map(|item| LiveEvent {
-                seq: item.seq,
-                occurred_at: item.occurred_at,
-                recorded_at: item.recorded_at,
-                recorded_by_user_id: item.recorded_by_user_id,
-                event: item.event,
-            }));
-            let Some(next) = page.next_cursor else {
-                return Ok(events);
-            };
-            if !seen.insert(next.clone()) {
-                return Err(Error::RepeatedCursor);
-            }
-            cursor = Some(next);
-        }
+    pub(crate) async fn event_page(
+        &self,
+        id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> Result<Page, Error> {
+        let page = api::matches_match_id_live_events_get(self, id, cursor, Some(limit)).await?;
+        Ok(Page {
+            items: page
+                .items
+                .into_iter()
+                .map(|item| LiveEvent {
+                    seq: item.seq,
+                    occurred_at: item.occurred_at,
+                    recorded_at: item.recorded_at,
+                    recorded_by_user_id: item.recorded_by_user_id,
+                    event: item.event,
+                })
+                .collect(),
+            next_cursor: page.next_cursor,
+        })
     }
-}
 
-impl Client {
     /// For contract tests that intentionally send out-of-schema bodies.
     /// Never follow an absolute URL or allow a path to escape the API prefix.
     pub fn request(
@@ -284,22 +307,6 @@ impl Client {
         .await
     }
 
-    /// A fresh user action can be rebased once after a definite server rejection.
-    /// Retain the original time and never retry a timeout or dropped response.
-    pub async fn record(
-        &self,
-        id: &str,
-        expected: u32,
-        event: models::NewLiveEventInput,
-    ) -> Result<models::LiveScoreSnapshot, Error> {
-        match self.append(id, expected, vec![event.clone()]).await {
-            Err(Error::Api { status: 409, .. }) => {
-                let actual = self.live_seq(id).await?;
-                self.append(id, actual, vec![event]).await
-            }
-            result => result,
-        }
-    }
     /// Use the physical event selected by the user. A stale selection must fail.
     pub async fn undo(&self, id: &str, seq: u32) -> Result<models::LiveScoreSnapshot, Error> {
         api::matches_match_id_live_events_seq_delete(self, id, seq).await

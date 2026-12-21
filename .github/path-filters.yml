@@ -16,6 +16,7 @@ worker:
   - 'Cargo.lock'
   - 'agon_worker/**'
 ui:
+  - 'agon_client/**'
   - 'agon_service/**'
   - 'agon_services_core/**'
   - 'agon_ui/**'

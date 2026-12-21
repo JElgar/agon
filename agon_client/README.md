@@ -1,9 +1,15 @@
 # Agon HTTP client
 
-Run `make generate-api-spec` at the repository root with `protoc` installed before the first Cargo
-build and after API changes. This compiles the service and exports its
+Install `protoc`. Run `make generate-api-spec` at the repository root before
+the first Cargo build and after API changes. This compiles the service and exports its
 OpenAPI document to the ignored `schema.json` without starting a server.
 Cargo generates the Rust client in its build directory.
+
+[Client](src/lib.rs) owns pagination, undo selection and conflict recovery.
+The [native adapter](src/client.rs) uses Progenitor and typed models.
+The [browser adapter](src/fetch.rs) uses Fetch and reads just the response
+fields the workflows need. Both bindings call the same `Client::execute`.
+The typed Rust API below is available in native builds.
 
 ```rust
 use agon_client::{Client, Event, api};

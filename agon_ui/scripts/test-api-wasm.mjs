@@ -122,8 +122,7 @@ for (const [path, methods] of Object.entries(spec.paths)) {
 }
 console.log('Passed', tested, 'documented responses through the release WASM client')
 
-// Direct Fetch bypasses the native client. Exercise the browser's live
-// workflows independently, including the difference between seq and log tip.
+// Exercise the shared live workflows through the Fetch transport.
 const live = async (action, args = {}) => JSON.parse(await apiRequest(
   root, 'test', 'LIVE', action, JSON.stringify({ match_id: 'm1', ...args }),
 ))
@@ -135,6 +134,10 @@ globalThis.fetch = async request => {
 }
 assert.equal(JSON.parse((await live('undoTarget')).body), 3)
 assert.deepEqual(JSON.parse((await live('events')).body), [{ seq: 1 }, { seq: 3 }])
+pages[1] = { items: [] }
+assert.equal(JSON.parse((await live('undoTarget')).body), 1)
+globalThis.fetch = async () => Response.json({ items: [] })
+assert.equal(JSON.parse((await live('undoTarget')).body), 0)
 globalThis.fetch = async () => Response.json(pages[0])
 await assert.rejects(live('events'))
 
@@ -161,3 +164,15 @@ globalThis.fetch = async () => {
 }
 await assert.rejects(record())
 assert.equal(dropped, 1)
+
+// A failed refresh must stop the write and pass through the server response.
+const methods = []
+globalThis.fetch = async request => {
+  methods.push(request.method)
+  if (request.method === 'GET') return new Response('expired', { status: 401 })
+  return Response.json({ message: 'stale' }, { status: 409 })
+}
+const expired = await record()
+assert.equal(expired.status, 401)
+assert.equal(expired.body, 'expired')
+assert.deepEqual(methods, ['POST', 'GET'])

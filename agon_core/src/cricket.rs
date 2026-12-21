@@ -385,10 +385,13 @@ pub struct CricketScoreInnings {
     /// Whether the innings was declared closed rather than bowled/timed out.
     pub declared: bool,
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub batting: Option<Vec<CricketBattingEntry>>,
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub bowling: Option<Vec<CricketBowlingEntry>>,
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub fall_of_wickets: Option<Vec<CricketFallOfWicket>>,
     #[cfg_attr(feature = "wasm", tsify(optional))]
     pub extras: Option<CricketExtras>,
@@ -435,6 +438,7 @@ pub struct CricketScore {
     /// directly (paginated — `GET /matches/:id/live/events`) instead of this
     /// field.
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub recent_deliveries: Option<Vec<CricketDelivery>>,
     /// What's known about who's at the crease/bowling for the *next*
     /// delivery. `None` once there isn't a next delivery to give context for

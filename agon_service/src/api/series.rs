@@ -135,7 +135,11 @@ impl SeriesApi {
     /// with no occurrences. Fixing that would need a transaction spanning
     /// two independent `create_*` calls, which is out of scope for this
     /// change.
-    #[oai(path = "/match-series", method = "post")]
+    #[oai(
+        path = "/match-series",
+        method = "post",
+        operation_id = "create_match_series"
+    )]
     async fn create_match_series(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -460,7 +464,11 @@ impl SeriesApi {
     /// generation progress (`status`/`occurrences_generated`). Read-only, no
     /// authority check — any authenticated caller may read any series, the
     /// same posture as `GET /teams/:team_id`.
-    #[oai(path = "/match-series/:series_id", method = "get")]
+    #[oai(
+        path = "/match-series/:series_id",
+        method = "get",
+        operation_id = "get_match_series"
+    )]
     async fn get_match_series(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -489,7 +497,11 @@ impl SeriesApi {
     /// generating claims for as long as it runs, and a bounded series' claims
     /// are never pruned either, so a long-lived series' occurrence count can
     /// grow arbitrarily large.
-    #[oai(path = "/match-series/:series_id/occurrences", method = "get")]
+    #[oai(
+        path = "/match-series/:series_id/occurrences",
+        method = "get",
+        operation_id = "list_match_series_occurrences"
+    )]
     async fn list_match_series_occurrences(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -562,7 +574,11 @@ impl SeriesApi {
     /// cancels every already-generated occurrence that hasn't started yet —
     /// the occurrences' own matches are otherwise untouched, including ones
     /// already in progress or completed.
-    #[oai(path = "/match-series/:series_id", method = "patch")]
+    #[oai(
+        path = "/match-series/:series_id",
+        method = "patch",
+        operation_id = "update_match_series"
+    )]
     async fn update_match_series(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -673,7 +689,11 @@ impl SeriesApi {
     /// in the series, same as the series' own creator. Can't be used to set
     /// the `Owner` or `SideAdmin` roles: a series has exactly one permanent
     /// owner (`created_by_user_id`, no transfer) and no sides of its own.
-    #[oai(path = "/match-series/:series_id/users/:user_id/role", method = "post")]
+    #[oai(
+        path = "/match-series/:series_id/users/:user_id/role",
+        method = "post",
+        operation_id = "set_series_user_role"
+    )]
     async fn set_series_user_role(
         &self,
         Data(dao): Data<&dao::Dao>,

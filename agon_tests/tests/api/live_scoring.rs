@@ -1,12 +1,12 @@
 use crate::support::assertions::assert_status_with_content;
 use crate::support::auth::new_user;
 use crate::support::live::{
-    append_live_events_raw, football_match_input, netball_foul_event_json, netball_goal_event_json,
+    append_live_events, football_match_input, netball_foul_event_json, netball_goal_event_json,
     netball_match_input,
 };
 use crate::support::matches::simple_score;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::ApiCall;
+use agon_client::models;
 
 fn netball_period_event_json(period: &str, scores: &[(&str, i32)]) -> serde_json::Value {
     serde_json::json!({
@@ -25,13 +25,16 @@ async fn netball_event_by_event_scoring_derives_score_from_goals() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
 
-    let snapshot = append_live_events_raw(
+    let snapshot = append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -46,11 +49,14 @@ async fn netball_event_by_event_scoring_derives_score_from_goals() {
     .await;
     assert_eq!(snapshot.last_seq, 5);
 
-    let score = matches_match_id_score_get(&owner_config, &created.id)
+    let score = owner_config
+        .api()
+        .get_match_score(&created.id)
+        .result()
         .await
         .expect("get score");
     match score {
-        models::Score::Netball(s) => {
+        models::Score::NetballScore(s) => {
             assert_eq!(s.score.get(&side_a), Some(&3));
             assert_eq!(s.score.get(&side_b), Some(&1));
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(3));
@@ -80,13 +86,16 @@ async fn netball_quarter_only_scoring_uses_period_marker_score_directly() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
 
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -97,11 +106,14 @@ async fn netball_quarter_only_scoring_uses_period_marker_score_directly() {
     )
     .await;
 
-    let score = matches_match_id_score_get(&owner_config, &created.id)
+    let score = owner_config
+        .api()
+        .get_match_score(&created.id)
+        .result()
         .await
         .expect("get score");
     match score {
-        models::Score::Netball(s) => {
+        models::Score::NetballScore(s) => {
             assert_eq!(s.score.get(&side_a), Some(&22));
             assert_eq!(s.score.get(&side_b), Some(&18));
             // No Goal events at all — no goal-by-goal detail to hand over.
@@ -138,7 +150,10 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, football_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&football_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
@@ -146,7 +161,7 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
 
     // Live-score a single goal for side A — recording the first event
     // auto-flips a still-`scheduled` match to `in_progress`.
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -157,7 +172,10 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
     )
     .await;
 
-    let mid_scoring = matches_match_id_get(&owner_config, &created.id)
+    let mid_scoring = owner_config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match");
     assert!(matches!(
@@ -170,15 +188,17 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
     // to be accepted outright (the cross-check only fired when the request
     // explicitly completed the match), silently displacing the live-scored
     // detail while the match was still `in_progress`.
-    let response = matches_match_id_patch(
-        &owner_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 4, 4))),
-            ..Default::default()
-        },
-    )
-    .await;
+    let response = owner_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 4, 4)),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await;
     assert_status_with_content(
         response,
         reqwest::StatusCode::CONFLICT,
@@ -186,27 +206,32 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
     );
 
     // The rejected attempt left the live-scored detail untouched.
-    let score = matches_match_id_score_get(&owner_config, &created.id)
+    let score = owner_config
+        .api()
+        .get_match_score(&created.id)
+        .result()
         .await
         .expect("get score");
     match score {
-        models::Score::Football(s) => assert_eq!(s.score.get(&side_a), Some(&1)),
+        models::Score::FootballScore(s) => assert_eq!(s.score.get(&side_a), Some(&1)),
         other => panic!("expected a football score, got {other:?}"),
     }
 
     // `override_live_score` submits it anyway — the explicit escape hatch —
     // and, like any genuinely new score, completes the match.
-    let overridden = matches_match_id_patch(
-        &owner_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 4, 4))),
-            override_live_score: Some(true),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("override the live score");
+    let overridden = owner_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 4, 4)),
+                override_live_score: Some(true),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("override the live score");
     assert_eq!(
         overridden.confirmed_score.as_ref().unwrap().winner_side_id,
         None,

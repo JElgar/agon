@@ -1,8 +1,8 @@
 use crate::support::assertions::{assert_status_with_content, eventually};
 use crate::support::auth::new_user;
 use crate::support::matches::match_between;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::ApiCall;
+use agon_client::models;
 
 #[tokio::test]
 async fn list_matches_accepts_filters() {
@@ -10,26 +10,28 @@ async fn list_matches_accepts_filters() {
     // Discovery is served by the search index (async-populated), so we don't
     // assert content — just that the endpoint accepts the full filter set and
     // returns a well-formed page.
-    let page = matches_get(
-        &config,
-        Some("test"),
-        None,
-        None,
-        None,
-        Some(vec![models::MatchType::Tennis]),
-        None,
-        None,
-        None,
-        None,
-        None,
-        Some("2026-01-01T00:00:00Z".to_string()),
-        Some("2026-12-31T00:00:00Z".to_string()),
-        None,
-        None,
-        Some(10),
-    )
-    .await
-    .expect("list matches");
+    let page = config
+        .api()
+        .list_matches(
+            None,
+            Some(&"2026-01-01T00:00:00Z".parse().unwrap()),
+            None,
+            Some(10),
+            Some(&vec![models::MatchType::Tennis]),
+            None,
+            None,
+            None,
+            Some("test"),
+            None,
+            None,
+            None,
+            None,
+            Some(&"2026-12-31T00:00:00Z".parse().unwrap()),
+            None,
+        )
+        .result()
+        .await
+        .expect("list matches");
     let _ = page.items.len();
 }
 
@@ -37,25 +39,27 @@ async fn list_matches_accepts_filters() {
 async fn list_matches_rejects_inverted_date_range() {
     let (config, _user) = new_user().await;
     // `from` after `to` is a 400 with a specific message.
-    let response = matches_get(
-        &config,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        Some("2026-12-31T00:00:00Z".to_string()),
-        Some("2026-01-01T00:00:00Z".to_string()),
-        None,
-        None,
-        None,
-    )
-    .await;
+    let response = config
+        .api()
+        .list_matches(
+            None,
+            Some(&"2026-12-31T00:00:00Z".parse().unwrap()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&"2026-01-01T00:00:00Z".parse().unwrap()),
+            None,
+        )
+        .result()
+        .await;
     assert_status_with_content(
         response,
         reqwest::StatusCode::BAD_REQUEST,
@@ -74,42 +78,42 @@ async fn list_matches_filters_by_team() {
     let (owner_config, owner) = new_user().await;
     let (opponent_config, opponent) = new_user().await;
 
-    let team_a = teams_post(
-        &owner_config,
-        models::CreateTeamInput {
+    let team_a = owner_config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Discovery FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
-    let team_b = teams_post(
-        &opponent_config,
-        models::CreateTeamInput {
+        })
+        .result()
+        .await
+        .expect("create team");
+    let team_b = opponent_config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Discovery United".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
-    let unrelated_team = teams_post(
-        &opponent_config,
-        models::CreateTeamInput {
+        })
+        .result()
+        .await
+        .expect("create team");
+    let unrelated_team = opponent_config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Unrelated FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
+        })
+        .result()
+        .await
+        .expect("create team");
 
     // Both teams play each other: side "a" is team_a, side "b" is team_b.
     let mut input = match_between(
@@ -125,7 +129,10 @@ async fn list_matches_filters_by_team() {
     input.sides[1].team_id = Some(team_b.id.clone());
     input.sides[1].name = None;
     input.sides[1].colour = None;
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
 
@@ -137,26 +144,28 @@ async fn list_matches_filters_by_team() {
         let team_id = team_a.id.clone();
         let match_id = created.id.clone();
         async move {
-            let page = matches_get(
-                config,
-                None,
-                None,
-                Some(vec![team_id]),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            )
-            .await
-            .ok()?;
+            let page = config
+                .api()
+                .list_matches(
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(&vec![team_id]),
+                    None,
+                    None,
+                    None,
+                )
+                .result()
+                .await
+                .ok()?;
             page.items.into_iter().find(|m| m.id == match_id)
         }
     })
@@ -164,26 +173,28 @@ async fn list_matches_filters_by_team() {
 
     // Head-to-head: both teams with `all` finds it — the match's team_ids
     // array contains both.
-    let h2h = matches_get(
-        &owner_config,
-        None,
-        None,
-        Some(vec![team_a.id.clone(), team_b.id.clone()]),
-        Some(models::TeamMatchMode::All),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect("list matches (head-to-head)");
+    let h2h = owner_config
+        .api()
+        .list_matches(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&vec![team_a.id.clone(), team_b.id.clone()]),
+            Some(models::TeamMatchMode::All),
+            None,
+            None,
+        )
+        .result()
+        .await
+        .expect("list matches (head-to-head)");
     assert!(
         h2h.items.iter().any(|m| m.id == created.id),
         "head-to-head (all) should find the match"
@@ -191,78 +202,84 @@ async fn list_matches_filters_by_team() {
 
     // team_a plus an uninvolved third team with `all` finds nothing — no
     // match's team_ids array contains all three.
-    let all_with_unrelated = matches_get(
-        &owner_config,
-        None,
-        None,
-        Some(vec![team_a.id.clone(), unrelated_team.id.clone()]),
-        Some(models::TeamMatchMode::All),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect("list matches (all, with an unrelated team)");
+    let all_with_unrelated = owner_config
+        .api()
+        .list_matches(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&vec![team_a.id.clone(), unrelated_team.id.clone()]),
+            Some(models::TeamMatchMode::All),
+            None,
+            None,
+        )
+        .result()
+        .await
+        .expect("list matches (all, with an unrelated team)");
     assert!(
         !all_with_unrelated.items.iter().any(|m| m.id == created.id),
         "`all` with an uninvolved team should not match"
     );
 
     // Same two ids, default `any` mode: team_a alone is enough.
-    let any_with_unrelated = matches_get(
-        &owner_config,
-        None,
-        None,
-        Some(vec![team_a.id.clone(), unrelated_team.id.clone()]),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect("list matches (any, with an unrelated team)");
+    let any_with_unrelated = owner_config
+        .api()
+        .list_matches(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&vec![team_a.id.clone(), unrelated_team.id.clone()]),
+            None,
+            None,
+            None,
+        )
+        .result()
+        .await
+        .expect("list matches (any, with an unrelated team)");
     assert!(
         any_with_unrelated.items.iter().any(|m| m.id == created.id),
         "`any` should find it via team_a alone"
     );
 
     // The unrelated team alone finds nothing.
-    let unrelated_only = matches_get(
-        &owner_config,
-        None,
-        None,
-        Some(vec![unrelated_team.id.clone()]),
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-        None,
-    )
-    .await
-    .expect("list matches (unrelated team only)");
+    let unrelated_only = owner_config
+        .api()
+        .list_matches(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&vec![unrelated_team.id.clone()]),
+            None,
+            None,
+            None,
+        )
+        .result()
+        .await
+        .expect("list matches (unrelated team only)");
     assert!(
         !unrelated_only.items.iter().any(|m| m.id == created.id),
         "unrelated team should not match"

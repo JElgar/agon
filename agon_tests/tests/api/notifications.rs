@@ -1,26 +1,35 @@
 use crate::support::assertions::eventually;
 use crate::support::auth::new_user;
 use crate::support::matches::create_match_input;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::ApiCall;
+use agon_client::models;
 
 #[tokio::test]
 async fn notifications_endpoints_respond() {
     let (config, _user) = new_user().await;
 
     // A fresh user has an empty, well-formed notifications page and zero unread.
-    let page = notifications_get(&config, None, None)
+    let page = config
+        .api()
+        .list_notifications(None, None)
+        .result()
         .await
         .expect("list notifications");
     assert!(page.items.is_empty());
 
-    let unread = notifications_unread_count_get(&config)
+    let unread = config
+        .api()
+        .notifications_unread_count()
+        .result()
         .await
         .expect("unread count");
     assert_eq!(unread.unread_count, 0);
 
     // Mark-all-read is idempotent on an empty inbox.
-    notifications_read_post(&config)
+    config
+        .api()
+        .mark_all_notifications_read()
+        .result()
         .await
         .expect("mark all read");
 }
@@ -30,7 +39,10 @@ async fn following_a_user_eventually_notifies_them() {
     let (follower_config, follower) = new_user().await;
     let (followee_config, followee) = new_user().await;
 
-    users_user_id_follow_post(&follower_config, &followee.profile.id)
+    follower_config
+        .api()
+        .follow_user(&followee.profile.id)
+        .result()
         .await
         .expect("follow");
 
@@ -41,9 +53,14 @@ async fn following_a_user_eventually_notifies_them() {
         let config = &followee_config;
         let follower_id = &follower.profile.id;
         async move {
-            let page = notifications_get(config, None, None).await.ok()?;
-            page.items.into_iter().find(|n| match &*n.kind {
-                models::NotificationKind::Follow(f) => &f.follower.id == follower_id,
+            let page = config
+                .api()
+                .list_notifications(None, None)
+                .result()
+                .await
+                .ok()?;
+            page.items.into_iter().find(|n| match &n.kind {
+                models::NotificationKind::FollowNotification(f) => &f.follower.id == follower_id,
                 _ => false,
             })
         }
@@ -52,7 +69,10 @@ async fn following_a_user_eventually_notifies_them() {
     assert!(!notif.is_read, "a fresh notification is unread");
 
     // And the unread badge count reflects it.
-    let unread = notifications_unread_count_get(&followee_config)
+    let unread = followee_config
+        .api()
+        .notifications_unread_count()
+        .result()
         .await
         .expect("unread count");
     assert!(unread.unread_count >= 1);
@@ -65,7 +85,10 @@ async fn being_invited_to_a_match_eventually_notifies_you() {
 
     // Owner creates a match inviting the other user (create_match_input invites
     // `invitee` onto side "a").
-    let match_ = matches_post(&owner_config, create_match_input(&invitee.profile.id))
+    let match_ = owner_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
@@ -77,9 +100,14 @@ async fn being_invited_to_a_match_eventually_notifies_you() {
         let match_id = &match_.id;
         let inviter_id = &owner.profile.id;
         async move {
-            let page = notifications_get(config, None, None).await.ok()?;
-            page.items.into_iter().find(|n| match &*n.kind {
-                models::NotificationKind::MatchInvitation(m) => {
+            let page = config
+                .api()
+                .list_notifications(None, None)
+                .result()
+                .await
+                .ok()?;
+            page.items.into_iter().find(|n| match &n.kind {
+                models::NotificationKind::MatchInvitationNotification(m) => {
                     &m.match_id == match_id && &m.inviter.id == inviter_id
                 }
                 _ => false,
@@ -95,7 +123,10 @@ async fn marking_a_single_notification_read_is_accepted() {
     let (config, _user) = new_user().await;
     // No notification necessarily exists (generation is async), but the endpoint
     // is idempotent and must accept an arbitrary id without erroring.
-    notifications_notification_id_read_post(&config, "any-id")
+    config
+        .api()
+        .mark_notification_read("any-id")
+        .result()
         .await
         .expect("mark single read");
 }

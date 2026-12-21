@@ -8,6 +8,7 @@ case "$(uname -s)" in
   *) echo "Use Linux or macOS" >&2; exit 1 ;;
 esac
 
+make generate-api-spec
 cargo build --locked -p agon_core_mobile --features cli
 host="${CARGO_TARGET_DIR:-target}/debug"
 generate() {

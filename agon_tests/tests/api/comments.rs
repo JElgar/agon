@@ -1,64 +1,79 @@
 use crate::support::assertions::{assert_not_found, assert_status_with_content};
 use crate::support::auth::new_user;
 use crate::support::matches::create_match_input;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::ApiCall;
+use agon_client::models;
 
 #[tokio::test]
 async fn comment_reply_edit_and_tombstone() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&config, create_match_input(&invitee.profile.id))
+    let match_ = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
     // Top-level comment.
-    let comment = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "Great game".to_string(),
-            parent_id: None,
-        },
-    )
-    .await
-    .expect("create comment");
+    let comment = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "Great game".to_string(),
+                parent_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("create comment");
     assert_eq!(comment.text.as_deref(), Some("Great game"));
 
     // Reply to it.
-    let reply = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "Agreed".to_string(),
-            parent_id: Some(comment.id.clone()),
-        },
-    )
-    .await
-    .expect("create reply");
+    let reply = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "Agreed".to_string(),
+                parent_id: Some(comment.id.clone()),
+            },
+        )
+        .result()
+        .await
+        .expect("create reply");
     assert_eq!(reply.parent_id.as_deref(), Some(comment.id.as_str()));
 
     // Edit the top-level comment.
-    let edited = matches_match_id_comments_comment_id_patch(
-        &config,
-        &match_.id,
-        &comment.id,
-        models::UpdateCommentInput {
-            text: "Great game!".to_string(),
-        },
-    )
-    .await
-    .expect("edit comment");
+    let edited = config
+        .api()
+        .update_match_comment(
+            &match_.id,
+            &comment.id,
+            &models::UpdateCommentInput {
+                text: "Great game!".to_string(),
+            },
+        )
+        .result()
+        .await
+        .expect("edit comment");
     assert_eq!(edited.text.as_deref(), Some("Great game!"));
     assert!(edited.edited_at.is_some());
 
     // Delete (tombstone) it.
-    matches_match_id_comments_comment_id_delete(&config, &match_.id, &comment.id)
+    config
+        .api()
+        .delete_match_comment(&match_.id, &comment.id)
+        .result()
         .await
         .expect("delete comment");
 
     // The comment list still surfaces the tombstone (text cleared, deleted_at set).
-    let list = matches_match_id_comments_get(&config, &match_.id, None, None)
+    let list = config
+        .api()
+        .list_match_comments(&match_.id, None, None)
+        .result()
         .await
         .expect("list comments");
     let tombstoned = list.items.iter().find(|c| c.id == comment.id);
@@ -72,25 +87,40 @@ async fn comment_reply_edit_and_tombstone() {
 async fn like_and_unlike_match() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&config, create_match_input(&invitee.profile.id))
+    let match_ = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    matches_match_id_likes_post(&config, &match_.id)
+    config
+        .api()
+        .like_match(&match_.id)
+        .result()
         .await
         .expect("like");
 
-    let after_like = matches_match_id_get(&config, &match_.id)
+    let after_like = config
+        .api()
+        .get_match(&match_.id)
+        .result()
         .await
         .expect("get match");
     assert!(after_like.social.i_liked);
     assert_eq!(after_like.social.like_count, 1);
 
-    matches_match_id_likes_delete(&config, &match_.id)
+    config
+        .api()
+        .unlike_match(&match_.id)
+        .result()
         .await
         .expect("unlike");
 
-    let after_unlike = matches_match_id_get(&config, &match_.id)
+    let after_unlike = config
+        .api()
+        .get_match(&match_.id)
+        .result()
         .await
         .expect("get match");
     assert!(!after_unlike.social.i_liked);
@@ -105,18 +135,30 @@ async fn like_count_is_idempotent_and_per_user() {
     let (owner_config, _owner) = new_user().await;
     let (other_config, _other) = new_user().await;
     let (invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&owner_config, create_match_input(&invitee.profile.id))
+    let match_ = owner_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
     // The owner likes twice — the second is a no-op (idempotent), so count == 1.
-    matches_match_id_likes_post(&owner_config, &match_.id)
+    owner_config
+        .api()
+        .like_match(&match_.id)
+        .result()
         .await
         .expect("like");
-    matches_match_id_likes_post(&owner_config, &match_.id)
+    owner_config
+        .api()
+        .like_match(&match_.id)
+        .result()
         .await
         .expect("like again (idempotent)");
-    let after = matches_match_id_get(&owner_config, &match_.id)
+    let after = owner_config
+        .api()
+        .get_match(&match_.id)
+        .result()
         .await
         .expect("get match");
     assert_eq!(
@@ -126,30 +168,48 @@ async fn like_count_is_idempotent_and_per_user() {
     assert!(after.social.i_liked);
 
     // A second, distinct user likes → count becomes 2.
-    matches_match_id_likes_post(&other_config, &match_.id)
+    other_config
+        .api()
+        .like_match(&match_.id)
+        .result()
         .await
         .expect("other likes");
-    let after_two = matches_match_id_get(&owner_config, &match_.id)
+    let after_two = owner_config
+        .api()
+        .get_match(&match_.id)
+        .result()
         .await
         .expect("get match");
     assert_eq!(after_two.social.like_count, 2);
 
     // `i_liked` is per-viewer: the invitee (who hasn't liked) sees the same
     // count but i_liked == false.
-    let invitee_view = matches_match_id_get(&invitee_config, &match_.id)
+    let invitee_view = invitee_config
+        .api()
+        .get_match(&match_.id)
+        .result()
         .await
         .expect("invitee view");
     assert_eq!(invitee_view.social.like_count, 2);
     assert!(!invitee_view.social.i_liked, "invitee hasn't liked");
 
     // The owner unlikes twice — the second is a no-op and must not underflow.
-    matches_match_id_likes_delete(&owner_config, &match_.id)
+    owner_config
+        .api()
+        .unlike_match(&match_.id)
+        .result()
         .await
         .expect("unlike");
-    matches_match_id_likes_delete(&owner_config, &match_.id)
+    owner_config
+        .api()
+        .unlike_match(&match_.id)
+        .result()
         .await
         .expect("unlike again (idempotent)");
-    let after_unlike = matches_match_id_get(&owner_config, &match_.id)
+    let after_unlike = owner_config
+        .api()
+        .get_match(&match_.id)
+        .result()
         .await
         .expect("get match");
     assert_eq!(
@@ -166,7 +226,10 @@ async fn like_count_is_idempotent_and_per_user() {
 async fn comment_and_reply_counts_track_the_thread() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&config, create_match_input(&invitee.profile.id))
+    let match_ = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     assert_eq!(
@@ -175,35 +238,45 @@ async fn comment_and_reply_counts_track_the_thread() {
     );
 
     // Top-level comment → comment_count == 1.
-    let parent = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "Top level".to_string(),
-            parent_id: None,
-        },
-    )
-    .await
-    .expect("create comment");
+    let parent = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "Top level".to_string(),
+                parent_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("create comment");
     assert_eq!(parent.reply_count, 0);
-    let after_comment = matches_match_id_get(&config, &match_.id)
+    let after_comment = config
+        .api()
+        .get_match(&match_.id)
+        .result()
         .await
         .expect("get match");
     assert_eq!(after_comment.social.comment_count, 1);
 
     // Reply → comment_count == 2 (a reply is also a comment) and the parent's
     // reply_count == 1.
-    matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "A reply".to_string(),
-            parent_id: Some(parent.id.clone()),
-        },
-    )
-    .await
-    .expect("create reply");
-    let after_reply = matches_match_id_get(&config, &match_.id)
+    config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "A reply".to_string(),
+                parent_id: Some(parent.id.clone()),
+            },
+        )
+        .result()
+        .await
+        .expect("create reply");
+    let after_reply = config
+        .api()
+        .get_match(&match_.id)
+        .result()
         .await
         .expect("get match");
     assert_eq!(
@@ -212,7 +285,10 @@ async fn comment_and_reply_counts_track_the_thread() {
     );
 
     // The parent's reply_count is reflected in the comment list.
-    let comments = matches_match_id_comments_get(&config, &match_.id, None, None)
+    let comments = config
+        .api()
+        .list_match_comments(&match_.id, None, None)
+        .result()
         .await
         .expect("list comments");
     let listed_parent = comments
@@ -229,22 +305,30 @@ async fn comment_and_reply_counts_track_the_thread() {
 async fn deleting_a_reply_less_comment_removes_it_and_decrements_count() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&config, create_match_input(&invitee.profile.id))
+    let match_ = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let comment = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "Delete me".to_string(),
-            parent_id: None,
-        },
-    )
-    .await
-    .expect("create comment");
+    let comment = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "Delete me".to_string(),
+                parent_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("create comment");
     assert_eq!(
-        matches_match_id_get(&config, &match_.id)
+        config
+            .api()
+            .get_match(&match_.id)
+            .result()
             .await
             .expect("get match")
             .social
@@ -252,12 +336,18 @@ async fn deleting_a_reply_less_comment_removes_it_and_decrements_count() {
         1
     );
 
-    matches_match_id_comments_comment_id_delete(&config, &match_.id, &comment.id)
+    config
+        .api()
+        .delete_match_comment(&match_.id, &comment.id)
+        .result()
         .await
         .expect("delete comment");
 
     // Gone from the list entirely (no tombstone, since it had no replies).
-    let comments = matches_match_id_comments_get(&config, &match_.id, None, None)
+    let comments = config
+        .api()
+        .list_match_comments(&match_.id, None, None)
+        .result()
         .await
         .expect("list comments");
     assert!(
@@ -266,7 +356,10 @@ async fn deleting_a_reply_less_comment_removes_it_and_decrements_count() {
     );
     // And the count is back to zero.
     assert_eq!(
-        matches_match_id_get(&config, &match_.id)
+        config
+            .api()
+            .get_match(&match_.id)
+            .result()
             .await
             .expect("get match")
             .social
@@ -282,27 +375,38 @@ async fn deleting_a_reply_less_comment_removes_it_and_decrements_count() {
 async fn deleting_an_already_deleted_comment_returns_not_found() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&config, create_match_input(&invitee.profile.id))
+    let match_ = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let comment = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "Delete me".to_string(),
-            parent_id: None,
-        },
-    )
-    .await
-    .expect("create comment");
+    let comment = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "Delete me".to_string(),
+                parent_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("create comment");
 
-    matches_match_id_comments_comment_id_delete(&config, &match_.id, &comment.id)
+    config
+        .api()
+        .delete_match_comment(&match_.id, &comment.id)
+        .result()
         .await
         .expect("first delete");
 
-    let response =
-        matches_match_id_comments_comment_id_delete(&config, &match_.id, &comment.id).await;
+    let response = config
+        .api()
+        .delete_match_comment(&match_.id, &comment.id)
+        .result()
+        .await;
     assert_not_found(response);
 }
 
@@ -314,45 +418,61 @@ async fn deleting_a_comment_with_replies_tombstones_and_keeps_the_thread() {
     let (config, _owner) = new_user().await;
     let (replier_config, _replier) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&config, create_match_input(&invitee.profile.id))
+    let match_ = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let parent = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "Parent to be deleted".to_string(),
-            parent_id: None,
-        },
-    )
-    .await
-    .expect("create comment");
+    let parent = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "Parent to be deleted".to_string(),
+                parent_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("create comment");
     // A different user replies, so the parent has a reply from someone else.
-    let reply = matches_match_id_comments_post(
-        &replier_config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "I'm a reply".to_string(),
-            parent_id: Some(parent.id.clone()),
-        },
-    )
-    .await
-    .expect("create reply");
+    let reply = replier_config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "I'm a reply".to_string(),
+                parent_id: Some(parent.id.clone()),
+            },
+        )
+        .result()
+        .await
+        .expect("create reply");
 
     // comment_count == 2 (parent + reply) before the delete.
-    let before = matches_match_id_get(&config, &match_.id)
+    let before = config
+        .api()
+        .get_match(&match_.id)
+        .result()
         .await
         .expect("get match");
     assert_eq!(before.social.comment_count, 2);
 
     // The author deletes the parent → tombstone (it has a reply).
-    matches_match_id_comments_comment_id_delete(&config, &match_.id, &parent.id)
+    config
+        .api()
+        .delete_match_comment(&match_.id, &parent.id)
+        .result()
         .await
         .expect("delete parent");
 
     // Count is unchanged (tombstone keeps the row).
-    let after = matches_match_id_get(&config, &match_.id)
+    let after = config
+        .api()
+        .get_match(&match_.id)
+        .result()
         .await
         .expect("get match");
     assert_eq!(
@@ -362,7 +482,10 @@ async fn deleting_a_comment_with_replies_tombstones_and_keeps_the_thread() {
 
     // The parent is still listed, but as a tombstone: text/author cleared,
     // deleted_at set, and its reply_count preserved.
-    let comments = matches_match_id_comments_get(&config, &match_.id, None, None)
+    let comments = config
+        .api()
+        .list_match_comments(&match_.id, None, None)
+        .result()
         .await
         .expect("list comments");
     let tombstone = comments
@@ -376,11 +499,12 @@ async fn deleting_a_comment_with_replies_tombstones_and_keeps_the_thread() {
     assert_eq!(tombstone.reply_count, 1, "reply_count survives tombstoning");
 
     // The reply is still reachable under the tombstoned parent.
-    let replies = matches_match_id_comments_comment_id_replies_get(
-        &config, &match_.id, &parent.id, None, None,
-    )
-    .await
-    .expect("list replies");
+    let replies = config
+        .api()
+        .list_comment_replies(&match_.id, &parent.id, None, None)
+        .result()
+        .await
+        .expect("list replies");
     assert!(
         replies.items.iter().any(|c| c.id == reply.id),
         "the reply outlives its tombstoned parent"
@@ -391,19 +515,24 @@ async fn deleting_a_comment_with_replies_tombstones_and_keeps_the_thread() {
 async fn empty_comment_text_is_rejected() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&config, create_match_input(&invitee.profile.id))
+    let match_ = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let response = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "   ".to_string(), // whitespace only
-            parent_id: None,
-        },
-    )
-    .await;
+    let response = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "   ".to_string(), // whitespace only
+                parent_id: None,
+            },
+        )
+        .result()
+        .await;
     assert_status_with_content(
         response,
         reqwest::StatusCode::BAD_REQUEST,
@@ -415,41 +544,50 @@ async fn empty_comment_text_is_rejected() {
 async fn replying_to_a_reply_is_rejected() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&config, create_match_input(&invitee.profile.id))
+    let match_ = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let parent = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "parent".to_string(),
-            parent_id: None,
-        },
-    )
-    .await
-    .expect("parent");
-    let reply = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "reply".to_string(),
-            parent_id: Some(parent.id.clone()),
-        },
-    )
-    .await
-    .expect("reply");
+    let parent = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "parent".to_string(),
+                parent_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("parent");
+    let reply = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "reply".to_string(),
+                parent_id: Some(parent.id.clone()),
+            },
+        )
+        .result()
+        .await
+        .expect("reply");
 
     // Replying to the reply (a second-level reply) is rejected.
-    let response = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "nested".to_string(),
-            parent_id: Some(reply.id.clone()),
-        },
-    )
-    .await;
+    let response = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "nested".to_string(),
+                parent_id: Some(reply.id.clone()),
+            },
+        )
+        .result()
+        .await;
     assert_status_with_content(
         response,
         reqwest::StatusCode::BAD_REQUEST,
@@ -461,37 +599,45 @@ async fn replying_to_a_reply_is_rejected() {
 async fn replies_are_listed_under_their_parent() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&config, create_match_input(&invitee.profile.id))
+    let match_ = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let parent = matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "parent".to_string(),
-            parent_id: None,
-        },
-    )
-    .await
-    .expect("parent comment");
+    let parent = config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "parent".to_string(),
+                parent_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("parent comment");
 
-    matches_match_id_comments_post(
-        &config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "reply".to_string(),
-            parent_id: Some(parent.id.clone()),
-        },
-    )
-    .await
-    .expect("reply");
+    config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "reply".to_string(),
+                parent_id: Some(parent.id.clone()),
+            },
+        )
+        .result()
+        .await
+        .expect("reply");
 
-    let replies = matches_match_id_comments_comment_id_replies_get(
-        &config, &match_.id, &parent.id, None, None,
-    )
-    .await
-    .expect("list replies");
+    let replies = config
+        .api()
+        .list_comment_replies(&match_.id, &parent.id, None, None)
+        .result()
+        .await
+        .expect("list replies");
     assert!(
         replies
             .items
@@ -504,15 +650,24 @@ async fn replies_are_listed_under_their_parent() {
 async fn a_matchs_likers_are_listed() {
     let (config, liker) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&config, create_match_input(&invitee.profile.id))
+    let match_ = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    matches_match_id_likes_post(&config, &match_.id)
+    config
+        .api()
+        .like_match(&match_.id)
+        .result()
         .await
         .expect("like");
 
-    let likers = matches_match_id_likes_get(&config, &match_.id, None, None)
+    let likers = config
+        .api()
+        .list_match_likes(&match_.id, None, None)
+        .result()
         .await
         .expect("list likers");
     assert!(likers.items.iter().any(|u| u.id == liker.profile.id));
@@ -522,39 +677,40 @@ async fn a_matchs_likers_are_listed() {
 async fn non_author_cannot_edit_a_comment() {
     let (author_config, _author) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&author_config, create_match_input(&invitee.profile.id))
+    let match_ = author_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let comment = matches_match_id_comments_post(
-        &author_config,
-        &match_.id,
-        models::CreateCommentInput {
-            text: "mine".to_string(),
-            parent_id: None,
-        },
-    )
-    .await
-    .expect("create comment");
+    let comment = author_config
+        .api()
+        .create_match_comment(
+            &match_.id,
+            &models::CreateCommentInput {
+                text: "mine".to_string(),
+                parent_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("create comment");
 
     // A different user tries to edit it -> 403 Forbidden.
     let (other_config, _other) = new_user().await;
-    let response = matches_match_id_comments_comment_id_patch(
-        &other_config,
-        &match_.id,
-        &comment.id,
-        models::UpdateCommentInput {
-            text: "hijacked".to_string(),
-        },
-    )
-    .await;
+    let response = other_config
+        .api()
+        .update_match_comment(
+            &match_.id,
+            &comment.id,
+            &models::UpdateCommentInput {
+                text: "hijacked".to_string(),
+            },
+        )
+        .result()
+        .await;
     assert!(response.is_err());
     let err = response.unwrap_err();
-    assert!(matches!(
-        err,
-        openapi::apis::Error::ResponseError(openapi::apis::ResponseContent {
-            status: reqwest::StatusCode::FORBIDDEN,
-            ..
-        })
-    ));
+    assert!(matches!(err, agon_client::Error::Api { status: 403, .. }));
 }

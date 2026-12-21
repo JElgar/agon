@@ -30,3 +30,17 @@ pub fn fold_events(input: FoldInput, side_ids: Vec<String>) -> FoldOutput {
 pub fn scopes() -> Vec<agon_core::scope::ScopeInfo> {
     agon_core::scope::all_scopes()
 }
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(js_name=apiRequest)]
+pub async fn api_request(
+    root: String,
+    token: Option<String>,
+    method: String,
+    path: String,
+    input: String,
+    signal: Option<web_sys::AbortSignal>,
+) -> Result<String, JsValue> {
+    let client = agon_client::Client::browser(root, token, signal)?;
+    Ok(client.execute(&method, &path, &input).await?.encode())
+}

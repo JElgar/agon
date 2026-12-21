@@ -1,11 +1,11 @@
 use crate::support::assertions::{assert_not_found, assert_status, assert_status_with_content};
 use crate::support::auth::new_user;
 use crate::support::live::{
-    append_live_events_raw, netball_foul_event_json, netball_goal_event_json, netball_match_input,
+    append_live_events, netball_foul_event_json, netball_goal_event_json, netball_match_input,
 };
 use crate::support::matches::{accept_match_invitation, iso_offset_hours};
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::ApiCall;
+use agon_client::models;
 
 // ---------------------------------------------------------------------------
 // Undo (`DELETE /matches/:id/live/events/:seq`) — restricted to the log's
@@ -30,18 +30,24 @@ async fn live_seq_endpoint_reflects_the_real_counter_not_the_physical_log_max() 
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
 
     // No events yet — the counter is 0.
-    let seq = matches_match_id_live_seq_get(&owner_config, &created.id)
+    let seq = owner_config
+        .api()
+        .get_live_seq(&created.id)
+        .result()
         .await
         .expect("get live seq");
     assert_eq!(seq.last_seq, 0);
 
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -52,7 +58,10 @@ async fn live_seq_endpoint_reflects_the_real_counter_not_the_physical_log_max() 
     )
     .await;
 
-    let seq = matches_match_id_live_seq_get(&owner_config, &created.id)
+    let seq = owner_config
+        .api()
+        .get_live_seq(&created.id)
+        .result()
         .await
         .expect("get live seq");
     assert_eq!(seq.last_seq, 2);
@@ -60,17 +69,26 @@ async fn live_seq_endpoint_reflects_the_real_counter_not_the_physical_log_max() 
     // Undo the tip — the physical log's own max seq drops to 1, but the real
     // counter is 3 (bumped past the deleted event). This endpoint must
     // report the counter, not the physical max.
-    matches_match_id_live_events_seq_delete(&owner_config, &created.id, 2)
+    owner_config
+        .api()
+        .delete_live_event(&created.id, 2)
+        .result()
         .await
         .expect("undo the second goal");
 
-    let page = matches_match_id_live_events_get(&owner_config, &created.id, None, None)
+    let page = owner_config
+        .api()
+        .list_live_events(&created.id, None, None)
+        .result()
         .await
         .expect("list live events");
     let physical_max = page.items.iter().map(|e| e.seq).max().unwrap_or(0);
     assert_eq!(physical_max, 1, "physical log's own max seq after the undo");
 
-    let seq = matches_match_id_live_seq_get(&owner_config, &created.id)
+    let seq = owner_config
+        .api()
+        .get_live_seq(&created.id)
+        .result()
         .await
         .expect("get live seq");
     assert_eq!(
@@ -80,7 +98,7 @@ async fn live_seq_endpoint_reflects_the_real_counter_not_the_physical_log_max() 
 
     // And it's exactly the value the very next append needs as
     // expected_last_seq — the point of the whole endpoint.
-    let after_append = append_live_events_raw(
+    let after_append = append_live_events(
         &owner_config,
         &created.id,
         seq.last_seq,
@@ -98,38 +116,31 @@ async fn only_a_match_admin_can_record_or_undo_live_events() {
     let (owner_config, _owner) = new_user().await;
     let (participant_config, participant) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&participant.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&participant.profile.id))
+        .result()
         .await
         .expect("create match");
     accept_match_invitation(&participant_config, &created.id).await;
     let side_a = created.sides[0].id.clone();
 
     // A plain participant may not append a live event...
-    let res = reqwest::Client::new()
-        .post(format!(
-            "{}/matches/{}/live/events",
-            participant_config.base_path, created.id
-        ))
-        .bearer_auth(
-            participant_config
-                .bearer_access_token
-                .as_ref()
-                .expect("config has a bearer token"),
-        )
-        .json(&serde_json::json!({
-            "expected_last_seq": 0,
-            "events": [{
-                "occurred_at": iso_offset_hours(0),
-                "event": netball_goal_event_json(&side_a, false),
-            }],
-        }))
-        .send()
-        .await
-        .expect("send append request");
-    assert_eq!(res.status(), reqwest::StatusCode::FORBIDDEN);
-
+    assert_status(
+        participant_config
+            .append(
+                &created.id,
+                0,
+                vec![models::NewLiveEventInput {
+                    occurred_at: iso_offset_hours(0),
+                    event: serde_json::from_value(netball_goal_event_json(&side_a, false)).unwrap(),
+                }],
+            )
+            .await,
+        reqwest::StatusCode::FORBIDDEN,
+    );
     // ...nor undo one the admin recorded.
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -137,7 +148,11 @@ async fn only_a_match_admin_can_record_or_undo_live_events() {
     )
     .await;
     assert_status(
-        matches_match_id_live_events_seq_delete(&participant_config, &created.id, 1).await,
+        participant_config
+            .api()
+            .delete_live_event(&created.id, 1)
+            .result()
+            .await,
         reqwest::StatusCode::FORBIDDEN,
     );
 }
@@ -160,7 +175,10 @@ async fn undoing_the_tip_lets_scoring_continue_without_reusing_its_seq() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
@@ -168,7 +186,7 @@ async fn undoing_the_tip_lets_scoring_continue_without_reusing_its_seq() {
 
     // Three events: two goals for A (seq 1, 2), then a foul on B (seq 3) that
     // we'll undo.
-    let snapshot = append_live_events_raw(
+    let snapshot = append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -182,7 +200,10 @@ async fn undoing_the_tip_lets_scoring_continue_without_reusing_its_seq() {
     assert_eq!(snapshot.last_seq, 3);
 
     // Undo the tip (the foul, seq 3).
-    let after_undo = matches_match_id_live_events_seq_delete(&owner_config, &created.id, 3)
+    let after_undo = owner_config
+        .api()
+        .delete_live_event(&created.id, 3)
+        .result()
         .await
         .expect("undo tip event");
 
@@ -193,8 +214,8 @@ async fn undoing_the_tip_lets_scoring_continue_without_reusing_its_seq() {
         after_undo.last_seq, 4,
         "last_seq after undoing seq 3 must be the bumped counter (4)"
     );
-    match *after_undo.score {
-        models::Score::Netball(s) => {
+    match after_undo.score {
+        models::Score::NetballScore(s) => {
             // The foul is gone from the derived score...
             assert_eq!(s.fouls.as_ref().map(Vec::len), Some(0));
             // ...but the two goals that preceded it are untouched.
@@ -206,7 +227,7 @@ async fn undoing_the_tip_lets_scoring_continue_without_reusing_its_seq() {
 
     // The very next append — this is the call that used to 409 forever after
     // an undo — using the `last_seq` the delete just handed back.
-    let after_append = append_live_events_raw(
+    let after_append = append_live_events(
         &owner_config,
         &created.id,
         after_undo.last_seq,
@@ -221,17 +242,23 @@ async fn undoing_the_tip_lets_scoring_continue_without_reusing_its_seq() {
     // The physical log confirms the (two-number) gap: 1, 2, 5 — seq 3
     // (deleted) and seq 4 (burned by the undo's counter bump) both stay
     // permanently absent, never reused by the new event.
-    let page = matches_match_id_live_events_get(&owner_config, &created.id, None, None)
+    let page = owner_config
+        .api()
+        .list_live_events(&created.id, None, None)
+        .result()
         .await
         .expect("list live events");
-    let seqs: Vec<i32> = page.items.iter().map(|e| e.seq).collect();
+    let seqs: Vec<u32> = page.items.iter().map(|e| e.seq).collect();
     assert_eq!(seqs, vec![1, 2, 5]);
 
-    let score = matches_match_id_score_get(&owner_config, &created.id)
+    let score = owner_config
+        .api()
+        .get_match_score(&created.id)
+        .result()
         .await
         .expect("get score");
     match score {
-        models::Score::Netball(s) => {
+        models::Score::NetballScore(s) => {
             assert_eq!(s.score.get(&side_a), Some(&3));
             assert_eq!(s.score.get(&side_b), Some(&1));
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(3));
@@ -251,12 +278,15 @@ async fn undoing_a_non_tip_event_is_rejected() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
 
-    let snapshot = append_live_events_raw(
+    let snapshot = append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -269,7 +299,11 @@ async fn undoing_a_non_tip_event_is_rejected() {
     assert_eq!(snapshot.last_seq, 2);
 
     // seq 1 is no longer the tip (seq 2 is) — rejected.
-    let response = matches_match_id_live_events_seq_delete(&owner_config, &created.id, 1).await;
+    let response = owner_config
+        .api()
+        .delete_live_event(&created.id, 1)
+        .result()
+        .await;
     assert_status_with_content(
         response,
         reqwest::StatusCode::BAD_REQUEST,
@@ -277,11 +311,14 @@ async fn undoing_a_non_tip_event_is_rejected() {
     );
 
     // Confirmed untouched: both goals are still there, and the tip is still 2.
-    let score = matches_match_id_score_get(&owner_config, &created.id)
+    let score = owner_config
+        .api()
+        .get_match_score(&created.id)
+        .result()
         .await
         .expect("get score");
     match score {
-        models::Score::Netball(s) => assert_eq!(s.goals.as_ref().map(Vec::len), Some(2)),
+        models::Score::NetballScore(s) => assert_eq!(s.goals.as_ref().map(Vec::len), Some(2)),
         other => panic!("expected a netball score, got {other:?}"),
     }
 }
@@ -295,12 +332,15 @@ async fn retrying_an_undo_with_the_same_seq_is_rejected_as_non_tip() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
 
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -308,7 +348,10 @@ async fn retrying_an_undo_with_the_same_seq_is_rejected_as_non_tip() {
     )
     .await;
 
-    matches_match_id_live_events_seq_delete(&owner_config, &created.id, 1)
+    owner_config
+        .api()
+        .delete_live_event(&created.id, 1)
+        .result()
         .await
         .expect("undo the only event");
 
@@ -316,7 +359,11 @@ async fn retrying_an_undo_with_the_same_seq_is_rejected_as_non_tip() {
     // (see `undoing_the_tip_lets_scoring_continue_without_reusing_its_seq`)
     // — a repeat call with the same stale seq is exactly the "not the tip
     // anymore" case, same as a genuinely non-tip seq.
-    let response = matches_match_id_live_events_seq_delete(&owner_config, &created.id, 1).await;
+    let response = owner_config
+        .api()
+        .delete_live_event(&created.id, 1)
+        .result()
+        .await;
     assert_status_with_content(
         response,
         reqwest::StatusCode::BAD_REQUEST,
@@ -336,12 +383,15 @@ async fn undoing_the_bumped_tip_with_nothing_left_to_delete_is_not_found() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
 
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -349,16 +399,21 @@ async fn undoing_the_bumped_tip_with_nothing_left_to_delete_is_not_found() {
     )
     .await;
 
-    let after_undo = matches_match_id_live_events_seq_delete(&owner_config, &created.id, 1)
+    let after_undo = owner_config
+        .api()
+        .delete_live_event(&created.id, 1)
+        .result()
         .await
         .expect("undo the only event");
     assert_eq!(after_undo.last_seq, 2);
 
     // A client would cache `2` (the response above) as its next tip and
     // retry undo against that, exactly like this.
-    let response =
-        matches_match_id_live_events_seq_delete(&owner_config, &created.id, after_undo.last_seq)
-            .await;
+    let response = owner_config
+        .api()
+        .delete_live_event(&created.id, after_undo.last_seq)
+        .result()
+        .await;
     assert_not_found(response);
 }
 
@@ -372,13 +427,16 @@ async fn undoing_a_matchs_only_live_event_takes_it_out_of_in_progress() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     assert!(matches!(created.status, models::MatchStatus::Scheduled));
     let side_a = created.sides[0].id.clone();
 
-    append_live_events_raw(
+    append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -386,7 +444,10 @@ async fn undoing_a_matchs_only_live_event_takes_it_out_of_in_progress() {
     )
     .await;
 
-    let mid_scoring = matches_match_id_get(&owner_config, &created.id)
+    let mid_scoring = owner_config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match");
     assert!(matches!(
@@ -394,11 +455,17 @@ async fn undoing_a_matchs_only_live_event_takes_it_out_of_in_progress() {
         models::MatchStatus::InProgress
     ));
 
-    matches_match_id_live_events_seq_delete(&owner_config, &created.id, 1)
+    owner_config
+        .api()
+        .delete_live_event(&created.id, 1)
+        .result()
         .await
         .expect("undo the only event");
 
-    let after_undo = matches_match_id_get(&owner_config, &created.id)
+    let after_undo = owner_config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match");
     assert!(
@@ -425,14 +492,17 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
 
     // Three events: two goals for A (seq 1, 2), then a foul on B (seq 3).
-    let snapshot = append_live_events_raw(
+    let snapshot = append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -446,12 +516,15 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     assert_eq!(snapshot.last_seq, 3);
 
     // Undo #1: the foul (seq 3, the real tip). Counter bumps 3 -> 4.
-    let after_first = matches_match_id_live_events_seq_delete(&owner_config, &created.id, 3)
+    let after_first = owner_config
+        .api()
+        .delete_live_event(&created.id, 3)
+        .result()
         .await
         .expect("undo the foul");
     assert_eq!(after_first.last_seq, 4);
-    match *after_first.score {
-        models::Score::Netball(s) => {
+    match after_first.score {
+        models::Score::NetballScore(s) => {
             assert_eq!(s.fouls.as_ref().map(Vec::len), Some(0));
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(2));
         }
@@ -462,7 +535,10 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     // `after_first.last_seq` (4), which is the bumped, phantom counter. A
     // client sending 4 here would 404 (see the previous test); the real
     // target is 2.
-    let after_second = matches_match_id_live_events_seq_delete(&owner_config, &created.id, 2)
+    let after_second = owner_config
+        .api()
+        .delete_live_event(&created.id, 2)
+        .result()
         .await
         .expect("undo the second goal");
     // The counter keeps climbing (3 -> 4 was undo #1's bump; this one bumps
@@ -470,8 +546,8 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     // (5): `live_seq` tracks "how many mutations have ever happened", not
     // "how many events currently exist".
     assert_eq!(after_second.last_seq, 5);
-    match *after_second.score {
-        models::Score::Netball(s) => {
+    match after_second.score {
+        models::Score::NetballScore(s) => {
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(1));
             assert_eq!(s.score.get(&side_a), Some(&1));
         }
@@ -483,12 +559,15 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     // way it did for undo #2 (5 -> 6), even though there's nothing left to
     // undo afterward — `live_seq` never resets just because the log is
     // momentarily empty.
-    let after_third = matches_match_id_live_events_seq_delete(&owner_config, &created.id, 1)
+    let after_third = owner_config
+        .api()
+        .delete_live_event(&created.id, 1)
+        .result()
         .await
         .expect("undo the first goal");
     assert_eq!(after_third.last_seq, 6);
-    match *after_third.score {
-        models::Score::Netball(s) => {
+    match after_third.score {
+        models::Score::NetballScore(s) => {
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(0));
             assert_eq!(
                 s.score.get(&side_a),
@@ -501,17 +580,23 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     }
 
     // Nothing physically left in the log at all.
-    let page = matches_match_id_live_events_get(&owner_config, &created.id, None, None)
+    let page = owner_config
+        .api()
+        .list_live_events(&created.id, None, None)
+        .result()
         .await
         .expect("list live events");
     assert!(page.items.is_empty());
 
     // ...and the fully-recomputed score agrees.
-    let score = matches_match_id_score_get(&owner_config, &created.id)
+    let score = owner_config
+        .api()
+        .get_match_score(&created.id)
+        .result()
         .await
         .expect("get score");
     match score {
-        models::Score::Netball(s) => {
+        models::Score::NetballScore(s) => {
             assert!(s.score.is_empty());
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(0));
         }
@@ -522,7 +607,7 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     // `expected_last_seq` must be `after_third.last_seq` (6) — the climbed
     // counter, not 0 — even though every event ever recorded has now been
     // undone.
-    let after_append = append_live_events_raw(
+    let after_append = append_live_events(
         &owner_config,
         &created.id,
         after_third.last_seq,
@@ -532,8 +617,8 @@ async fn undoing_multiple_times_in_a_row_removes_each_real_tip_in_turn() {
     // Lands at seq 7, continuing on from the counter — not seq 1, which
     // would silently collide with the (deleted) first goal's old identity.
     assert_eq!(after_append.last_seq, 7);
-    match *after_append.score {
-        models::Score::Netball(s) => {
+    match after_append.score {
+        models::Score::NetballScore(s) => {
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(1));
             assert_eq!(s.score.get(&side_a), Some(&1));
         }
@@ -553,14 +638,17 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&netball_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
 
     // Two goals for A (seq 1, 2).
-    let snapshot = append_live_events_raw(
+    let snapshot = append_live_events(
         &owner_config,
         &created.id,
         0,
@@ -573,14 +661,17 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
     assert_eq!(snapshot.last_seq, 2);
 
     // Undo the tip (seq 2) — one goal remains (seq 1), log not empty.
-    let after_undo = matches_match_id_live_events_seq_delete(&owner_config, &created.id, 2)
+    let after_undo = owner_config
+        .api()
+        .delete_live_event(&created.id, 2)
+        .result()
         .await
         .expect("undo the second goal");
     assert_eq!(after_undo.last_seq, 3);
 
     // Append a goal for B — lands at seq 4 (the bumped counter + 1), not
     // seq 2 (the deleted goal's old, never-reused identity).
-    let after_append = append_live_events_raw(
+    let after_append = append_live_events(
         &owner_config,
         &created.id,
         after_undo.last_seq,
@@ -588,8 +679,8 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
     )
     .await;
     assert_eq!(after_append.last_seq, 4);
-    match *after_append.score {
-        models::Score::Netball(s) => {
+    match after_append.score {
+        models::Score::NetballScore(s) => {
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(2));
             assert_eq!(s.score.get(&side_a), Some(&1));
             assert_eq!(s.score.get(&side_b), Some(&1));
@@ -600,12 +691,15 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
     // Now undo the *newly appended* event (seq 4) — the real question this
     // test asks: does the append above leave seq 4 undoable, same as any
     // other tip?
-    let after_second_undo = matches_match_id_live_events_seq_delete(&owner_config, &created.id, 4)
+    let after_second_undo = owner_config
+        .api()
+        .delete_live_event(&created.id, 4)
+        .result()
         .await
         .expect("undo the newly appended goal");
     assert_eq!(after_second_undo.last_seq, 5);
-    match *after_second_undo.score {
-        models::Score::Netball(s) => {
+    match after_second_undo.score {
+        models::Score::NetballScore(s) => {
             // Back to just the one surviving original goal.
             assert_eq!(s.goals.as_ref().map(Vec::len), Some(1));
             assert_eq!(s.score.get(&side_a), Some(&1));
@@ -617,9 +711,12 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
     // The physical log agrees: only seq 1 (the first goal) survives all of
     // this — 2 and 4 were both undone, 3 was never a real event (just a
     // burned counter value).
-    let page = matches_match_id_live_events_get(&owner_config, &created.id, None, None)
+    let page = owner_config
+        .api()
+        .list_live_events(&created.id, None, None)
+        .result()
         .await
         .expect("list live events");
-    let seqs: Vec<i32> = page.items.iter().map(|e| e.seq).collect();
+    let seqs: Vec<u32> = page.items.iter().map(|e| e.seq).collect();
     assert_eq!(seqs, vec![1]);
 }

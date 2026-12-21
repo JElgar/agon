@@ -4,8 +4,8 @@ use crate::support::feed::{
     assert_match_absent_from_feed, assert_match_reaches_feed, feed_contains,
 };
 use crate::support::matches::{create_match_input, match_between};
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::ApiCall;
+use agon_client::models;
 
 /// A created match fans out into its participants' feeds. Exercises the full
 /// async path: match write → DynamoDB stream → SQS → worker → Temporal
@@ -20,7 +20,10 @@ async fn creating_a_match_fans_out_to_a_participants_feed() {
     let (owner_config, _owner) = new_user().await;
     let (invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, create_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
@@ -28,10 +31,16 @@ async fn creating_a_match_fans_out_to_a_participants_feed() {
         let config = &invitee_config;
         let match_id = &created.id;
         async move {
-            let page = feed_get(config, None, None, None, None, None, None)
+            let page = config
+                .api()
+                .get_user_feed(None, None, None, None, None, None)
+                .result()
                 .await
                 .ok()?;
-            page.items.into_iter().find(|item| &item.id == match_id)
+            page.items
+                .into_iter()
+                .map(|models::FeedItem(item)| item)
+                .find(|item| &item.id == match_id)
         }
     })
     .await;
@@ -46,22 +55,27 @@ async fn cancelling_a_match_removes_it_from_the_feed() {
     let (owner_config, _owner) = new_user().await;
     let (invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&owner_config, create_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
     assert_match_reaches_feed(&invitee_config, &created.id, "invitee's feed").await;
 
-    matches_match_id_patch(
-        &owner_config,
-        &created.id,
-        models::UpdateMatchInput {
-            status: Some(models::MatchStatus::Cancelled),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("cancel match");
+    owner_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                status: Some(models::MatchStatus::Cancelled),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("cancel match");
 
     assert!(
         !feed_contains(&invitee_config, &created.id).await,
@@ -109,26 +123,32 @@ async fn match_fans_out_to_poster_and_their_followers_but_not_strangers() {
     let (stranger_config, _stranger) = new_user().await;
 
     // follower1 and follower2 follow the poster; the stranger follows no one.
-    users_user_id_follow_post(&follower1_config, &poster.profile.id)
+    follower1_config
+        .api()
+        .follow_user(&poster.profile.id)
+        .result()
         .await
         .expect("follower1 follows poster");
-    users_user_id_follow_post(&follower2_config, &poster.profile.id)
+    follower2_config
+        .api()
+        .follow_user(&poster.profile.id)
+        .result()
         .await
         .expect("follower2 follows poster");
 
     // Poster creates a match, putting themselves on side "a" (playing makes
     // them a participant so their followers are fanned out to) and the opponent
     // on side "b".
-    let created = matches_post(
-        &poster_config,
-        match_between(
+    let created = poster_config
+        .api()
+        .create_match(&match_between(
             "Followers Feed Match",
             &[&poster.profile.id],
             &[&opponent.profile.id],
-        ),
-    )
-    .await
-    .expect("create match");
+        ))
+        .result()
+        .await
+        .expect("create match");
 
     // Everyone in the audience should eventually see it.
     assert_match_reaches_feed(&poster_config, &created.id, "poster's own feed").await;
@@ -154,20 +174,23 @@ async fn match_fans_out_to_followers_of_any_participant() {
     let (unrelated_config, _unrelated) = new_user().await;
 
     // This follower follows the OPPONENT, not the poster.
-    users_user_id_follow_post(&opp_follower_config, &opponent.profile.id)
+    opp_follower_config
+        .api()
+        .follow_user(&opponent.profile.id)
+        .result()
         .await
         .expect("follow opponent");
 
-    let created = matches_post(
-        &poster_config,
-        match_between(
+    let created = poster_config
+        .api()
+        .create_match(&match_between(
             "Union Fanout Match",
             &[&poster.profile.id],
             &[&opponent.profile.id],
-        ),
-    )
-    .await
-    .expect("create match");
+        ))
+        .result()
+        .await
+        .expect("create match");
 
     // The opponent's follower receives it (union of all participants' followers).
     assert_match_reaches_feed(&opp_follower_config, &created.id, "opponent-follower feed").await;
@@ -187,22 +210,25 @@ async fn following_after_a_match_is_created_does_not_backfill_the_feed() {
     let (late_follower_config, _late_follower) = new_user().await;
 
     // Match is created BEFORE the late follower follows.
-    let created = matches_post(
-        &poster_config,
-        match_between(
+    let created = poster_config
+        .api()
+        .create_match(&match_between(
             "Pre-Follow Match",
             &[&poster.profile.id],
             &[&opponent.profile.id],
-        ),
-    )
-    .await
-    .expect("create match");
+        ))
+        .result()
+        .await
+        .expect("create match");
 
     // Confirm fan-out completed by waiting for a participant to receive it.
     assert_match_reaches_feed(&opponent_config, &created.id, "opponent feed").await;
 
     // Now they follow the poster — after the fact.
-    users_user_id_follow_post(&late_follower_config, &poster.profile.id)
+    late_follower_config
+        .api()
+        .follow_user(&poster.profile.id)
+        .result()
         .await
         .expect("late follow");
 
@@ -219,23 +245,29 @@ async fn unfollowing_removes_you_from_future_fan_out() {
     let (ex_follower_config, _ex_follower) = new_user().await;
 
     // Follow, then unfollow, before any match exists.
-    users_user_id_follow_post(&ex_follower_config, &poster.profile.id)
+    ex_follower_config
+        .api()
+        .follow_user(&poster.profile.id)
+        .result()
         .await
         .expect("follow");
-    users_user_id_follow_delete(&ex_follower_config, &poster.profile.id)
+    ex_follower_config
+        .api()
+        .unfollow_user(&poster.profile.id)
+        .result()
         .await
         .expect("unfollow");
 
-    let created = matches_post(
-        &poster_config,
-        match_between(
+    let created = poster_config
+        .api()
+        .create_match(&match_between(
             "Post-Unfollow Match",
             &[&poster.profile.id],
             &[&opponent.profile.id],
-        ),
-    )
-    .await
-    .expect("create match");
+        ))
+        .result()
+        .await
+        .expect("create match");
 
     // The participant receives it (fan-out ran)...
     assert_match_reaches_feed(&opponent_config, &created.id, "opponent feed").await;
@@ -252,21 +284,24 @@ async fn match_with_a_team_side_fans_out_to_team_followers() {
     let (team_follower_config, _team_follower) = new_user().await;
     let (stranger_config, _stranger) = new_user().await;
 
-    let team = teams_post(
-        &owner_config,
-        models::CreateTeamInput {
+    let team = owner_config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Fanout FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
+        })
+        .result()
+        .await
+        .expect("create team");
 
     // team_follower follows the TEAM, not any player.
-    teams_team_id_follow_post(&team_follower_config, &team.id)
+    team_follower_config
+        .api()
+        .follow_team(&team.id)
+        .result()
         .await
         .expect("follow team");
 
@@ -284,7 +319,10 @@ async fn match_with_a_team_side_fans_out_to_team_followers() {
     input.sides[0].team_id = Some(team.id.clone());
     input.sides[0].name = None;
     input.sides[0].colour = None;
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
 
@@ -304,11 +342,17 @@ async fn match_fans_out_to_a_non_playing_creator() {
     let (creator_follower_config, _creator_follower) = new_user().await;
 
     // Follows the creator, not any participant — shouldn't receive the match.
-    users_user_id_follow_post(&creator_follower_config, &creator.profile.id)
+    creator_follower_config
+        .api()
+        .follow_user(&creator.profile.id)
+        .result()
         .await
         .expect("follower follows creator");
 
-    let created = matches_post(&creator_config, create_match_input(&invitee.profile.id))
+    let created = creator_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 

@@ -1,0 +1,36 @@
+[package]
+name = "agon_client"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The browser only needs the route table. Skip even compiling the native
+# code generator on the host when building agon_core_wasm.
+[features]
+default = ["native-codegen"]
+native-codegen = ["dep:progenitor"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+agon_core = { path = "../agon_core" }
+chrono = { version = "0.4", features = ["serde"] }
+progenitor-client = "0.11.2"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+thiserror = "2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.100"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["AbortSignal", "Request", "RequestInit", "RequestRedirect", "Response", "Headers", "Url", "UrlSearchParams"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }
+wiremock = "0.6"
+
+[build-dependencies]
+progenitor = { version = "0.11.2", default-features = false, optional = true }
+serde_json = "1"

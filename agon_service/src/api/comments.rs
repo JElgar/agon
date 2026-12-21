@@ -86,7 +86,11 @@ pub(super) struct CommentsApi;
 
 #[OpenApi]
 impl CommentsApi {
-    #[oai(path = "/matches/:match_id/likes", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/likes",
+        method = "post",
+        operation_id = "like_match"
+    )]
     async fn like_match(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -102,7 +106,11 @@ impl CommentsApi {
         Ok(LikeResponse::Ok)
     }
 
-    #[oai(path = "/matches/:match_id/likes", method = "delete")]
+    #[oai(
+        path = "/matches/:match_id/likes",
+        method = "delete",
+        operation_id = "unlike_match"
+    )]
     async fn unlike_match(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -118,7 +126,11 @@ impl CommentsApi {
         Ok(LikeResponse::Ok)
     }
 
-    #[oai(path = "/matches/:match_id/likes", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/likes",
+        method = "get",
+        operation_id = "list_match_likes"
+    )]
     async fn list_match_likes(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -142,7 +154,11 @@ impl CommentsApi {
         })))
     }
 
-    #[oai(path = "/matches/:match_id/comments", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/comments",
+        method = "get",
+        operation_id = "list_match_comments"
+    )]
     async fn list_match_comments(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -165,7 +181,11 @@ impl CommentsApi {
         })))
     }
 
-    #[oai(path = "/matches/:match_id/comments", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/comments",
+        method = "post",
+        operation_id = "create_match_comment"
+    )]
     async fn create_match_comment(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -235,7 +255,8 @@ impl CommentsApi {
 
     #[oai(
         path = "/matches/:match_id/comments/:comment_id/replies",
-        method = "get"
+        method = "get",
+        operation_id = "list_comment_replies"
     )]
     async fn list_comment_replies(
         &self,
@@ -260,7 +281,11 @@ impl CommentsApi {
         })))
     }
 
-    #[oai(path = "/matches/:match_id/comments/:comment_id", method = "patch")]
+    #[oai(
+        path = "/matches/:match_id/comments/:comment_id",
+        method = "patch",
+        operation_id = "update_match_comment"
+    )]
     async fn update_match_comment(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -310,7 +335,11 @@ impl CommentsApi {
         ))))
     }
 
-    #[oai(path = "/matches/:match_id/comments/:comment_id", method = "delete")]
+    #[oai(
+        path = "/matches/:match_id/comments/:comment_id",
+        method = "delete",
+        operation_id = "delete_match_comment"
+    )]
     async fn delete_match_comment(
         &self,
         Data(dao): Data<&dao::Dao>,

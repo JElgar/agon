@@ -142,7 +142,11 @@ impl JoinLinksApi {
     /// people, bounded only by the match's own capacity — see
     /// `POST /matches/:id/join`. If an active link with the same scope
     /// already exists it is returned instead of creating another.
-    #[oai(path = "/matches/:match_id/join-links", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/join-links",
+        method = "post",
+        operation_id = "create_join_link"
+    )]
     async fn create_join_link(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -232,7 +236,11 @@ impl JoinLinksApi {
     }
 
     /// List a match's join links, newest first.
-    #[oai(path = "/matches/:match_id/join-links", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/join-links",
+        method = "get",
+        operation_id = "list_join_links"
+    )]
     async fn list_join_links(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -273,7 +281,8 @@ impl JoinLinksApi {
     /// joined through it stay on the roster.
     #[oai(
         path = "/matches/:match_id/join-links/:join_link_id",
-        method = "delete"
+        method = "delete",
+        operation_id = "revoke_join_link"
     )]
     async fn revoke_join_link(
         &self,
@@ -329,7 +338,11 @@ impl JoinLinksApi {
     /// exception as `GET /invitations/by-token/:token`: a link has to be
     /// previewable before the holder has signed in. Enough for a client to
     /// render "Join Sunday 5-a-side (Team A) — 6/10 joined".
-    #[oai(path = "/join-links/by-token/:token", method = "get")]
+    #[oai(
+        path = "/join-links/by-token/:token",
+        method = "get",
+        operation_id = "get_join_link_preview"
+    )]
     async fn get_join_link_preview(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -379,7 +392,11 @@ impl JoinLinksApi {
     /// Join a match — via a join link's token, or (omitting `token`)
     /// team-roster self-join, resolved via `caller_team_join_sides`. Both
     /// branches share this same capacity-checked primitive from here on.
-    #[oai(path = "/matches/:match_id/join", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/join",
+        method = "post",
+        operation_id = "join_match"
+    )]
     async fn join_match(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -611,7 +628,11 @@ impl JoinLinksApi {
     /// with them, leaving the match permanently ownerless. This is the one
     /// action left to a plain player once they're no longer able to edit the
     /// match, manage its roster, or record its result themselves.
-    #[oai(path = "/matches/:match_id/leave", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/leave",
+        method = "post",
+        operation_id = "leave_match"
+    )]
     async fn leave_match(
         &self,
         Data(dao): Data<&dao::Dao>,

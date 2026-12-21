@@ -9,6 +9,5 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      # Regenerates schema.json and openapi_client from the current service.
       - uses: ./.github/actions/setup
-      - run: cargo test --manifest-path agon_tests/Cargo.toml --no-run
+      - run: cargo test --locked --manifest-path agon_tests/Cargo.toml --no-run

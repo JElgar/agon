@@ -30,10 +30,13 @@ pub struct FootballScore {
     /// tracked separately and never appear here), if there's a goal-by-goal
     /// breakdown to hand over.
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub goals: Option<Vec<GoalEvent>>,
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub cards: Option<Vec<CardEvent>>,
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub substitutions: Option<Vec<SubstitutionEvent>>,
     /// The most recent period marker seen, if any. `None` for a result with
     /// no live detail behind it.
@@ -47,16 +50,19 @@ pub struct FootballScore {
         feature = "wasm",
         tsify(optional, type = "Partial<Record<Period, string>>")
     )]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub period_times: Option<HashMap<Period, DateTime<Utc>>>,
     /// Every penalty-shootout kick recorded, in order taken. Separate from
     /// `goals`/`score` — a shootout kick never counts as a match goal, only
     /// towards `penalty_shootout_score`.
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub penalty_shootout: Option<Vec<PenaltyShootoutKick>>,
     /// Running shootout tally (kicks scored, not kicks taken) per side,
     /// derived from `penalty_shootout` the same way `score` is derived from
     /// `goals`. Keyed by side id, same reasoning as `score`.
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub penalty_shootout_score: Option<HashMap<String, u32>>,
 }
 

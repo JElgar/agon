@@ -73,7 +73,11 @@ impl OpenJoinApi {
     /// allow unassigned) for `audience: individuals`/`both` to have any
     /// effect. Under `per_side`, the same endpoint sets each side's own
     /// policy directly instead.
-    #[oai(path = "/matches/:match_id/open-join", method = "put")]
+    #[oai(
+        path = "/matches/:match_id/open-join",
+        method = "put",
+        operation_id = "set_open_join_policy"
+    )]
     async fn set_open_join_policy(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -125,7 +129,11 @@ impl OpenJoinApi {
     /// no-op success. Doesn't touch any side's ringer settings or disturb
     /// anyone already seated via the open-join path; it only stops new
     /// open/ringer arrivals.
-    #[oai(path = "/matches/:match_id/open-join", method = "delete")]
+    #[oai(
+        path = "/matches/:match_id/open-join",
+        method = "delete",
+        operation_id = "clear_open_join_policy"
+    )]
     async fn clear_open_join_policy(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -160,7 +168,11 @@ impl OpenJoinApi {
     /// independently of the match's own open-join scope, but which of
     /// `enabled`/`side_policy` applies depends on that scope (`match_wide`
     /// or `per_side`).
-    #[oai(path = "/matches/:match_id/sides/:side_id/open-join", method = "put")]
+    #[oai(
+        path = "/matches/:match_id/sides/:side_id/open-join",
+        method = "put",
+        operation_id = "set_side_open_join"
+    )]
     async fn set_side_open_join(
         &self,
         Data(dao): Data<&dao::Dao>,

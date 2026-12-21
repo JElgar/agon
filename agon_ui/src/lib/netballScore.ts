@@ -25,7 +25,7 @@ export type NetballScore = Extract<Score, { type: 'Netball' }>
  *  the schema widens the key to a bare string, so this is what every helper
  *  below that just needs the timestamps (not the rest of a `NetballScore`)
  *  accepts. */
-export type NetballPeriodTimes = Record<string, string>
+export type NetballPeriodTimes = NetballScore['period_times']
 
 /** Narrows a match's score to its netball variant, or `null` when there's
  *  none yet or it's for a different sport. */

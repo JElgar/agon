@@ -4,6 +4,15 @@
 
 See [mobile development](docs/mobile.md) for the SwiftUI and Jetpack Compose projects, shared Rust bindings, design tokens and UI tests.
 
+## Shared API client
+
+Integration tests, native bindings and the browser use the [shared Rust client](agon_client/README.md).
+It runs on Progenitor for native builds and [Fetch](agon_client/src/fetch.rs) in the browser.
+Install `protoc` for the schema export.
+Run `make generate-api-spec` before building the clients with Cargo and after
+changing the service contract. For web development, `make generate` also
+refreshes TypeScript types. Both outputs are ignored by Git. See [migration and release checks](docs/client-migration.md).
+
 ## Working on the Rust API
 
 Start in [the route registry](agon_service/src/api/mod.rs) to find the

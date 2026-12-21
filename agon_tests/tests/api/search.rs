@@ -1,7 +1,7 @@
 use crate::support::assertions::eventually;
 use crate::support::auth::config_for;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::ApiCall;
+use agon_client::models;
 use uuid::Uuid;
 
 // ---------------------------------------------------------------------------
@@ -16,14 +16,14 @@ async fn a_created_user_becomes_searchable() {
     let subject = Uuid::new_v4().to_string();
     let config = config_for(&subject);
     let unique = format!("Zephyrine{}", subject.replace('-', ""));
-    let user = users_post(
-        &config,
-        models::CreateUserInput {
+    let user = config
+        .api()
+        .create_user(&models::CreateUserInput {
             name: unique.clone(),
-        },
-    )
-    .await
-    .expect("create user");
+        })
+        .result()
+        .await
+        .expect("create user");
 
     // The worker indexes the user into OpenSearch off the DynamoDB stream —
     // eventually. Poll until the search finds them by their unique name.
@@ -32,7 +32,7 @@ async fn a_created_user_becomes_searchable() {
         let unique = &unique;
         let target = &user.profile.id;
         async move {
-            let results = users_search_get(config, unique).await.ok()?;
+            let results = config.api().search_users(unique).result().await.ok()?;
             results.into_iter().find(|u| &u.id == target)
         }
     })

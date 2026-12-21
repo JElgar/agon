@@ -85,7 +85,11 @@ impl JoinRequestsApi {
     /// otherwise `POST /matches/:match_id/join` seats the caller directly,
     /// same eligibility rules either way. An admin later approves or
     /// declines via `POST .../join-requests/:user_id/approve|decline`.
-    #[oai(path = "/matches/:match_id/join-requests", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/join-requests",
+        method = "post",
+        operation_id = "create_join_request"
+    )]
     async fn create_join_request(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -162,7 +166,11 @@ impl JoinRequestsApi {
     /// List a match's join requests, oldest-requested first.
     ///
     /// Match-admin only.
-    #[oai(path = "/matches/:match_id/join-requests", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/join-requests",
+        method = "get",
+        operation_id = "list_join_requests"
+    )]
     async fn list_join_requests(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -206,7 +214,8 @@ impl JoinRequestsApi {
     /// read, or the request is no longer pending.
     #[oai(
         path = "/matches/:match_id/join-requests/:user_id/approve",
-        method = "post"
+        method = "post",
+        operation_id = "approve_join_request"
     )]
     async fn approve_join_request(
         &self,
@@ -330,7 +339,8 @@ impl JoinRequestsApi {
     /// revoking a join link.
     #[oai(
         path = "/matches/:match_id/join-requests/:user_id/decline",
-        method = "post"
+        method = "post",
+        operation_id = "decline_join_request"
     )]
     async fn decline_join_request(
         &self,

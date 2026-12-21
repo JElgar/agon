@@ -239,7 +239,11 @@ impl TournamentJoiningApi {
     /// `individuals`; `requires_approval` makes players ask to join, and an
     /// admin approves each request (`POST
     /// /tournaments/:id/entries/:entrant_id/approve`).
-    #[oai(path = "/tournaments/:tournament_id/open-join", method = "put")]
+    #[oai(
+        path = "/tournaments/:tournament_id/open-join",
+        method = "put",
+        operation_id = "set_tournament_open_join"
+    )]
     async fn set_tournament_open_join(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -284,7 +288,11 @@ impl TournamentJoiningApi {
     ///
     /// Admin only. Idempotent. Entries already in stay; only new self-joins
     /// stop. Join links keep working until revoked.
-    #[oai(path = "/tournaments/:tournament_id/open-join", method = "delete")]
+    #[oai(
+        path = "/tournaments/:tournament_id/open-join",
+        method = "delete",
+        operation_id = "clear_tournament_open_join"
+    )]
     async fn clear_tournament_open_join(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -320,7 +328,11 @@ impl TournamentJoiningApi {
     /// Admin only, players tournaments only. A many-use link: anyone who
     /// opens it can join while the tournament is open, up to `max_teams`.
     /// Returns the existing active link if there is one.
-    #[oai(path = "/tournaments/:tournament_id/join-links", method = "post")]
+    #[oai(
+        path = "/tournaments/:tournament_id/join-links",
+        method = "post",
+        operation_id = "create_tournament_join_link"
+    )]
     async fn create_tournament_join_link(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -377,7 +389,11 @@ impl TournamentJoiningApi {
     }
 
     /// List a tournament's join links, newest first. Admin only.
-    #[oai(path = "/tournaments/:tournament_id/join-links", method = "get")]
+    #[oai(
+        path = "/tournaments/:tournament_id/join-links",
+        method = "get",
+        operation_id = "list_tournament_join_links"
+    )]
     async fn list_tournament_join_links(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -415,7 +431,8 @@ impl TournamentJoiningApi {
     /// Revoke a tournament join link. Players who joined through it stay in.
     #[oai(
         path = "/tournaments/:tournament_id/join-links/:join_link_id",
-        method = "delete"
+        method = "delete",
+        operation_id = "revoke_tournament_join_link"
     )]
     async fn revoke_tournament_join_link(
         &self,
@@ -464,7 +481,11 @@ impl TournamentJoiningApi {
     ///
     /// Public and unauthenticated, like `GET /join-links/by-token/:token`: a
     /// link has to be previewable before the holder has signed in.
-    #[oai(path = "/tournament-join-links/by-token/:token", method = "get")]
+    #[oai(
+        path = "/tournament-join-links/by-token/:token",
+        method = "get",
+        operation_id = "get_tournament_join_link_preview"
+    )]
     async fn get_tournament_join_link_preview(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -518,7 +539,11 @@ impl TournamentJoiningApi {
     /// its rules, and if it requires approval they get a `"requested"`
     /// entry for an admin to approve. Only while the tournament is open:
     /// once it starts, only an admin can add players.
-    #[oai(path = "/tournaments/:tournament_id/join", method = "post")]
+    #[oai(
+        path = "/tournaments/:tournament_id/join",
+        method = "post",
+        operation_id = "join_tournament"
+    )]
     async fn join_tournament(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -619,7 +644,11 @@ impl TournamentJoiningApi {
 
     /// Leave a tournament, or withdraw a request to join. Only while it's
     /// open: once started, an admin has to take the player out.
-    #[oai(path = "/tournaments/:tournament_id/leave", method = "post")]
+    #[oai(
+        path = "/tournaments/:tournament_id/leave",
+        method = "post",
+        operation_id = "leave_tournament"
+    )]
     async fn leave_tournament(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -665,7 +694,8 @@ impl TournamentJoiningApi {
     /// /tournaments/:id/entries/:entrant_id`).
     #[oai(
         path = "/tournaments/:tournament_id/entries/:entrant_id/approve",
-        method = "post"
+        method = "post",
+        operation_id = "approve_tournament_entry"
     )]
     async fn approve_tournament_entry(
         &self,

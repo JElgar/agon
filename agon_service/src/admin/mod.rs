@@ -190,7 +190,11 @@ impl AdminApi {
     /// Reads the `users`/`matches` OpenSearch indices: an exact document
     /// count via OpenSearch's own `_count` endpoint. `GET /admin/users` and
     /// `GET /admin/matches` below read the same indices too.
-    #[oai(path = "/admin/stats", method = "get")]
+    #[oai(
+        path = "/admin/stats",
+        method = "get",
+        operation_id = "admin_get_stats"
+    )]
     async fn get_stats(
         &self,
         Data(stats): Data<&crate::team_stats::StatsStore>,
@@ -217,7 +221,11 @@ impl AdminApi {
     /// browses everyone, newest first; `sport`/`status` are exact filters
     /// and `from`/`to` bound `starts_at`. Links out to the match's own page
     /// rather than offering a separate admin detail view.
-    #[oai(path = "/admin/matches", method = "get")]
+    #[oai(
+        path = "/admin/matches",
+        method = "get",
+        operation_id = "admin_list_matches"
+    )]
     async fn list_matches(
         &self,
         Data(stats): Data<&crate::team_stats::StatsStore>,
@@ -275,7 +283,11 @@ impl AdminApi {
     /// an empty `q` browses everyone, newest first.
     /// Series/teams get their own `/admin/...` list endpoints as those
     /// resources are added to the panel.
-    #[oai(path = "/admin/users", method = "get")]
+    #[oai(
+        path = "/admin/users",
+        method = "get",
+        operation_id = "admin_list_users"
+    )]
     async fn list_users(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -323,7 +335,11 @@ impl AdminApi {
     }
 
     /// Admin panel: fetch one user's full account detail by id.
-    #[oai(path = "/admin/users/:user_id", method = "get")]
+    #[oai(
+        path = "/admin/users/:user_id",
+        method = "get",
+        operation_id = "admin_get_user"
+    )]
     async fn get_user(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -342,7 +358,11 @@ impl AdminApi {
     /// (matches, teams, follows) to remove safely without a dedicated
     /// cleanup pass, tracked as follow-up work rather than done half-right
     /// here.
-    #[oai(path = "/admin/users/:user_id", method = "patch")]
+    #[oai(
+        path = "/admin/users/:user_id",
+        method = "patch",
+        operation_id = "admin_update_user"
+    )]
     async fn update_user(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -391,7 +411,11 @@ impl AdminApi {
     /// `opensearch-backfill` workflow id, so the run survives this process
     /// restarting. Refused with 409 while an earlier run is still going;
     /// poll `GET` on the same path for progress.
-    #[oai(path = "/admin/opensearch/backfill", method = "post")]
+    #[oai(
+        path = "/admin/opensearch/backfill",
+        method = "post",
+        operation_id = "admin_start_opensearch_backfill"
+    )]
     async fn start_opensearch_backfill(
         &self,
         Data(temporal): Data<&Option<BackfillClient>>,
@@ -424,7 +448,11 @@ impl AdminApi {
     /// Admin panel: the OpenSearch backfill's current (or most recent) run.
     /// `status: "idle"` means a backfill has never been triggered via this
     /// endpoint.
-    #[oai(path = "/admin/opensearch/backfill", method = "get")]
+    #[oai(
+        path = "/admin/opensearch/backfill",
+        method = "get",
+        operation_id = "admin_get_opensearch_backfill"
+    )]
     async fn get_opensearch_backfill(
         &self,
         Data(temporal): Data<&Option<BackfillClient>>,

@@ -10,7 +10,7 @@ type Score = components['schemas']['Score']
  *  — the schema widens the key to a bare string, so this is what every
  *  helper below that just needs the timestamps (not the rest of a
  *  `FootballScore`) accepts. Same role as netball's `NetballPeriodTimes`. */
-export type FootballPeriodTimes = Record<string, string>
+export type FootballPeriodTimes = FootballScore['period_times']
 type MatchPlayer = components['schemas']['MatchPlayer']
 type FeedMatch = components['schemas']['FeedMatch']
 type SearchMatch = components['schemas']['SearchMatch']

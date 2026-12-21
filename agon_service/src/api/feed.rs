@@ -32,7 +32,7 @@ pub(super) struct FeedApi;
 
 #[OpenApi]
 impl FeedApi {
-    #[oai(path = "/feed", method = "get")]
+    #[oai(path = "/feed", method = "get", operation_id = "get_user_feed")]
     async fn get_user_feed(
         &self,
         Data(dao): Data<&dao::Dao>,

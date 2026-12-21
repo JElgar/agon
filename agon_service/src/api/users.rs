@@ -92,7 +92,7 @@ pub(super) struct UsersApi;
 
 #[OpenApi]
 impl UsersApi {
-    #[oai(path = "/users/me", method = "get")]
+    #[oai(path = "/users/me", method = "get", operation_id = "get_current_user")]
     async fn get_current_user(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -140,7 +140,11 @@ impl UsersApi {
         })))
     }
 
-    #[oai(path = "/users/me", method = "patch")]
+    #[oai(
+        path = "/users/me",
+        method = "patch",
+        operation_id = "update_current_user"
+    )]
     async fn update_current_user(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -195,7 +199,7 @@ impl UsersApi {
         })))
     }
 
-    #[oai(path = "/users/:user_id", method = "get")]
+    #[oai(path = "/users/:user_id", method = "get", operation_id = "get_user")]
     async fn get_user(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -251,7 +255,11 @@ impl UsersApi {
     /// `RepairRatings` replay walks forwards too, and a client wanting the
     /// recent end can reverse a page it already holds. `from` exists for that
     /// replay and isn't a client concern.
-    #[oai(path = "/users/:user_id/ratings/:ladder/history", method = "get")]
+    #[oai(
+        path = "/users/:user_id/ratings/:ladder/history",
+        method = "get",
+        operation_id = "get_rating_history"
+    )]
     async fn get_rating_history(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -309,7 +317,7 @@ impl UsersApi {
         })))
     }
 
-    #[oai(path = "/users", method = "post")]
+    #[oai(path = "/users", method = "post", operation_id = "create_user")]
     async fn create_user(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -373,7 +381,7 @@ impl UsersApi {
         })))
     }
 
-    #[oai(path = "/users/search", method = "get")]
+    #[oai(path = "/users/search", method = "get", operation_id = "search_users")]
     async fn search_users(
         &self,
         Data(dao): Data<&dao::Dao>,

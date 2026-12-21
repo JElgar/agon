@@ -1,5 +1,4 @@
 /target
 .env*
 !.env.example
-openapi_client/
 schema.json

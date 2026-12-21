@@ -1,3 +1,4 @@
+import { registerDevice } from '@/lib/api-client'
 import { deleteToken, getMessaging, getToken, isSupported, type Messaging } from 'firebase/messaging'
 import { firebaseConfig, getFirebaseApp, isFirebaseConfigured, vapidKey } from '@/lib/firebase'
 import { auth } from '@/lib/auth'
@@ -39,6 +40,7 @@ export async function detachPush(account: string, accessToken: string) {
 }
 
 // Use the outgoing account even if another tab has switched identities.
+// This unload-time request needs browser keepalive, unavailable in reqwest.
 async function unregisterForSession(token: string, accessToken: string) {
   const response = await fetch('/api/devices/unregister', {
     method: 'POST',
@@ -84,11 +86,7 @@ export async function attachPush(account: string, attempt: number) {
   // even when the server commits but the response is lost.
   localStorage.setItem(TOKEN_KEY, token)
   localStorage.setItem(ENABLED_KEY, account)
-  const response = await fetch('/api/devices', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.access_token },
-    body: JSON.stringify({ push_token: token, platform: 'web' }),
-  })
+  const response = await registerDevice({ push_token: token, platform: 'web' }, session.access_token)
   if (!response.ok) throw new Error('Failed to register this device for push notifications')
   if (attempt !== generation) {
     await unregisterForSession(token, session.access_token)

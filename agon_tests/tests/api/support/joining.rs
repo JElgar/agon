@@ -1,15 +1,15 @@
 use crate::support::matches::iso_offset_hours;
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::ApiCall;
+use agon_client::Client;
+use agon_client::models;
 
 /// A two-sided match the creator plays in (side "a"), with room on side "b"
 /// for others to self-serve join — no invitees. `allow_unassigned`/the
 /// per-side caps are the knobs each test in this section varies.
 pub(crate) fn joinable_match_input(
     allow_unassigned: Option<bool>,
-    side_a_max: Option<i32>,
-    side_b_max: Option<i32>,
+    side_a_max: Option<u32>,
+    side_b_max: Option<u32>,
 ) -> models::CreateMatchInput {
     models::CreateMatchInput {
         tournament_id: None,
@@ -55,7 +55,7 @@ pub(crate) fn joinable_match_input(
 pub(crate) fn any_side_scope() -> models::JoinLinkScope {
     models::JoinLinkScope {
         side_ids: None,
-        allow_unassigned: Some(true),
+        allow_unassigned: true,
     }
 }
 
@@ -64,7 +64,7 @@ pub(crate) fn any_side_scope() -> models::JoinLinkScope {
 pub(crate) fn sides_scope(side_ids: Vec<String>) -> models::JoinLinkScope {
     models::JoinLinkScope {
         side_ids: Some(side_ids),
-        allow_unassigned: Some(false),
+        allow_unassigned: false,
     }
 }
 
@@ -81,14 +81,14 @@ pub(crate) fn other_side_id(match_: &models::Match, known_side_id: &str) -> Stri
 }
 
 /// The id of `config`'s own invitation to `match_id`, found in their inbox.
-async fn match_invitation_id(config: &Configuration, match_id: &str) -> String {
-    users_me_invitations_get(config, None, None, None)
+async fn match_invitation_id(config: &Client, match_id: &str) -> String {
+    config.api().list_my_invitations(None, None, None).result()
         .await
         .expect("inbox")
         .items
         .into_iter()
         .find(|i| {
-            matches!(&*i.context, models::InvitationContext::Match(ctx) if ctx.match_id == match_id)
+            matches!(&i.context, models::InvitationContext::MatchContext(ctx) if ctx.match_id == match_id)
         })
         .expect("match invitation in inbox")
         .invitation
@@ -97,17 +97,19 @@ async fn match_invitation_id(config: &Configuration, match_id: &str) -> String {
 
 /// Accept `config`'s own invitation to `match_id` by id.
 pub(crate) async fn accept_invitation(
-    config: &Configuration,
+    config: &Client,
     match_id: &str,
-) -> Result<models::Invitation, openapi::apis::Error<InvitationsInvitationIdRespondPostError>> {
+) -> Result<models::Invitation, agon_client::Error> {
     let invitation_id = match_invitation_id(config, match_id).await;
-    invitations_invitation_id_respond_post(
-        config,
-        &invitation_id,
-        models::RespondToInvitationInput {
-            response: models::InvitationResponse::Accepted,
-            side_id: None,
-        },
-    )
-    .await
+    config
+        .api()
+        .respond_to_invitation(
+            &invitation_id,
+            &models::RespondToInvitationInput {
+                response: models::InvitationResponse::Accepted,
+                side_id: None,
+            },
+        )
+        .result()
+        .await
 }

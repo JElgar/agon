@@ -26,8 +26,9 @@ export function useMatchScore(
     queryKey: matchScoreQueryKey(matchId),
     enabled: !!matchId && (options?.enabled ?? true),
     refetchInterval: options?.refetchInterval,
-    queryFn: async (): Promise<Score | null> => {
+    queryFn: async ({ signal }): Promise<Score | null> => {
       const { data, response } = await fetchClient.GET('/matches/{match_id}/score', {
+        signal,
         params: { path: { match_id: matchId! } },
       })
       if (response.status === 404) return null

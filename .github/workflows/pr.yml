@@ -18,13 +18,12 @@ jobs:
   build-ui:
     needs: changes
     if: needs.changes.outputs.ui == 'true'
-    uses: JElgar/agon/.github/workflows/build-ui.yml@main
-    secrets: inherit
+    uses: ./.github/workflows/build-ui.yml
 
   build-garmin:
     needs: changes
     if: needs.changes.outputs.garmin == 'true'
-    # Same-repo relative path (not `@main`, unlike build-service/build-ui
+    # Same-repo relative path (not `@main`, unlike build-service
     # above): the garmin filter also fires on edits to build-garmin.yml
     # itself, and those only get tested here if the PR's own version of the
     # file is what runs.
@@ -46,10 +45,7 @@ jobs:
     if: needs.changes.outputs.ios == 'true'
     uses: ./.github/workflows/build-ios.yml
 
-  # The integration tests only run after deploy (against staging), so a
-  # compile error or drift from the generated openapi_client would otherwise
-  # surface only after merge. The setup action regenerates the client from the
-  # current schema; this just checks the tests build against it.
+  # Check the client contract and compile the staging tests on the PR.
   compile-tests:
     needs: changes
     if: needs.changes.outputs.tests == 'true'

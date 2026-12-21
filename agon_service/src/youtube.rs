@@ -607,7 +607,11 @@ impl YoutubeApi {
     /// auth beyond being a logged-in Agon user — the uid isn't embedded in
     /// this URL at all; `POST /youtube/connect` resolves it fresh from the
     /// caller's own bearer token.
-    #[oai(path = "/youtube/connect-url", method = "get")]
+    #[oai(
+        path = "/youtube/connect-url",
+        method = "get",
+        operation_id = "youtube_connect_url"
+    )]
     async fn youtube_connect_url(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -629,7 +633,11 @@ impl YoutubeApi {
     /// and store the (encrypted) refresh token against the caller.
     /// Reconnecting (e.g. a different Google account) overwrites the
     /// previous connection.
-    #[oai(path = "/youtube/connect", method = "post")]
+    #[oai(
+        path = "/youtube/connect",
+        method = "post",
+        operation_id = "youtube_connect"
+    )]
     async fn youtube_connect(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -725,7 +733,11 @@ impl YoutubeApi {
 
     /// Whether the caller has a YouTube connection, and which channel —
     /// for the settings page's "Connected as {channel}" UI.
-    #[oai(path = "/youtube/connection", method = "get")]
+    #[oai(
+        path = "/youtube/connection",
+        method = "get",
+        operation_id = "youtube_connection"
+    )]
     async fn youtube_connection(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -749,7 +761,8 @@ impl YoutubeApi {
     /// Match admins only; the caller must have connected YouTube.
     #[oai(
         path = "/matches/:match_id/videos/youtube/upload-session",
-        method = "post"
+        method = "post",
+        operation_id = "create_video_upload_session"
     )]
     async fn create_video_upload_session(
         &self,
@@ -808,7 +821,11 @@ impl YoutubeApi {
 
     /// Adds a video to the match. A YouTube video must be on the caller's
     /// connected channel. Adding one that's already on the match returns it.
-    #[oai(path = "/matches/:match_id/videos", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/videos",
+        method = "post",
+        operation_id = "register_match_video"
+    )]
     async fn register_match_video(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -865,7 +882,11 @@ impl YoutubeApi {
 
     /// The match's videos, oldest first. Any still processing on YouTube are
     /// checked with YouTube and returned in their latest state.
-    #[oai(path = "/matches/:match_id/videos", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/videos",
+        method = "get",
+        operation_id = "list_match_videos"
+    )]
     async fn list_match_videos(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -889,7 +910,11 @@ impl YoutubeApi {
 
     /// Removes a video from the match. It stays wherever it is hosted (a
     /// YouTube video stays on the owner's channel). Match admins only.
-    #[oai(path = "/matches/:match_id/videos/:video_id", method = "delete")]
+    #[oai(
+        path = "/matches/:match_id/videos/:video_id",
+        method = "delete",
+        operation_id = "delete_match_video"
+    )]
     async fn delete_match_video(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -906,7 +931,11 @@ impl YoutubeApi {
     /// Disconnect YouTube. Doesn't revoke the grant on Google's side (the
     /// user can do that from their Google account) — just stops Agon from
     /// being able to use it.
-    #[oai(path = "/youtube/connection", method = "delete")]
+    #[oai(
+        path = "/youtube/connection",
+        method = "delete",
+        operation_id = "youtube_disconnect"
+    )]
     async fn youtube_disconnect(
         &self,
         Data(dao): Data<&dao::Dao>,

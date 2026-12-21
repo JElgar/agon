@@ -8,7 +8,7 @@ runs:
     # agon_worker depends on the Temporal SDK unconditionally; its transitive
     # deps (temporalio-protos / prost-build) compile protobuf at build time and
     # need `protoc`. Installed here so every job that compiles the workspace
-    # (lint's clippy, build's cargo build, and `make generate-schema` below) has
+    # (lint's clippy, build's cargo build, and `make generate-api-spec` below) has
     # it available.
     - run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
       shell: bash
@@ -17,11 +17,8 @@ runs:
       with:
         shared-key: "rust-cache"
 
-    - run: npm install @openapitools/openapi-generator-cli -g
-      shell: bash
-
     - run: cp .env.example .env
       shell: bash
 
-    - run: make generate-schema
+    - run: make generate-api-spec
       shell: bash

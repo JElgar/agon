@@ -5,9 +5,9 @@ use crate::support::matches::{
     create_match_input, external_invite_token, grant_side_admin, invite_users, iso_offset_hours,
     simple_score,
 };
-use openapi::apis::configuration::Configuration;
-use openapi::apis::default_api::*;
-use openapi::models;
+use agon_client::ApiCall;
+use agon_client::Client;
+use agon_client::models;
 
 /// A scheduled (tomorrow) tennis match: the creator plays on side "a", with
 /// `opponent_id` invited onto side "b", ranked or friendly as asked. The
@@ -30,13 +30,19 @@ async fn a_match_is_friendly_unless_created_ranked() {
     let (config, _user) = new_user().await;
     let (_opponent_config, opponent) = new_user().await;
 
-    let created = matches_post(&config, ranked_match_input(&opponent.profile.id, None))
+    let created = config
+        .api()
+        .create_match(&ranked_match_input(&opponent.profile.id, None))
+        .result()
         .await
         .expect("create match");
     assert!(!created.ranked, "omitting `ranked` must mean friendly");
     assert_eq!(created.rating_ladder, None);
 
-    let fetched = matches_match_id_get(&config, &created.id)
+    let fetched = config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("re-read the match");
     assert!(!fetched.ranked);
@@ -50,16 +56,19 @@ async fn a_match_created_ranked_shows_its_rating_ladder() {
     let (config, _user) = new_user().await;
     let (_opponent_config, opponent) = new_user().await;
 
-    let created = matches_post(
-        &config,
-        ranked_match_input(&opponent.profile.id, Some(true)),
-    )
-    .await
-    .expect("create ranked match");
+    let created = config
+        .api()
+        .create_match(&ranked_match_input(&opponent.profile.id, Some(true)))
+        .result()
+        .await
+        .expect("create ranked match");
     assert!(created.ranked);
     assert_eq!(created.rating_ladder.as_deref(), Some("tennis"));
 
-    let fetched = matches_match_id_get(&config, &created.id)
+    let fetched = config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("re-read the match");
     assert!(fetched.ranked);
@@ -87,63 +96,81 @@ async fn invitations_and_join_links_show_whether_the_match_is_ranked() {
             name: "Guest".to_string(),
         }],
     });
-    let created = matches_post(&config, input).await.expect("create match");
+    let created = config
+        .api()
+        .create_match(&input)
+        .result()
+        .await
+        .expect("create match");
     let invite_token = external_invite_token(&created);
-    let link = matches_match_id_join_links_post(
-        &config,
-        &created.id,
-        models::CreateJoinLinkInput {
-            scope: Box::new(any_side_scope()),
-        },
-    )
-    .await
-    .expect("create join link");
+    let link = config
+        .api()
+        .create_join_link(
+            &created.id,
+            &models::CreateJoinLinkInput {
+                scope: any_side_scope(),
+            },
+        )
+        .result()
+        .await
+        .expect("create join link");
 
     // Both previews are public: no bearer token.
-    let public = Configuration {
-        base_path: std::env::var("AGON_SERVICE_URL").expect("AGON_SERVICE_URL must be set"),
-        ..Default::default()
-    };
-    let preview = join_links_by_token_token_get(&public, &link.token)
+    let public = Client::anonymous(&std::env::var("AGON_SERVICE_URL").unwrap()).unwrap();
+    let preview = public
+        .api()
+        .get_join_link_preview(&link.token)
+        .result()
         .await
         .expect("join link preview");
     assert!(!preview.ranked, "still a friendly when the link was made");
     assert_eq!(preview.rating_ladder, None);
 
-    matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            ranked: Some(true),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("switch to ranked with the invites already out");
+    config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                ranked: Some(true),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("switch to ranked with the invites already out");
 
-    let preview = join_links_by_token_token_get(&public, &link.token)
+    let preview = public
+        .api()
+        .get_join_link_preview(&link.token)
+        .result()
         .await
         .expect("join link preview");
     assert!(preview.ranked);
     assert_eq!(preview.rating_ladder.as_deref(), Some("tennis"));
 
-    let by_token = invitations_by_token_token_get(&public, &invite_token)
+    let by_token = public
+        .api()
+        .get_invitation_by_token(&invite_token)
+        .result()
         .await
         .expect("invitation preview by token");
-    let models::InvitationContext::Match(ctx) = &*by_token.context else {
+    let models::InvitationContext::MatchContext(ctx) = &by_token.context else {
         panic!("expected a match invitation");
     };
     assert!(ctx.ranked);
     assert_eq!(ctx.rating_ladder.as_deref(), Some("tennis"));
 
-    let inbox = users_me_invitations_get(&opponent_config, None, None, None)
+    let inbox = opponent_config
+        .api()
+        .list_my_invitations(None, None, None)
+        .result()
         .await
         .expect("inbox");
     let ctx = inbox
         .items
         .iter()
-        .find_map(|item| match &*item.context {
-            models::InvitationContext::Match(ctx) if ctx.match_id == created.id => Some(ctx),
+        .find_map(|item| match &item.context {
+            models::InvitationContext::MatchContext(ctx) if ctx.match_id == created.id => Some(ctx),
             _ => None,
         })
         .expect("the invitation in the invitee's inbox");
@@ -163,31 +190,39 @@ async fn a_sport_without_a_ladder_cannot_be_ranked() {
     let mut input = ranked_match_input(&opponent.profile.id, Some(true));
     input.match_type = models::MatchType::Other;
     assert_status_with_content(
-        matches_post(&config, input).await,
+        config.api().create_match(&input).result().await,
         reqwest::StatusCode::BAD_REQUEST,
         "no rating ladder",
     );
 
     let mut input = ranked_match_input(&opponent.profile.id, None);
     input.match_type = models::MatchType::Other;
-    let friendly = matches_post(&config, input)
+    let friendly = config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("a friendly `other` match is fine");
 
     assert_status_with_content(
-        matches_match_id_patch(
-            &config,
-            &friendly.id,
-            models::UpdateMatchInput {
-                ranked: Some(true),
-                ..Default::default()
-            },
-        )
-        .await,
+        config
+            .api()
+            .update_match(
+                &friendly.id,
+                &models::UpdateMatchInput {
+                    ranked: Some(true),
+                    ..Default::default()
+                },
+            )
+            .result()
+            .await,
         reqwest::StatusCode::BAD_REQUEST,
         "no rating ladder",
     );
-    let after = matches_match_id_get(&config, &friendly.id)
+    let after = config
+        .api()
+        .get_match(&friendly.id)
+        .result()
         .await
         .expect("re-read the match");
     assert!(
@@ -205,40 +240,50 @@ async fn a_match_can_be_switched_between_ranked_and_friendly_before_it_is_played
     let (config, _user) = new_user().await;
     let (_opponent_config, opponent) = new_user().await;
 
-    let created = matches_post(&config, ranked_match_input(&opponent.profile.id, None))
+    let created = config
+        .api()
+        .create_match(&ranked_match_input(&opponent.profile.id, None))
+        .result()
         .await
         .expect("create match");
 
-    let ranked = matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            ranked: Some(true),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("switch to ranked before it is played");
+    let ranked = config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                ranked: Some(true),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("switch to ranked before it is played");
     assert!(ranked.ranked);
     assert_eq!(ranked.rating_ladder.as_deref(), Some("tennis"));
     assert!(
-        matches_match_id_get(&config, &created.id)
+        config
+            .api()
+            .get_match(&created.id)
+            .result()
             .await
             .expect("re-read the match")
             .ranked,
         "the switch must be stored, not just echoed"
     );
 
-    let friendly = matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            ranked: Some(false),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("and back again");
+    let friendly = config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                ranked: Some(false),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("and back again");
     assert!(!friendly.ranked);
     assert_eq!(friendly.rating_ladder, None);
 }
@@ -253,41 +298,48 @@ async fn ranked_cannot_be_changed_once_a_score_has_been_submitted() {
     let (config, _user) = new_user().await;
     let (_opponent_config, opponent) = new_user().await;
 
-    let scheduled = matches_post(
-        &config,
-        ranked_match_input(&opponent.profile.id, Some(true)),
-    )
-    .await
-    .expect("create ranked match");
+    let scheduled = config
+        .api()
+        .create_match(&ranked_match_input(&opponent.profile.id, Some(true)))
+        .result()
+        .await
+        .expect("create ranked match");
     let side_a = scheduled.sides[0].id.clone();
     let side_b = scheduled.sides[1].id.clone();
-    matches_match_id_patch(
-        &config,
-        &scheduled.id,
-        models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 6, 3))),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("submit a score");
-
-    assert_status_with_content(
-        matches_match_id_patch(
-            &config,
+    config
+        .api()
+        .update_match(
             &scheduled.id,
-            models::UpdateMatchInput {
-                ranked: Some(false),
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 6, 3)),
+                winner_side_id: Some(side_a.clone()),
                 ..Default::default()
             },
         )
-        .await,
+        .result()
+        .await
+        .expect("submit a score");
+
+    assert_status_with_content(
+        config
+            .api()
+            .update_match(
+                &scheduled.id,
+                &models::UpdateMatchInput {
+                    ranked: Some(false),
+                    ..Default::default()
+                },
+            )
+            .result()
+            .await,
         reqwest::StatusCode::BAD_REQUEST,
         "a score has already been submitted",
     );
     assert!(
-        matches_match_id_get(&config, &scheduled.id)
+        config
+            .api()
+            .get_match(&scheduled.id)
+            .result()
             .await
             .expect("re-read the match")
             .ranked,
@@ -304,29 +356,31 @@ async fn ranked_stays_locked_after_a_submitted_score_is_disputed() {
     let (config, _user) = new_user().await;
     let (opponent_config, opponent) = new_user().await;
 
-    let scheduled = matches_post(
-        &config,
-        ranked_match_input(&opponent.profile.id, Some(true)),
-    )
-    .await
-    .expect("create ranked match");
+    let scheduled = config
+        .api()
+        .create_match(&ranked_match_input(&opponent.profile.id, Some(true)))
+        .result()
+        .await
+        .expect("create ranked match");
     accept_invitation(&opponent_config, &scheduled.id)
         .await
         .expect("the opponent accepts");
     let side_a = scheduled.sides[0].id.clone();
     let side_b = scheduled.sides[1].id.clone();
     grant_side_admin(&config, &scheduled.id, &side_b, &opponent.profile.id).await;
-    let scored = matches_match_id_patch(
-        &opponent_config,
-        &scheduled.id,
-        models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 6, 3))),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("submit a score");
+    let scored = opponent_config
+        .api()
+        .update_match(
+            &scheduled.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 6, 3)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("submit a score");
     let submission_id = scored
         .pending_score
         .as_ref()
@@ -334,17 +388,22 @@ async fn ranked_stays_locked_after_a_submitted_score_is_disputed() {
         .submission_id
         .clone();
 
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &config,
-        &scheduled.id,
-        &submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Dispute,
-        },
-    )
-    .await
-    .expect("the opponent disputes the score");
-    let disputed = matches_match_id_get(&config, &scheduled.id)
+    config
+        .api()
+        .respond_to_score_submission(
+            &scheduled.id,
+            &submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Dispute,
+            },
+        )
+        .result()
+        .await
+        .expect("the opponent disputes the score");
+    let disputed = config
+        .api()
+        .get_match(&scheduled.id)
+        .result()
         .await
         .expect("re-read the match");
     assert!(
@@ -353,20 +412,25 @@ async fn ranked_stays_locked_after_a_submitted_score_is_disputed() {
     );
 
     assert_status_with_content(
-        matches_match_id_patch(
-            &config,
-            &scheduled.id,
-            models::UpdateMatchInput {
-                ranked: Some(false),
-                ..Default::default()
-            },
-        )
-        .await,
+        config
+            .api()
+            .update_match(
+                &scheduled.id,
+                &models::UpdateMatchInput {
+                    ranked: Some(false),
+                    ..Default::default()
+                },
+            )
+            .result()
+            .await,
         reqwest::StatusCode::BAD_REQUEST,
         "no longer scheduled",
     );
     assert!(
-        matches_match_id_get(&config, &scheduled.id)
+        config
+            .api()
+            .get_match(&scheduled.id)
+            .result()
             .await
             .expect("re-read the match")
             .ranked
@@ -382,26 +446,34 @@ async fn ranked_cannot_be_changed_once_the_match_has_started() {
     let (config, _user) = new_user().await;
     let (_opponent_config, opponent) = new_user().await;
 
-    let scheduled = matches_post(&config, ranked_match_input(&opponent.profile.id, None))
+    let scheduled = config
+        .api()
+        .create_match(&ranked_match_input(&opponent.profile.id, None))
+        .result()
         .await
         .expect("create friendly match");
     let past = iso_offset_hours(-2);
 
     assert_status_with_content(
-        matches_match_id_patch(
-            &config,
-            &scheduled.id,
-            models::UpdateMatchInput {
-                starts_at: Some(past.clone()),
-                ranked: Some(true),
-                ..Default::default()
-            },
-        )
-        .await,
+        config
+            .api()
+            .update_match(
+                &scheduled.id,
+                &models::UpdateMatchInput {
+                    starts_at: Some(past.clone()),
+                    ranked: Some(true),
+                    ..Default::default()
+                },
+            )
+            .result()
+            .await,
         reqwest::StatusCode::BAD_REQUEST,
         "this request moves the start time into the past",
     );
-    let untouched = matches_match_id_get(&config, &scheduled.id)
+    let untouched = config
+        .api()
+        .get_match(&scheduled.id)
+        .result()
         .await
         .expect("re-read the match");
     assert!(!untouched.ranked);
@@ -410,31 +482,38 @@ async fn ranked_cannot_be_changed_once_the_match_has_started() {
         "the whole request is refused, the start time included"
     );
 
-    matches_match_id_patch(
-        &config,
-        &scheduled.id,
-        models::UpdateMatchInput {
-            starts_at: Some(past),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("move the start time back on its own");
-    assert_status_with_content(
-        matches_match_id_patch(
-            &config,
+    config
+        .api()
+        .update_match(
             &scheduled.id,
-            models::UpdateMatchInput {
-                ranked: Some(true),
+            &models::UpdateMatchInput {
+                starts_at: Some(past),
                 ..Default::default()
             },
         )
-        .await,
+        .result()
+        .await
+        .expect("move the start time back on its own");
+    assert_status_with_content(
+        config
+            .api()
+            .update_match(
+                &scheduled.id,
+                &models::UpdateMatchInput {
+                    ranked: Some(true),
+                    ..Default::default()
+                },
+            )
+            .result()
+            .await,
         reqwest::StatusCode::BAD_REQUEST,
         "the match has already started",
     );
     assert!(
-        !matches_match_id_get(&config, &scheduled.id)
+        !config
+            .api()
+            .get_match(&scheduled.id)
+            .result()
             .await
             .expect("re-read the match")
             .ranked
@@ -453,27 +532,29 @@ async fn ranked_cannot_be_flipped_by_the_same_request_that_submits_the_score() {
     let (config, _user) = new_user().await;
     let (_opponent_config, opponent) = new_user().await;
 
-    let scheduled = matches_post(
-        &config,
-        ranked_match_input(&opponent.profile.id, Some(true)),
-    )
-    .await
-    .expect("create ranked match");
+    let scheduled = config
+        .api()
+        .create_match(&ranked_match_input(&opponent.profile.id, Some(true)))
+        .result()
+        .await
+        .expect("create ranked match");
     let side_a = scheduled.sides[0].id.clone();
     let side_b = scheduled.sides[1].id.clone();
 
     assert_status_with_content(
-        matches_match_id_patch(
-            &config,
-            &scheduled.id,
-            models::UpdateMatchInput {
-                score: Some(Box::new(simple_score(&side_a, &side_b, 3, 6))),
-                winner_side_id: Some(side_b.clone()),
-                ranked: Some(false),
-                ..Default::default()
-            },
-        )
-        .await,
+        config
+            .api()
+            .update_match(
+                &scheduled.id,
+                &models::UpdateMatchInput {
+                    score: Some(simple_score(&side_a, &side_b, 3, 6)),
+                    winner_side_id: Some(side_b.clone()),
+                    ranked: Some(false),
+                    ..Default::default()
+                },
+            )
+            .result()
+            .await,
         reqwest::StatusCode::BAD_REQUEST,
         "this request submits a score",
     );
@@ -481,7 +562,10 @@ async fn ranked_cannot_be_flipped_by_the_same_request_that_submits_the_score() {
     // The whole request is refused, not half of it — validation runs before
     // any write, so the score didn't land either. A caller who got the score
     // in and only the flag refused would just need one more request.
-    let after = matches_match_id_get(&config, &scheduled.id)
+    let after = config
+        .api()
+        .get_match(&scheduled.id)
+        .result()
         .await
         .expect("re-read the match");
     assert!(after.ranked, "the flag must be untouched");
@@ -500,37 +584,41 @@ async fn re_sending_an_unchanged_ranked_flag_is_accepted_on_a_locked_match() {
     let (config, _user) = new_user().await;
     let (_opponent_config, opponent) = new_user().await;
 
-    let scheduled = matches_post(
-        &config,
-        ranked_match_input(&opponent.profile.id, Some(true)),
-    )
-    .await
-    .expect("create ranked match");
+    let scheduled = config
+        .api()
+        .create_match(&ranked_match_input(&opponent.profile.id, Some(true)))
+        .result()
+        .await
+        .expect("create ranked match");
     let side_a = scheduled.sides[0].id.clone();
     let side_b = scheduled.sides[1].id.clone();
-    matches_match_id_patch(
-        &config,
-        &scheduled.id,
-        models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 6, 3))),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("submit a score, locking the flag");
+    config
+        .api()
+        .update_match(
+            &scheduled.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 6, 3)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("submit a score, locking the flag");
 
-    let renamed = matches_match_id_patch(
-        &config,
-        &scheduled.id,
-        models::UpdateMatchInput {
-            name: Some("Renamed after the fact".to_string()),
-            ranked: Some(true),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("re-sending the unchanged flag is a no-op, not a rejection");
+    let renamed = config
+        .api()
+        .update_match(
+            &scheduled.id,
+            &models::UpdateMatchInput {
+                name: Some("Renamed after the fact".to_string()),
+                ranked: Some(true),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("re-sending the unchanged flag is a no-op, not a rejection");
     assert_eq!(renamed.name, "Renamed after the fact");
     assert!(renamed.ranked);
 }
@@ -548,19 +636,16 @@ async fn the_sport_of_a_ranked_match_cannot_be_changed() {
     let (config, _user) = new_user().await;
     let (_opponent_config, opponent) = new_user().await;
 
-    let created = matches_post(
-        &config,
-        ranked_match_input(&opponent.profile.id, Some(true)),
-    )
-    .await
-    .expect("create ranked match");
-    let client = reqwest::Client::new();
-    let token = config.bearer_access_token.clone().expect("a bearer token");
-    let url = format!("{}/matches/{}", config.base_path, created.id);
+    let created = config
+        .api()
+        .create_match(&ranked_match_input(&opponent.profile.id, Some(true)))
+        .result()
+        .await
+        .expect("create ranked match");
     let try_changing_sport_to = |sport: &'static str| {
-        client
-            .patch(&url)
-            .bearer_auth(&token)
+        config
+            .request(reqwest::Method::PATCH, &format!("/matches/{}", created.id))
+            .unwrap()
             .json(&serde_json::json!({ "match_type": sport }))
             .send()
     };
@@ -578,7 +663,10 @@ async fn the_sport_of_a_ranked_match_cannot_be_changed() {
         res.status()
     );
     assert_still_ranked_tennis(
-        &matches_match_id_get(&config, &created.id)
+        &config
+            .api()
+            .get_match(&created.id)
+            .result()
             .await
             .expect("re-read the match"),
     );
@@ -586,17 +674,19 @@ async fn the_sport_of_a_ranked_match_cannot_be_changed() {
     // Locked by a score: towards another laddered sport.
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
-    matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(Box::new(simple_score(&side_a, &side_b, 6, 3))),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("submit a score, locking the flag");
+    config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 6, 3)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("submit a score, locking the flag");
     let res = try_changing_sport_to("squash").await.expect("send PATCH");
     assert!(
         res.status().is_success() || res.status() == reqwest::StatusCode::BAD_REQUEST,
@@ -604,7 +694,10 @@ async fn the_sport_of_a_ranked_match_cannot_be_changed() {
         res.status()
     );
     assert_still_ranked_tennis(
-        &matches_match_id_get(&config, &created.id)
+        &config
+            .api()
+            .get_match(&created.id)
+            .result()
             .await
             .expect("re-read the match"),
     );

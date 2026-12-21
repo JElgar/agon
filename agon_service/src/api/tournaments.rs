@@ -121,7 +121,11 @@ impl TournamentsApi {
     /// (`POST /tournaments/:id/entries`), or players join themselves (`POST
     /// /tournaments/:id/join`) through a join link or the open-join policy.
     /// The match list is generated once an admin calls `start`.
-    #[oai(path = "/tournaments", method = "post")]
+    #[oai(
+        path = "/tournaments",
+        method = "post",
+        operation_id = "create_tournament"
+    )]
     async fn create_tournament(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -368,7 +372,11 @@ impl TournamentsApi {
 
     /// Fetch a tournament by id. Read-only, no authority check — same
     /// posture as `GET /match-series/:id`.
-    #[oai(path = "/tournaments/:tournament_id", method = "get")]
+    #[oai(
+        path = "/tournaments/:tournament_id",
+        method = "get",
+        operation_id = "get_tournament"
+    )]
     async fn get_tournament(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -405,7 +413,11 @@ impl TournamentsApi {
     /// confirmed match counts, win/draw/loss read straight off
     /// `MatchRecord::confirmed_score::winner_side_id` (no side is
     /// unaccounted for, since every tournament side is team-linked).
-    #[oai(path = "/tournaments/:tournament_id/standings", method = "get")]
+    #[oai(
+        path = "/tournaments/:tournament_id/standings",
+        method = "get",
+        operation_id = "get_tournament_standings"
+    )]
     async fn get_tournament_standings(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -579,7 +591,11 @@ impl TournamentsApi {
     /// of aggregated. Each match's full detail (roster, live scoring, …) is
     /// still at `GET /matches/{id}`; this is only what a bracket/fixtures
     /// list view needs. Read-only, no authority check.
-    #[oai(path = "/tournaments/:tournament_id/matches", method = "get")]
+    #[oai(
+        path = "/tournaments/:tournament_id/matches",
+        method = "get",
+        operation_id = "list_tournament_matches"
+    )]
     async fn list_tournament_matches(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -635,7 +651,11 @@ impl TournamentsApi {
 
     /// Change how many entries the tournament takes, or remove the cap with
     /// `null`. Organiser-only; can't go below the entries already in.
-    #[oai(path = "/tournaments/:tournament_id/max-entries", method = "put")]
+    #[oai(
+        path = "/tournaments/:tournament_id/max-entries",
+        method = "put",
+        operation_id = "set_tournament_max_entries"
+    )]
     async fn set_tournament_max_entries(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -689,7 +709,11 @@ impl TournamentsApi {
     /// Cancel a tournament (organiser-only). Doesn't touch any already-generated
     /// matches — same posture as cancelling a series' remaining occurrences
     /// without retracting the ones already created.
-    #[oai(path = "/tournaments/:tournament_id/cancel", method = "post")]
+    #[oai(
+        path = "/tournaments/:tournament_id/cancel",
+        method = "post",
+        operation_id = "cancel_tournament"
+    )]
     async fn cancel_tournament(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -734,7 +758,11 @@ impl TournamentsApi {
     /// End a rotating tournament (organiser-only): no more rounds can be
     /// added and the table is final. Fixture tournaments finish on their own
     /// when their last match does.
-    #[oai(path = "/tournaments/:tournament_id/end", method = "post")]
+    #[oai(
+        path = "/tournaments/:tournament_id/end",
+        method = "post",
+        operation_id = "end_tournament"
+    )]
     async fn end_tournament(
         &self,
         Data(dao): Data<&dao::Dao>,

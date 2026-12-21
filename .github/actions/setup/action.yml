@@ -17,11 +17,29 @@ runs:
       with:
         shared-key: "rust-cache"
 
-    - run: npm install @openapitools/openapi-generator-cli -g
+    # The npm wrapper downloads the generator from Maven Central on every
+    # fresh runner. Shared runner IPs can hit HTTP 429 before tests compile.
+    - uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/openapi-generator-cli.jar
+        key: openapi-generator-${{ hashFiles('openapitools.json') }}
+
+    - name: Fetch and verify OpenAPI Generator
       shell: bash
+      run: |
+        jar="$RUNNER_TEMP/openapi-generator-cli.jar"
+        version=$(jq -er '."generator-cli".version' openapitools.json)
+        # Update this checksum alongside the version in openapitools.json.
+        sha256=d06da46809b62fde9ca7a8ac9bd399bfba2651661b17e24caa530342d0681fe2
+        if [[ ! -f "$jar" ]]; then
+          artifact="org/openapitools/openapi-generator-cli/$version/openapi-generator-cli-$version.jar"
+          curl -fsSL --retry 2 --max-time 90 -o "$jar" "https://maven-central.storage-download.googleapis.com/maven2/$artifact" ||
+            curl -fsSL --retry 2 --max-time 90 -o "$jar" "https://repo.maven.apache.org/maven2/$artifact"
+        fi
+        echo "$sha256  $jar" | sha256sum --check
 
     - run: cp .env.example .env
       shell: bash
 
-    - run: make generate-schema
+    - run: make generate-schema OPENAPI_GENERATOR_CLI="java -jar $RUNNER_TEMP/openapi-generator-cli.jar"
       shell: bash

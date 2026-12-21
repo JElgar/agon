@@ -5,7 +5,7 @@ use crate::support::matches::{
     completed_match, create_match_input, external_invite_token, invite_externals, invite_users,
 };
 use crate::support::stats::{assert_matches_played_reaches, my_matches_played};
-use agon_client::api::*;
+use agon_client::ApiCall;
 use agon_client::models;
 
 #[tokio::test]
@@ -13,12 +13,18 @@ async fn match_invitation_appears_in_inbox_and_can_be_accepted() {
     let (owner_config, _owner) = new_user().await;
     let (invitee_config, invitee) = new_user().await;
 
-    let match_ = matches_post(&owner_config, create_match_input(&invitee.profile.id))
+    let match_ = owner_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
     // The invitee sees the invitation in their inbox.
-    let inbox = users_me_invitations_get(&invitee_config, None, None, None)
+    let inbox = invitee_config
+        .api()
+        .list_my_invitations(None, None, None)
+        .result()
         .await
         .expect("inbox");
     let detail = inbox
@@ -26,21 +32,23 @@ async fn match_invitation_appears_in_inbox_and_can_be_accepted() {
         .iter()
         .find(|i| {
             matches!(&i.context,
-            models::InvitationContext::Match(ctx) if ctx.match_id == match_.id)
+            models::InvitationContext::MatchContext(ctx) if ctx.match_id == match_.id)
         })
         .expect("match invitation in inbox");
 
     // The invitee accepts it.
-    let responded = invitations_invitation_id_respond_post(
-        &invitee_config,
-        &detail.invitation.id,
-        models::RespondToInvitationInput {
-            response: models::InvitationResponse::Accepted,
-            side_id: None,
-        },
-    )
-    .await
-    .expect("accept invitation");
+    let responded = invitee_config
+        .api()
+        .respond_to_invitation(
+            &detail.invitation.id,
+            &models::RespondToInvitationInput {
+                response: models::InvitationResponse::Accepted,
+                side_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("accept invitation");
     assert!(matches!(
         responded.status,
         models::InvitationStatus::Accepted
@@ -63,16 +71,22 @@ async fn accepting_a_normal_invite_updates_feed_and_stats() {
 
     // A completed match with the invitee invited (by user id) onto the losing
     // side "b". Until they accept, they didn't "play", so no stat is credited.
-    let created = matches_post(
-        &owner_config,
-        completed_match(vec![invite_users("b", &[&invitee.profile.id])]),
-    )
-    .await
-    .expect("create match");
+    let created = owner_config
+        .api()
+        .create_match(&completed_match(vec![invite_users(
+            "b",
+            &[&invitee.profile.id],
+        )]))
+        .result()
+        .await
+        .expect("create match");
     assert!(matches!(created.status, models::MatchStatus::Completed));
 
     // Find the invitation in the invitee's inbox and accept it.
-    let inbox = users_me_invitations_get(&invitee_config, None, None, None)
+    let inbox = invitee_config
+        .api()
+        .list_my_invitations(None, None, None)
+        .result()
         .await
         .expect("inbox");
     let detail = inbox
@@ -80,19 +94,21 @@ async fn accepting_a_normal_invite_updates_feed_and_stats() {
         .iter()
         .find(|i| {
             matches!(&i.context,
-            models::InvitationContext::Match(ctx) if ctx.match_id == created.id)
+            models::InvitationContext::MatchContext(ctx) if ctx.match_id == created.id)
         })
         .expect("match invitation in inbox");
-    let responded = invitations_invitation_id_respond_post(
-        &invitee_config,
-        &detail.invitation.id,
-        models::RespondToInvitationInput {
-            response: models::InvitationResponse::Accepted,
-            side_id: None,
-        },
-    )
-    .await
-    .expect("accept invitation");
+    let responded = invitee_config
+        .api()
+        .respond_to_invitation(
+            &detail.invitation.id,
+            &models::RespondToInvitationInput {
+                response: models::InvitationResponse::Accepted,
+                side_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("accept invitation");
     assert!(matches!(
         responded.status,
         models::InvitationStatus::Accepted
@@ -116,21 +132,26 @@ async fn accepting_a_normal_invite_updates_feed_and_stats() {
         .expect("pending score at create time")
         .submission_id
         .clone();
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &invitee_config,
-        &created.id,
-        &submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm score");
+    invitee_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm score");
 
     // ...and their stats now credit the confirmed match they played in (they
     // were on the losing side, so one played, zero wins, one loss).
     assert_matches_played_reaches(&invitee_config, models::MatchType::Tennis, 1, "invitee").await;
-    let stats = users_me_get(&invitee_config)
+    let stats = invitee_config
+        .api()
+        .get_current_user()
+        .result()
         .await
         .expect("get me")
         .profile
@@ -155,9 +176,9 @@ async fn an_unassigned_roster_player_gets_no_stat_contribution() {
     // Side "b" gets a real opponent (so there's someone to confirm the
     // score); a separate invite with no side_client_id puts a second user on
     // the roster without ever assigning them a side.
-    let created = matches_post(
-        &owner_config,
-        completed_match(vec![
+    let created = owner_config
+        .api()
+        .create_match(&completed_match(vec![
             invite_users("b", &[&opponent.profile.id]),
             models::CreateMatchInviteInput {
                 reserve_spot: None,
@@ -165,16 +186,19 @@ async fn an_unassigned_roster_player_gets_no_stat_contribution() {
                 invited_user_ids: vec![unassigned.profile.id.clone()],
                 invited_externals: vec![],
             },
-        ]),
-    )
-    .await
-    .expect("create match");
+        ]))
+        .result()
+        .await
+        .expect("create match");
 
     for (config, id) in [
         (&opponent_config, &opponent.profile.id),
         (&unassigned_config, &unassigned.profile.id),
     ] {
-        let inbox = users_me_invitations_get(config, None, None, None)
+        let inbox = config
+            .api()
+            .list_my_invitations(None, None, None)
+            .result()
             .await
             .expect("inbox");
         let detail = inbox
@@ -182,19 +206,21 @@ async fn an_unassigned_roster_player_gets_no_stat_contribution() {
             .iter()
             .find(|i| {
                 matches!(&i.context,
-                models::InvitationContext::Match(ctx) if ctx.match_id == created.id)
+                models::InvitationContext::MatchContext(ctx) if ctx.match_id == created.id)
             })
             .unwrap_or_else(|| panic!("match invitation in {id}'s inbox"));
-        invitations_invitation_id_respond_post(
-            config,
-            &detail.invitation.id,
-            models::RespondToInvitationInput {
-                response: models::InvitationResponse::Accepted,
-                side_id: None,
-            },
-        )
-        .await
-        .expect("accept invitation");
+        config
+            .api()
+            .respond_to_invitation(
+                &detail.invitation.id,
+                &models::RespondToInvitationInput {
+                    response: models::InvitationResponse::Accepted,
+                    side_id: None,
+                },
+            )
+            .result()
+            .await
+            .expect("accept invitation");
     }
 
     let submission_id = created
@@ -203,16 +229,18 @@ async fn an_unassigned_roster_player_gets_no_stat_contribution() {
         .expect("pending score at create time")
         .submission_id
         .clone();
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &opponent_config,
-        &created.id,
-        &submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm score");
+    opponent_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm score");
 
     assert_matches_played_reaches(&opponent_config, models::MatchType::Tennis, 1, "opponent").await;
     assert_eq!(
@@ -232,28 +260,31 @@ async fn accepting_a_link_invite_updates_feed_and_stats() {
 
     // A completed match with an EXTERNAL invitee (by name) on side "b". The
     // external player carries a minted invite token — the link credential.
-    let created = matches_post(
-        &owner_config,
-        completed_match(vec![invite_externals("b", &["Ringer Rita"])]),
-    )
-    .await
-    .expect("create match");
+    let created = owner_config
+        .api()
+        .create_match(&completed_match(vec![invite_externals(
+            "b",
+            &["Ringer Rita"],
+        )]))
+        .result()
+        .await
+        .expect("create match");
     let token = external_invite_token(&created);
 
     // A brand-new real account accepts the invitation by its token. This binds
     // the account onto the previously-userless invitation and links the roster
     // entry, writing their feed row synchronously.
     let (accepter_config, _accepter) = new_user().await;
-    let responded = invitations_respond_by_token_post(
-        &accepter_config,
-        models::RespondByTokenInput {
+    let responded = accepter_config
+        .api()
+        .respond_to_invitation_by_token(&models::RespondByTokenInput {
             invite_token: token,
             response: models::InvitationResponse::Accepted,
             side_id: None,
-        },
-    )
-    .await
-    .expect("accept by token");
+        })
+        .result()
+        .await
+        .expect("accept by token");
     assert!(matches!(
         responded.status,
         models::InvitationStatus::Accepted
@@ -276,16 +307,18 @@ async fn accepting_a_link_invite_updates_feed_and_stats() {
         .expect("pending score at create time")
         .submission_id
         .clone();
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &accepter_config,
-        &created.id,
-        &submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm score");
+    accepter_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm score");
     assert_matches_played_reaches(
         &accepter_config,
         models::MatchType::Tennis,
@@ -299,37 +332,48 @@ async fn accepting_a_link_invite_updates_feed_and_stats() {
 async fn invitation_can_be_fetched_and_declined() {
     let (owner_config, _owner) = new_user().await;
     let (invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&owner_config, create_match_input(&invitee.profile.id))
+    let match_ = owner_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let inbox = users_me_invitations_get(&invitee_config, None, None, None)
+    let inbox = invitee_config
+        .api()
+        .list_my_invitations(None, None, None)
+        .result()
         .await
         .expect("inbox");
     let detail = inbox
         .items
         .iter()
-        .find(|i| matches!(&i.context, models::InvitationContext::Match(ctx) if ctx.match_id == match_.id))
+        .find(|i| matches!(&i.context, models::InvitationContext::MatchContext(ctx) if ctx.match_id == match_.id))
         .expect("invitation in inbox");
     let invitation_id = detail.invitation.id.clone();
 
     // Fetchable by id.
-    let fetched = invitations_invitation_id_get(&invitee_config, &invitation_id)
+    let fetched = invitee_config
+        .api()
+        .get_invitation(&invitation_id)
+        .result()
         .await
         .expect("get invitation");
     assert_eq!(fetched.invitation.id, invitation_id);
 
     // Decline it.
-    let responded = invitations_invitation_id_respond_post(
-        &invitee_config,
-        &invitation_id,
-        models::RespondToInvitationInput {
-            response: models::InvitationResponse::Declined,
-            side_id: None,
-        },
-    )
-    .await
-    .expect("decline");
+    let responded = invitee_config
+        .api()
+        .respond_to_invitation(
+            &invitation_id,
+            &models::RespondToInvitationInput {
+                response: models::InvitationResponse::Declined,
+                side_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("decline");
     assert!(matches!(
         responded.status,
         models::InvitationStatus::Declined
@@ -340,32 +384,40 @@ async fn invitation_can_be_fetched_and_declined() {
 async fn inviter_can_revoke_an_invitation() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&owner_config, create_match_input(&invitee.profile.id))
+    let match_ = owner_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
     // Add a fresh invitation via the match-invitations endpoint so we own it.
-    let created = matches_match_id_invitations_post(
-        &owner_config,
-        &match_.id,
-        models::AddInvitationsInput {
-            reserve_spot: None,
-            invited_user_ids: vec![invitee.profile.id.clone()],
-            invited_external_names: vec![],
-            side_id: None,
-            role: None,
-        },
-    )
-    .await
-    .expect("add invitation");
+    let created = owner_config
+        .api()
+        .add_match_invitations(
+            &match_.id,
+            &models::AddInvitationsInput {
+                reserve_spot: None,
+                invited_user_ids: vec![invitee.profile.id.clone()],
+                invited_external_names: vec![],
+                side_id: None,
+                role: None,
+            },
+        )
+        .result()
+        .await
+        .expect("add invitation");
     let inv_id = created.first().expect("one invitation").id.clone();
 
-    invitations_invitation_id_delete(&owner_config, &inv_id)
+    owner_config
+        .api()
+        .revoke_invitation(&inv_id)
+        .result()
         .await
         .expect("revoke");
 
     // Now gone.
-    let response = invitations_invitation_id_get(&owner_config, &inv_id).await;
+    let response = owner_config.api().get_invitation(&inv_id).result().await;
     assert_not_found(response);
 }
 
@@ -376,29 +428,37 @@ async fn inviter_can_revoke_an_invitation() {
 async fn revoking_an_already_revoked_invitation_returns_not_found() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let match_ = matches_post(&owner_config, create_match_input(&invitee.profile.id))
+    let match_ = owner_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let created = matches_match_id_invitations_post(
-        &owner_config,
-        &match_.id,
-        models::AddInvitationsInput {
-            reserve_spot: None,
-            invited_user_ids: vec![invitee.profile.id.clone()],
-            invited_external_names: vec![],
-            side_id: None,
-            role: None,
-        },
-    )
-    .await
-    .expect("add invitation");
+    let created = owner_config
+        .api()
+        .add_match_invitations(
+            &match_.id,
+            &models::AddInvitationsInput {
+                reserve_spot: None,
+                invited_user_ids: vec![invitee.profile.id.clone()],
+                invited_external_names: vec![],
+                side_id: None,
+                role: None,
+            },
+        )
+        .result()
+        .await
+        .expect("add invitation");
     let inv_id = created.first().expect("one invitation").id.clone();
 
-    invitations_invitation_id_delete(&owner_config, &inv_id)
+    owner_config
+        .api()
+        .revoke_invitation(&inv_id)
+        .result()
         .await
         .expect("first revoke");
 
-    let response = invitations_invitation_id_delete(&owner_config, &inv_id).await;
+    let response = owner_config.api().revoke_invitation(&inv_id).result().await;
     assert_not_found(response);
 }

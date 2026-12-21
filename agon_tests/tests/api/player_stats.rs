@@ -5,8 +5,8 @@ use crate::support::matches::{
     simple_score,
 };
 use crate::support::stats::assert_matches_played_reaches;
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 use agon_client::models;
 
 // ---------------------------------------------------------------------------
@@ -36,7 +36,10 @@ async fn cricket_stats_track_batting_bowling_fielding_and_derived_rates() {
         &[&opponent.profile.id],
     );
     input.match_type = models::MatchType::Cricket;
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
     accept_match_invitation(&opponent_config, &created.id).await;
@@ -124,45 +127,53 @@ async fn cricket_stats_track_batting_bowling_fielding_and_derived_rates() {
     opponent_batting.dismissal = Some(caught_by_owner);
     innings2.batting = Some(vec![opponent_batting]);
 
-    let cricket_score = models::Score::Cricket(Box::new(models::CricketScore {
+    let cricket_score = models::Score::CricketScore(models::ScoreCricketScore {
+        type_: models::ScoreCricketScoreType::Cricket,
         innings: vec![innings1, innings2],
         recent_deliveries: None,
         next_ball_context: None,
         awaiting_next_innings: None,
         players: std::collections::HashMap::new(),
-    }));
+    });
 
     grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
-    let updated = matches_match_id_patch(
-        &opponent_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(cricket_score),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch cricket score");
+    let updated = opponent_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(cricket_score),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch cricket score");
     let submission_id = updated
         .pending_score
         .expect("pending score after patch")
         .submission_id;
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &owner_config,
-        &created.id,
-        &submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm cricket score");
+    owner_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm cricket score");
 
     // The worker commits the counters first, then writes each personal best
     // separately. Assert against the snapshot that contains both records.
     let cricket = eventually("owner's batting and bowling records", || async {
-        let stats = users_me_get(&owner_config)
+        let stats = owner_config
+            .api()
+            .get_current_user()
+            .result()
             .await
             .expect("get me")
             .profile
@@ -311,7 +322,10 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
         &[&opponent.profile.id],
     );
     input.match_type = models::MatchType::Football;
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
     accept_match_invitation(&teammate_config, &created.id).await;
@@ -369,7 +383,8 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
     own_goal.scorer_player_id = Some(opponent_pid.clone());
 
     let score_tally = std::collections::HashMap::from([(side_a.clone(), 4), (side_b.clone(), 0)]);
-    let mut football_score = models::FootballScore {
+    let mut football_score = models::ScoreFootballScore {
+        type_: models::ScoreFootballScoreType::Football,
         score: score_tally,
         goals: None,
         cards: None,
@@ -383,34 +398,41 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
     football_score.goals = Some(vec![goal1, goal2, goal3, own_goal]);
 
     grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
-    let updated = matches_match_id_patch(
-        &opponent_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(models::Score::Football(Box::new(football_score))),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch football score");
+    let updated = opponent_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(models::Score::FootballScore(football_score)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch football score");
     let submission_id = updated
         .pending_score
         .expect("pending score after patch")
         .submission_id;
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &owner_config,
-        &created.id,
-        &submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm football score");
+    owner_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm football score");
 
     let football = eventually("owner's goal and goal contribution records", || async {
-        let stats = users_me_get(&owner_config)
+        let stats = owner_config
+            .api()
+            .get_current_user()
+            .result()
             .await
             .expect("get me")
             .profile
@@ -433,7 +455,10 @@ async fn football_stats_track_goals_assists_and_best_goal_contributions() {
 
     assert_matches_played_reaches(&opponent_config, models::MatchType::Football, 1, "opponent")
         .await;
-    let opponent_profile = users_me_get(&opponent_config)
+    let opponent_profile = opponent_config
+        .api()
+        .get_current_user()
+        .result()
         .await
         .expect("get me")
         .profile;
@@ -460,7 +485,10 @@ async fn netball_stats_track_goals_scored() {
         &[&opponent.profile.id],
     );
     input.match_type = models::MatchType::Netball;
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
     accept_match_invitation(&teammate_config, &created.id).await;
@@ -485,7 +513,8 @@ async fn netball_stats_track_goals_scored() {
         g
     };
     let score_tally = std::collections::HashMap::from([(side_a.clone(), 4), (side_b.clone(), 1)]);
-    let mut netball_score = models::NetballScore {
+    let mut netball_score = models::ScoreNetballScore {
+        type_: models::ScoreNetballScoreType::Netball,
         score: score_tally,
         goals: None,
         fouls: None,
@@ -502,34 +531,41 @@ async fn netball_stats_track_goals_scored() {
     ]);
 
     grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
-    let updated = matches_match_id_patch(
-        &opponent_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(models::Score::Netball(Box::new(netball_score))),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch netball score");
+    let updated = opponent_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(models::Score::NetballScore(netball_score)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch netball score");
     let submission_id = updated
         .pending_score
         .expect("pending score after patch")
         .submission_id;
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &owner_config,
-        &created.id,
-        &submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm netball score");
+    owner_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm netball score");
 
     assert_matches_played_reaches(&owner_config, models::MatchType::Netball, 1, "owner").await;
-    let owner_netball = users_me_get(&owner_config)
+    let owner_netball = owner_config
+        .api()
+        .get_current_user()
+        .result()
         .await
         .expect("get me")
         .profile
@@ -544,7 +580,10 @@ async fn netball_stats_track_goals_scored() {
 
     assert_matches_played_reaches(&opponent_config, models::MatchType::Netball, 1, "opponent")
         .await;
-    let opponent_netball = users_me_get(&opponent_config)
+    let opponent_netball = opponent_config
+        .api()
+        .get_current_user()
+        .result()
         .await
         .expect("get me")
         .profile
@@ -562,47 +601,61 @@ async fn a_drawn_match_credits_draws_not_wins_or_losses() {
     let (owner_config, owner) = new_user().await;
     let (opponent_config, opponent) = new_user().await;
 
-    let created = matches_post(
-        &owner_config,
-        match_between("Drawn Match", &[&owner.profile.id], &[&opponent.profile.id]),
-    )
-    .await
-    .expect("create match");
+    let created = owner_config
+        .api()
+        .create_match(&match_between(
+            "Drawn Match",
+            &[&owner.profile.id],
+            &[&opponent.profile.id],
+        ))
+        .result()
+        .await
+        .expect("create match");
     accept_match_invitation(&opponent_config, &created.id).await;
 
     let side_a = side_id_for_user(&created, &owner.profile.id);
     let side_b = side_id_for_user(&created, &opponent.profile.id);
 
     grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
-    let updated = matches_match_id_patch(
-        &opponent_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(simple_score(&side_a, &side_b, 2, 2)),
-            winner_side_id: None,
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch drawn score");
+    let updated = opponent_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 2, 2)),
+                winner_side_id: None,
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch drawn score");
     let submission_id = updated
         .pending_score
         .expect("pending score after patch")
         .submission_id;
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &owner_config,
-        &created.id,
-        &submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm drawn score");
+    owner_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm drawn score");
 
     for (config, whose) in [(&owner_config, "owner"), (&opponent_config, "opponent")] {
         assert_matches_played_reaches(config, models::MatchType::Tennis, 1, whose).await;
-        let profile = users_me_get(config).await.expect("get me").profile;
+        let profile = config
+            .api()
+            .get_current_user()
+            .result()
+            .await
+            .expect("get me")
+            .profile;
         let tennis = profile.stats.tennis.expect("tennis stats");
         assert_eq!(tennis.matches_played, 1, "{whose}");
         assert_eq!(tennis.wins, 0, "{whose} drew, so no win");
@@ -620,7 +673,14 @@ async fn bowling_stats_after(
     eventually(
         &format!("best bowling from {best_match_id} after {played} matches"),
         || async {
-            let stats = users_me_get(config).await.expect("get me").profile.stats;
+            let stats = config
+                .api()
+                .get_current_user()
+                .result()
+                .await
+                .expect("get me")
+                .profile
+                .stats;
             stats.cricket.filter(|s| {
                 s.matches_played == played
                     && s.best_bowling
@@ -648,7 +708,10 @@ async fn play_cricket_bowling_match(
 
     let mut input = match_between("Cricket Match", &[bowler_id], &[&batter.profile.id]);
     input.match_type = models::MatchType::Cricket;
-    let created = matches_post(bowler_config, input)
+    let created = bowler_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
     accept_match_invitation(&batter_config, &created.id).await;
@@ -682,39 +745,44 @@ async fn play_cricket_bowling_match(
         no_balls: 0,
     }]);
 
-    let score = models::Score::Cricket(Box::new(models::CricketScore {
+    let score = models::Score::CricketScore(models::ScoreCricketScore {
+        type_: models::ScoreCricketScoreType::Cricket,
         innings: vec![innings],
         recent_deliveries: None,
         next_ball_context: None,
         awaiting_next_innings: None,
         players: std::collections::HashMap::new(),
-    }));
+    });
 
     grant_side_admin(bowler_config, &created.id, &side_b, &batter.profile.id).await;
-    let updated = matches_match_id_patch(
-        &batter_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(score),
-            winner_side_id: Some(side_a),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch cricket score");
+    let updated = batter_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(score),
+                winner_side_id: Some(side_a),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch cricket score");
     let submission_id = updated
         .pending_score
         .expect("pending score after patch")
         .submission_id;
-    matches_match_id_score_submissions_submission_id_respond_post(
-        bowler_config,
-        &created.id,
-        &submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm cricket score");
+    bowler_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm cricket score");
     created.id
 }

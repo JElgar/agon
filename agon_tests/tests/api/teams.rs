@@ -2,28 +2,31 @@ use crate::support::assertions::assert_not_found;
 use crate::support::auth::new_user;
 use crate::support::matches::match_between;
 use crate::support::teams::{all_team_members, member_ids, membership_id_for};
-use agon_client::api::*;
+use agon_client::ApiCall;
 use agon_client::models;
 
 #[tokio::test]
 async fn create_and_get_team() {
     let (config, _user) = new_user().await;
 
-    let team = teams_post(
-        &config,
-        models::CreateTeamInput {
+    let team = config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Surrey".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
+        })
+        .result()
+        .await
+        .expect("create team");
     assert_eq!(team.name, "Surrey");
 
-    let fetched = teams_team_id_get(&config, &team.id)
+    let fetched = config
+        .api()
+        .get_team(&team.id)
+        .result()
         .await
         .expect("get team");
     assert_eq!(fetched.id, team.id);
@@ -36,7 +39,10 @@ async fn create_and_get_team() {
     assert_eq!(fetched.follower_count, 1);
     // The creator is a member — members are listed separately (paginated),
     // not embedded on the team itself.
-    let members = teams_team_id_members_get(&config, &team.id, None, None)
+    let members = config
+        .api()
+        .list_team_members(&team.id, None, None)
+        .result()
         .await
         .expect("list members");
     assert!(!members.items.is_empty());
@@ -46,20 +52,23 @@ async fn create_and_get_team() {
 async fn team_appears_in_my_teams() {
     let (config, _user) = new_user().await;
 
-    let team = teams_post(
-        &config,
-        models::CreateTeamInput {
+    let team = config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "My Team".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
+        })
+        .result()
+        .await
+        .expect("create team");
 
-    let page = users_me_teams_get(&config, None, None)
+    let page = config
+        .api()
+        .list_my_teams(None, None)
+        .result()
         .await
         .expect("my teams");
     assert!(page.items.iter().any(|t| t.id == team.id));
@@ -70,34 +79,39 @@ async fn add_and_remove_team_member() {
     let (config, _owner) = new_user().await;
     let (_other_config, member) = new_user().await;
 
-    let team = teams_post(
-        &config,
-        models::CreateTeamInput {
+    let team = config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Roster Test".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
+        })
+        .result()
+        .await
+        .expect("create team");
 
-    teams_team_id_members_post(
-        &config,
-        &team.id,
-        models::AddTeamMembersInput {
-            user_ids: vec![member.profile.id.clone()],
-        },
-    )
-    .await
-    .expect("add member");
+    config
+        .api()
+        .add_team_members(
+            &team.id,
+            &models::AddTeamMembersInput {
+                user_ids: vec![member.profile.id.clone()],
+            },
+        )
+        .result()
+        .await
+        .expect("add member");
     let with_member = all_team_members(&config, &team.id).await;
     assert!(member_ids(&with_member).contains(&member.profile.id));
 
     // Find the membership id for the added user to remove them.
     let member_id = membership_id_for(&with_member, &member.profile.id).expect("membership id");
-    teams_team_id_members_member_id_delete(&config, &team.id, &member_id)
+    config
+        .api()
+        .remove_team_member(&team.id, &member_id)
+        .result()
         .await
         .expect("remove member");
     let after_remove = all_team_members(&config, &team.id).await;
@@ -115,27 +129,29 @@ async fn team_members_have_hydrated_names() {
     let (config, owner) = new_user().await;
     let (_member_config, member) = new_user().await;
 
-    let team = teams_post(
-        &config,
-        models::CreateTeamInput {
+    let team = config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Hydration FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
-    teams_team_id_members_post(
-        &config,
-        &team.id,
-        models::AddTeamMembersInput {
-            user_ids: vec![member.profile.id.clone()],
-        },
-    )
-    .await
-    .expect("add member");
+        })
+        .result()
+        .await
+        .expect("create team");
+    config
+        .api()
+        .add_team_members(
+            &team.id,
+            &models::AddTeamMembersInput {
+                user_ids: vec![member.profile.id.clone()],
+            },
+        )
+        .result()
+        .await
+        .expect("add member");
     let members = all_team_members(&config, &team.id).await;
 
     for (user_id, expected_name) in [
@@ -145,7 +161,7 @@ async fn team_members_have_hydrated_names() {
         let found = members
             .iter()
             .find_map(|m| match &m.member {
-                models::Member::User(u) if &u.user_id == user_id => Some(u),
+                models::Member::UserMember(u) if &u.user_id == user_id => Some(u),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("membership row for {user_id}"));
@@ -166,30 +182,35 @@ async fn list_team_members_paginates() {
     let (_a_config, member_a) = new_user().await;
     let (_b_config, member_b) = new_user().await;
 
-    let team = teams_post(
-        &config,
-        models::CreateTeamInput {
+    let team = config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Paginated FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
-    teams_team_id_members_post(
-        &config,
-        &team.id,
-        models::AddTeamMembersInput {
-            user_ids: vec![member_a.profile.id.clone(), member_b.profile.id.clone()],
-        },
-    )
-    .await
-    .expect("add members");
+        })
+        .result()
+        .await
+        .expect("create team");
+    config
+        .api()
+        .add_team_members(
+            &team.id,
+            &models::AddTeamMembersInput {
+                user_ids: vec![member_a.profile.id.clone(), member_b.profile.id.clone()],
+            },
+        )
+        .result()
+        .await
+        .expect("add members");
     // Creator + 2 added = 3 members total.
 
-    let first_page = teams_team_id_members_get(&config, &team.id, None, Some(2))
+    let first_page = config
+        .api()
+        .list_team_members(&team.id, None, Some(2))
+        .result()
         .await
         .expect("first page");
     assert_eq!(first_page.items.len(), 2);
@@ -197,7 +218,10 @@ async fn list_team_members_paginates() {
         .next_cursor
         .expect("a 3rd member remains, so there should be a next page");
 
-    let second_page = teams_team_id_members_get(&config, &team.id, Some(&cursor), Some(2))
+    let second_page = config
+        .api()
+        .list_team_members(&team.id, Some(&cursor), Some(2))
+        .result()
         .await
         .expect("second page");
     assert_eq!(second_page.items.len(), 1, "the remaining member");
@@ -218,7 +242,11 @@ async fn list_team_members_paginates() {
         );
     }
 
-    let missing = teams_team_id_members_get(&config, "no-such-team", None, None).await;
+    let missing = config
+        .api()
+        .list_team_members("no-such-team", None, None)
+        .result()
+        .await;
     assert_not_found(missing);
 }
 
@@ -230,36 +258,45 @@ async fn removing_an_already_removed_team_member_returns_not_found() {
     let (config, _owner) = new_user().await;
     let (_other_config, member) = new_user().await;
 
-    let team = teams_post(
-        &config,
-        models::CreateTeamInput {
+    let team = config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Roster Test".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
+        })
+        .result()
+        .await
+        .expect("create team");
 
-    teams_team_id_members_post(
-        &config,
-        &team.id,
-        models::AddTeamMembersInput {
-            user_ids: vec![member.profile.id.clone()],
-        },
-    )
-    .await
-    .expect("add member");
+    config
+        .api()
+        .add_team_members(
+            &team.id,
+            &models::AddTeamMembersInput {
+                user_ids: vec![member.profile.id.clone()],
+            },
+        )
+        .result()
+        .await
+        .expect("add member");
     let with_member = all_team_members(&config, &team.id).await;
     let member_id = membership_id_for(&with_member, &member.profile.id).expect("membership id");
 
-    teams_team_id_members_member_id_delete(&config, &team.id, &member_id)
+    config
+        .api()
+        .remove_team_member(&team.id, &member_id)
+        .result()
         .await
         .expect("first remove");
 
-    let response = teams_team_id_members_member_id_delete(&config, &team.id, &member_id).await;
+    let response = config
+        .api()
+        .remove_team_member(&team.id, &member_id)
+        .result()
+        .await;
     assert_not_found(response);
 }
 
@@ -274,18 +311,18 @@ async fn team_created_with_initial_invite_can_be_accepted() {
     let (owner_config, owner) = new_user().await;
     let (invitee_config, invitee) = new_user().await;
 
-    let team = teams_post(
-        &owner_config,
-        models::CreateTeamInput {
+    let team = owner_config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Founders FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![invitee.profile.id.clone()],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team with initial invite");
+        })
+        .result()
+        .await
+        .expect("create team with initial invite");
 
     // The invitee already has a roster slot, pending — members are listed
     // separately (paginated), not embedded on the team itself.
@@ -298,7 +335,10 @@ async fn team_created_with_initial_invite_can_be_accepted() {
     assert!(member_ids(&initial_members).contains(&owner.profile.id));
 
     // ...and a standalone invitation in their inbox.
-    let inbox = users_me_invitations_get(&invitee_config, None, None, None)
+    let inbox = invitee_config
+        .api()
+        .list_my_invitations(None, None, None)
+        .result()
         .await
         .expect("inbox");
     let detail = inbox
@@ -306,21 +346,23 @@ async fn team_created_with_initial_invite_can_be_accepted() {
         .iter()
         .find(|i| {
             matches!(&i.context,
-            models::InvitationContext::Team(ctx) if ctx.team_id == team.id)
+            models::InvitationContext::TeamContext(ctx) if ctx.team_id == team.id)
         })
         .expect("team invitation in inbox");
 
     // Accepting it succeeds (this used to 404 — no roster entry to link).
-    let responded = invitations_invitation_id_respond_post(
-        &invitee_config,
-        &detail.invitation.id,
-        models::RespondToInvitationInput {
-            response: models::InvitationResponse::Accepted,
-            side_id: None,
-        },
-    )
-    .await
-    .expect("accept team invitation");
+    let responded = invitee_config
+        .api()
+        .respond_to_invitation(
+            &detail.invitation.id,
+            &models::RespondToInvitationInput {
+                response: models::InvitationResponse::Accepted,
+                side_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("accept team invitation");
     assert!(matches!(
         responded.status,
         models::InvitationStatus::Accepted
@@ -333,12 +375,12 @@ async fn team_created_with_initial_invite_can_be_accepted() {
     let member = updated_members
         .iter()
         .find(|m| match &m.member {
-            models::Member::User(u) => u.id == membership_id,
-            models::Member::External(_) => false,
+            models::Member::UserMember(u) => u.id == membership_id,
+            models::Member::ExternalMember(_) => false,
         })
         .expect("invitee's membership row");
     match &member.member {
-        models::Member::User(u) => {
+        models::Member::UserMember(u) => {
             let invitation = u
                 .invitation
                 .as_ref()
@@ -348,7 +390,7 @@ async fn team_created_with_initial_invite_can_be_accepted() {
                 models::InvitationStatus::Accepted
             ));
         }
-        models::Member::External(_) => panic!("expected a linked user member"),
+        models::Member::ExternalMember(_) => panic!("expected a linked user member"),
     }
 }
 
@@ -362,24 +404,24 @@ async fn initial_invitees_land_with_the_requested_role() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let team = teams_post(
-        &owner_config,
-        models::CreateTeamInput {
+    let team = owner_config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Admins FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![invitee.profile.id.clone()],
             invited_external_names: vec!["Guest Coach".to_string()],
             invited_role: Some(models::AssignableTeamRole::Admin),
-        },
-    )
-    .await
-    .expect("create team with admin invites");
+        })
+        .result()
+        .await
+        .expect("create team with admin invites");
 
     let members = all_team_members(&owner_config, &team.id).await;
     let invitee_role = members
         .iter()
         .find_map(|m| match &m.member {
-            models::Member::User(u) if u.user_id == invitee.profile.id => Some(m.role),
+            models::Member::UserMember(u) if u.user_id == invitee.profile.id => Some(m.role),
             _ => None,
         })
         .expect("user invitee on roster");
@@ -387,7 +429,7 @@ async fn initial_invitees_land_with_the_requested_role() {
     let external_role = members
         .iter()
         .find_map(|m| match &m.member {
-            models::Member::External(e) if e.display_name == "Guest Coach" => Some(m.role),
+            models::Member::ExternalMember(e) if e.display_name == "Guest Coach" => Some(m.role),
             _ => None,
         })
         .expect("external invitee on roster");
@@ -402,38 +444,40 @@ async fn invitations_endpoint_honors_requested_role() {
     let (owner_config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let team = teams_post(
-        &owner_config,
-        models::CreateTeamInput {
+    let team = owner_config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Later Admins FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
+        })
+        .result()
+        .await
+        .expect("create team");
 
-    teams_team_id_invitations_post(
-        &owner_config,
-        &team.id,
-        models::AddInvitationsInput {
-            reserve_spot: None,
-            invited_user_ids: vec![invitee.profile.id.clone()],
-            invited_external_names: vec![],
-            side_id: None,
-            role: Some(models::AssignableTeamRole::Admin),
-        },
-    )
-    .await
-    .expect("invite as admin");
+    owner_config
+        .api()
+        .add_team_invitations(
+            &team.id,
+            &models::AddInvitationsInput {
+                reserve_spot: None,
+                invited_user_ids: vec![invitee.profile.id.clone()],
+                invited_external_names: vec![],
+                side_id: None,
+                role: Some(models::AssignableTeamRole::Admin),
+            },
+        )
+        .result()
+        .await
+        .expect("invite as admin");
 
     let members = all_team_members(&owner_config, &team.id).await;
     let role = members
         .iter()
         .find_map(|m| match &m.member {
-            models::Member::User(u) if u.user_id == invitee.profile.id => Some(m.role),
+            models::Member::UserMember(u) if u.user_id == invitee.profile.id => Some(m.role),
             _ => None,
         })
         .expect("invitee on roster");
@@ -451,25 +495,31 @@ async fn stranger_can_view_team_and_members_read_only() {
     let (owner_config, owner) = new_user().await;
     let (stranger_config, _stranger) = new_user().await;
 
-    let team = teams_post(
-        &owner_config,
-        models::CreateTeamInput {
+    let team = owner_config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Open View FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
+        })
+        .result()
+        .await
+        .expect("create team");
 
-    let seen = teams_team_id_get(&stranger_config, &team.id)
+    let seen = stranger_config
+        .api()
+        .get_team(&team.id)
+        .result()
         .await
         .expect("stranger can view the team");
     assert_eq!(seen.name, "Open View FC");
 
-    let members = teams_team_id_members_get(&stranger_config, &team.id, None, None)
+    let members = stranger_config
+        .api()
+        .list_team_members(&team.id, None, None)
+        .result()
         .await
         .expect("stranger can view the roster");
     assert!(member_ids(&members.items).contains(&owner.profile.id));
@@ -486,18 +536,18 @@ async fn deleted_teams_matches_show_deleted_team() {
     let (owner_config, _owner) = new_user().await;
     let (_opponent_config, opponent) = new_user().await;
 
-    let team = teams_post(
-        &owner_config,
-        models::CreateTeamInput {
+    let team = owner_config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Doomed FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
+        })
+        .result()
+        .await
+        .expect("create team");
 
     // Side "a" carries the team id and no players, so the team's name (not a
     // sole player's) is what resolves. Side "b" is a normal opponent side.
@@ -505,11 +555,17 @@ async fn deleted_teams_matches_show_deleted_team() {
     input.sides[0].team_id = Some(team.id.clone());
     input.sides[0].name = None;
     input.sides[0].colour = None;
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
 
-    let before = matches_match_id_get(&owner_config, &created.id)
+    let before = owner_config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match before team is deleted");
     let side_before = before
@@ -523,11 +579,17 @@ async fn deleted_teams_matches_show_deleted_team() {
         "resolves to the team's real name while it still exists"
     );
 
-    teams_team_id_delete(&owner_config, &team.id)
+    owner_config
+        .api()
+        .delete_team(&team.id)
+        .result()
         .await
         .expect("delete team");
 
-    let after = matches_match_id_get(&owner_config, &created.id)
+    let after = owner_config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match after team is deleted");
     let side_after = after

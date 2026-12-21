@@ -1,7 +1,7 @@
 use crate::support::auth::new_user;
 use crate::support::live::football_match_input;
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 use agon_client::models;
 
 async fn post_metric_batch(
@@ -10,18 +10,25 @@ async fn post_metric_batch(
     body: serde_json::Value,
 ) -> Result<(), agon_client::Error> {
     let batch = serde_json::from_value(body).expect("typed metric fixture");
-    matches_match_id_metrics_post(config, match_id, batch).await
+    config
+        .api()
+        .append_metric_batch(match_id, &batch)
+        .result()
+        .await
 }
 
-async fn gps_series(config: &Client, match_id: &str, user_id: &str) -> Box<models::GpsSeries> {
-    let models::PlayerMetricSeries::Gps(series) = matches_match_id_players_user_id_metrics_get(
-        config,
-        match_id,
-        user_id,
-        models::MetricKind::Gps,
-    )
-    .await
-    .unwrap() else {
+async fn gps_series(
+    config: &Client,
+    match_id: &str,
+    user_id: &str,
+) -> models::PlayerMetricSeriesGpsSeries {
+    let models::PlayerMetricSeries::GpsSeries(series) = config
+        .api()
+        .get_player_metric_series(match_id, user_id, models::MetricKind::Gps)
+        .result()
+        .await
+        .unwrap()
+    else {
         panic!("expected GPS")
     };
     series
@@ -55,7 +62,10 @@ fn gps_batch(started_at: &str, fixes: usize, quality: u8) -> serde_json::Value {
 async fn match_with_owner() -> (Client, models::User, String) {
     let (owner_config, owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
-    let created = matches_post(&owner_config, football_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&football_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     (owner_config, owner, created.id)
@@ -101,7 +111,10 @@ async fn heart_rate_and_distance_batches_build_a_summary_and_series() {
         .is_ok()
     );
 
-    let summary = matches_match_id_players_user_id_metrics_summary_get(&config, &match_id, &uid)
+    let summary = config
+        .api()
+        .get_player_metrics_summary(&match_id, &uid)
+        .result()
         .await
         .unwrap();
     assert_eq!(summary.max_heart_rate_bpm, Some(180));
@@ -109,18 +122,18 @@ async fn heart_rate_and_distance_batches_build_a_summary_and_series() {
     assert_eq!(summary.distance_m, Some(30.5));
     assert_eq!(summary.gps_heat_map_available, false);
 
-    let all = matches_match_id_metrics_summary_get(&config, &match_id)
+    let all = config
+        .api()
+        .get_match_metrics_summary(&match_id)
+        .result()
         .await
         .unwrap();
     assert_eq!(all.players.len(), 1);
 
-    let models::PlayerMetricSeries::HeartRate(series) =
-        matches_match_id_players_user_id_metrics_get(
-            &config,
-            &match_id,
-            &uid,
-            models::MetricKind::HeartRate,
-        )
+    let models::PlayerMetricSeries::HeartRateSeries(series) = config
+        .api()
+        .get_player_metric_series(&match_id, &uid, models::MetricKind::HeartRate)
+        .result()
         .await
         .unwrap()
     else {
@@ -135,13 +148,10 @@ async fn heart_rate_and_distance_batches_build_a_summary_and_series() {
     let fourth = points[3].at.to_rfc3339();
     assert!(fourth.starts_with("2026-06-01T10:02:00"), "{fourth}");
 
-    let models::PlayerMetricSeries::Distance(distance) =
-        matches_match_id_players_user_id_metrics_get(
-            &config,
-            &match_id,
-            &uid,
-            models::MetricKind::Distance,
-        )
+    let models::PlayerMetricSeries::DistanceSeries(distance) = config
+        .api()
+        .get_player_metric_series(&match_id, &uid, models::MetricKind::Distance)
+        .result()
         .await
         .unwrap()
     else {
@@ -163,17 +173,17 @@ async fn a_resent_batch_is_not_counted_twice() {
     );
     assert!(post_metric_batch(&config, &match_id, batch).await.is_ok());
 
-    let summary = matches_match_id_players_user_id_metrics_summary_get(&config, &match_id, &uid)
+    let summary = config
+        .api()
+        .get_player_metrics_summary(&match_id, &uid)
+        .result()
         .await
         .unwrap();
     assert_eq!(summary.avg_heart_rate_bpm, Some(150));
-    let models::PlayerMetricSeries::HeartRate(series) =
-        matches_match_id_players_user_id_metrics_get(
-            &config,
-            &match_id,
-            &uid,
-            models::MetricKind::HeartRate,
-        )
+    let models::PlayerMetricSeries::HeartRateSeries(series) = config
+        .api()
+        .get_player_metric_series(&match_id, &uid, models::MetricKind::HeartRate)
+        .result()
         .await
         .unwrap()
     else {
@@ -198,11 +208,17 @@ async fn metrics_survive_a_score_change_on_the_match() {
         .is_ok()
     );
     let (other_config, _other) = new_user().await;
-    matches_match_id_likes_post(&other_config, &match_id)
+    other_config
+        .api()
+        .like_match(&match_id)
+        .result()
         .await
         .expect("like match");
 
-    let summary = matches_match_id_players_user_id_metrics_summary_get(&config, &match_id, &uid)
+    let summary = config
+        .api()
+        .get_player_metrics_summary(&match_id, &uid)
+        .result()
         .await
         .unwrap();
     assert_eq!(summary.max_heart_rate_bpm, Some(140));
@@ -254,7 +270,10 @@ async fn gps_heat_map_needs_enough_good_fixes() {
     // Only the good fixes (10 + 400) are returned, not the 100 poor ones.
     assert_eq!(series.points.len(), 410);
 
-    let summary = matches_match_id_players_user_id_metrics_summary_get(&config, &match_id, &uid)
+    let summary = config
+        .api()
+        .get_player_metrics_summary(&match_id, &uid)
+        .result()
         .await
         .unwrap();
     assert_eq!(summary.gps_heat_map_available, true);
@@ -332,7 +351,10 @@ async fn only_players_in_the_match_can_record_metrics() {
 async fn a_player_with_no_metrics_has_an_empty_summary() {
     let (config, owner, match_id) = match_with_owner().await;
     let uid = owner.profile.id;
-    let summary = matches_match_id_players_user_id_metrics_summary_get(&config, &match_id, &uid)
+    let summary = config
+        .api()
+        .get_player_metrics_summary(&match_id, &uid)
+        .result()
         .await
         .unwrap();
     assert!(summary.max_heart_rate_bpm.is_none());

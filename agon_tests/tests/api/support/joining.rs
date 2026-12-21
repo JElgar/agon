@@ -1,6 +1,6 @@
 use crate::support::matches::iso_offset_hours;
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 use agon_client::models;
 
 /// A two-sided match the creator plays in (side "a"), with room on side "b"
@@ -82,13 +82,13 @@ pub(crate) fn other_side_id(match_: &models::Match, known_side_id: &str) -> Stri
 
 /// The id of `config`'s own invitation to `match_id`, found in their inbox.
 async fn match_invitation_id(config: &Client, match_id: &str) -> String {
-    users_me_invitations_get(config, None, None, None)
+    config.api().list_my_invitations(None, None, None).result()
         .await
         .expect("inbox")
         .items
         .into_iter()
         .find(|i| {
-            matches!(&i.context, models::InvitationContext::Match(ctx) if ctx.match_id == match_id)
+            matches!(&i.context, models::InvitationContext::MatchContext(ctx) if ctx.match_id == match_id)
         })
         .expect("match invitation in inbox")
         .invitation
@@ -101,13 +101,15 @@ pub(crate) async fn accept_invitation(
     match_id: &str,
 ) -> Result<models::Invitation, agon_client::Error> {
     let invitation_id = match_invitation_id(config, match_id).await;
-    invitations_invitation_id_respond_post(
-        config,
-        &invitation_id,
-        models::RespondToInvitationInput {
-            response: models::InvitationResponse::Accepted,
-            side_id: None,
-        },
-    )
-    .await
+    config
+        .api()
+        .respond_to_invitation(
+            &invitation_id,
+            &models::RespondToInvitationInput {
+                response: models::InvitationResponse::Accepted,
+                side_id: None,
+            },
+        )
+        .result()
+        .await
 }

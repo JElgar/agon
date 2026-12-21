@@ -3,7 +3,7 @@ use crate::support::auth::new_user;
 use crate::support::matches::{
     create_match_input, invite_externals, iso_offset_hours, match_between, side_id_for_user,
 };
-use agon_client::api::*;
+use agon_client::ApiCall;
 use agon_client::models;
 
 #[tokio::test]
@@ -11,13 +11,19 @@ async fn create_and_get_match() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&config, create_match_input(&invitee.profile.id))
+    let created = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     assert_eq!(created.name, "Test Match");
     assert_eq!(created.sides.len(), 2);
 
-    let fetched = matches_match_id_get(&config, &created.id)
+    let fetched = config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match");
     assert_eq!(fetched.id, created.id);
@@ -37,20 +43,25 @@ async fn patch_match_updates_name() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&config, create_match_input(&invitee.profile.id))
+    let created = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let updated = matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            name: Some("Renamed Match".to_string()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch match");
+    let updated = config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                name: Some("Renamed Match".to_string()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch match");
     assert_eq!(updated.name, "Renamed Match");
 }
 
@@ -64,7 +75,10 @@ async fn patch_match_renames_sides() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&config, create_match_input(&invitee.profile.id))
+    let created = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     // Response side order isn't creation order (sides sort by their
@@ -98,19 +112,21 @@ async fn patch_match_renames_sides() {
         Some("Side B")
     );
 
-    let renamed = matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            side_names: Some(vec![models::UpdateMatchSideNameInput {
-                side_id: side_b.clone(),
-                name: Some("The Champions".to_string()),
-            }]),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch side name");
+    let renamed = config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                side_names: Some(vec![models::UpdateMatchSideNameInput {
+                    side_id: side_b.clone(),
+                    name: Some("The Champions".to_string()),
+                }]),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch side name");
     let renamed_b = renamed.sides.iter().find(|s| s.id == side_b).unwrap();
     let untouched_a = renamed.sides.iter().find(|s| s.id == side_a).unwrap();
     assert_eq!(renamed_b.name.as_deref(), Some("The Champions"));
@@ -120,18 +136,20 @@ async fn patch_match_renames_sides() {
         "a side not named in the request is left alone"
     );
 
-    let cleared = matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            side_names: Some(vec![models::UpdateMatchSideNameInput {
-                side_id: side_a.clone(),
-                name: None,
-            }]),
-            ..Default::default()
-        },
-    )
-    .await;
+    let cleared = config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                side_names: Some(vec![models::UpdateMatchSideNameInput {
+                    side_id: side_a.clone(),
+                    name: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await;
     assert_status_with_content(cleared, reqwest::StatusCode::BAD_REQUEST, "needs a name");
 }
 
@@ -143,7 +161,10 @@ async fn clearing_the_name_of_an_empty_side_is_rejected() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&config, create_match_input(&invitee.profile.id))
+    let created = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     let side_a = side_id_for_user(&created, &invitee.profile.id);
@@ -155,18 +176,20 @@ async fn clearing_the_name_of_an_empty_side_is_rejected() {
         .id
         .clone();
 
-    let response = matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            side_names: Some(vec![models::UpdateMatchSideNameInput {
-                side_id: side_b,
-                name: None,
-            }]),
-            ..Default::default()
-        },
-    )
-    .await;
+    let response = config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                side_names: Some(vec![models::UpdateMatchSideNameInput {
+                    side_id: side_b,
+                    name: None,
+                }]),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await;
     assert_status_with_content(
         response,
         reqwest::StatusCode::BAD_REQUEST,
@@ -222,7 +245,7 @@ fn side_of<'a>(m: &'a models::Match, player_name: &str) -> &'a models::MatchSide
         .players
         .iter()
         .find_map(|p| match &p.member {
-            models::Member::External(e) if e.display_name == player_name => p.side_id.clone(),
+            models::Member::ExternalMember(e) if e.display_name == player_name => p.side_id.clone(),
             _ => None,
         })
         .expect("player is on a side");
@@ -236,15 +259,15 @@ fn side_of<'a>(m: &'a models::Match, player_name: &str) -> &'a models::MatchSide
 async fn unnamed_side_without_a_small_cap_is_rejected() {
     let (owner_config, _owner) = new_user().await;
     for max_players in [None, Some(3)] {
-        let response = matches_post(
-            &owner_config,
-            side_name_rule_match(
+        let response = owner_config
+            .api()
+            .create_match(&side_name_rule_match(
                 models::MatchType::Tennis,
                 ad_hoc_side("a", None, max_players),
                 &["Alex"],
-            ),
-        )
-        .await;
+            ))
+            .result()
+            .await;
         assert_status_with_content(response, reqwest::StatusCode::BAD_REQUEST, "needs a name");
     }
 }
@@ -255,16 +278,16 @@ async fn unnamed_side_without_a_small_cap_is_rejected() {
 #[tokio::test]
 async fn unnamed_side_capped_at_two_is_allowed_in_any_sport() {
     let (owner_config, _owner) = new_user().await;
-    let created = matches_post(
-        &owner_config,
-        side_name_rule_match(
+    let created = owner_config
+        .api()
+        .create_match(&side_name_rule_match(
             models::MatchType::Football,
             ad_hoc_side("a", None, Some(2)),
             &["Luke Wickenden", "Rob Perry"],
-        ),
-    )
-    .await
-    .expect("create match");
+        ))
+        .result()
+        .await
+        .expect("create match");
 
     let side = side_of(&created, "Luke Wickenden");
     assert_eq!(side.name, None, "the API returns only a custom name");
@@ -285,16 +308,16 @@ async fn unnamed_side_capped_at_two_is_allowed_in_any_sport() {
 #[tokio::test]
 async fn named_side_shows_its_name_not_the_player() {
     let (owner_config, _owner) = new_user().await;
-    let created = matches_post(
-        &owner_config,
-        side_name_rule_match(
+    let created = owner_config
+        .api()
+        .create_match(&side_name_rule_match(
             models::MatchType::Football,
             ad_hoc_side("a", Some("Blues"), Some(2)),
             &["Alex"],
-        ),
-    )
-    .await
-    .expect("create match");
+        ))
+        .result()
+        .await
+        .expect("create match");
     assert_eq!(side_of(&created, "Alex").name.as_deref(), Some("Blues"));
 }
 
@@ -303,16 +326,16 @@ async fn named_side_shows_its_name_not_the_player() {
 #[tokio::test]
 async fn raising_unnamed_side_cap_needs_a_name() {
     let (owner_config, _owner) = new_user().await;
-    let created = matches_post(
-        &owner_config,
-        side_name_rule_match(
+    let created = owner_config
+        .api()
+        .create_match(&side_name_rule_match(
             models::MatchType::Tennis,
             ad_hoc_side("a", None, Some(2)),
             &["Alex"],
-        ),
-    )
-    .await
-    .expect("create match");
+        ))
+        .result()
+        .await
+        .expect("create match");
     let side_id = side_of(&created, "Alex").id.clone();
     let settings = |max_players| {
         Some(vec![models::SetSideJoinSettingsInput {
@@ -323,32 +346,36 @@ async fn raising_unnamed_side_cap_needs_a_name() {
     };
 
     for max_players in [Some(4), None] {
-        let response = matches_match_id_patch(
-            &owner_config,
-            &created.id,
-            models::UpdateMatchInput {
-                side_join_settings: settings(max_players),
-                ..Default::default()
-            },
-        )
-        .await;
+        let response = owner_config
+            .api()
+            .update_match(
+                &created.id,
+                &models::UpdateMatchInput {
+                    side_join_settings: settings(max_players),
+                    ..Default::default()
+                },
+            )
+            .result()
+            .await;
         assert_status_with_content(response, reqwest::StatusCode::BAD_REQUEST, "needs a name");
     }
 
-    let updated = matches_match_id_patch(
-        &owner_config,
-        &created.id,
-        models::UpdateMatchInput {
-            side_names: Some(vec![models::UpdateMatchSideNameInput {
-                side_id: side_id.clone(),
-                name: Some("Alex's lot".to_string()),
-            }]),
-            side_join_settings: settings(Some(4)),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("rename and raise the cap together");
+    let updated = owner_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                side_names: Some(vec![models::UpdateMatchSideNameInput {
+                    side_id: side_id.clone(),
+                    name: Some("Alex's lot".to_string()),
+                }]),
+                side_join_settings: settings(Some(4)),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("rename and raise the cap together");
     let side = updated.sides.iter().find(|s| s.id == side_id).unwrap();
     assert_eq!(side.max_players, Some(4));
     assert_eq!(side.name.as_deref(), Some("Alex's lot"));
@@ -360,22 +387,27 @@ async fn patch_match_rename_unknown_side_is_rejected() {
     let (config, _owner) = new_user().await;
     let (_invitee_config, invitee) = new_user().await;
 
-    let created = matches_post(&config, create_match_input(&invitee.profile.id))
+    let created = config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
 
-    let response = matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            side_names: Some(vec![models::UpdateMatchSideNameInput {
-                side_id: "not-a-real-side".to_string(),
-                name: Some("Ghost Team".to_string()),
-            }]),
-            ..Default::default()
-        },
-    )
-    .await;
+    let response = config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                side_names: Some(vec![models::UpdateMatchSideNameInput {
+                    side_id: "not-a-real-side".to_string(),
+                    name: Some("Ghost Team".to_string()),
+                }]),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await;
     assert_status_with_content(
         response,
         reqwest::StatusCode::BAD_REQUEST,
@@ -392,18 +424,18 @@ async fn patch_match_rename_team_side_without_shared_team_is_rejected() {
     let (owner_config, owner) = new_user().await;
     let (_opponent_config, opponent) = new_user().await;
 
-    let team = teams_post(
-        &owner_config,
-        models::CreateTeamInput {
+    let team = owner_config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Rename FC".to_string(),
             logo_asset_id: None,
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team");
+        })
+        .result()
+        .await
+        .expect("create team");
 
     let mut input = match_between(
         "Team Rename Match",
@@ -413,7 +445,10 @@ async fn patch_match_rename_team_side_without_shared_team_is_rejected() {
     input.sides[0].team_id = Some(team.id.clone());
     input.sides[0].name = None;
     input.sides[0].colour = None;
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
     // Sides come back sorted by their server-assigned id, not input order, so
@@ -426,18 +461,20 @@ async fn patch_match_rename_team_side_without_shared_team_is_rejected() {
         .id
         .clone();
 
-    let response = matches_match_id_patch(
-        &owner_config,
-        &created.id,
-        models::UpdateMatchInput {
-            side_names: Some(vec![models::UpdateMatchSideNameInput {
-                side_id: team_side,
-                name: Some("Not Allowed".to_string()),
-            }]),
-            ..Default::default()
-        },
-    )
-    .await;
+    let response = owner_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                side_names: Some(vec![models::UpdateMatchSideNameInput {
+                    side_id: team_side,
+                    name: Some("Not Allowed".to_string()),
+                }]),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await;
     assert_status_with_content(
         response,
         reqwest::StatusCode::BAD_REQUEST,
@@ -449,6 +486,6 @@ async fn patch_match_rename_team_side_without_shared_team_is_rejected() {
 async fn get_missing_match_returns_not_found() {
     let (config, _user) = new_user().await;
 
-    let response = matches_match_id_get(&config, "does-not-exist").await;
+    let response = config.api().get_match("does-not-exist").result().await;
     assert_not_found(response);
 }

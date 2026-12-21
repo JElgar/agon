@@ -4,8 +4,8 @@ use crate::support::matches::{
     completed_match, create_match_input, grant_side_admin, iso_offset_hours, side_id_for_user,
     simple_score,
 };
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 use agon_client::models;
 
 /// Extract `(side_id, points)` pairs from a simple score, sorted by side id so
@@ -13,16 +13,16 @@ use agon_client::models;
 /// order — callers should compare against a [`sorted_points`] expectation.
 fn simple_score_points(score: &models::Score) -> Vec<(String, u32)> {
     let mut points: Vec<(String, u32)> = match score {
-        models::Score::Simple(s) => s
+        models::Score::SimpleScore(s) => s
             .entries
             .iter()
             .map(|(side_id, points)| (side_id.clone(), *points))
             .collect(),
-        models::Score::Sets(_) => panic!("expected a simple score"),
-        models::Score::Cricket(_) => panic!("expected a simple score"),
-        models::Score::Football(_) => panic!("expected a simple score"),
-        models::Score::Netball(_) => panic!("expected a simple score"),
-        models::Score::Tennis(_) => panic!("expected a simple score"),
+        models::Score::SetsScore(_) => panic!("expected a simple score"),
+        models::Score::CricketScore(_) => panic!("expected a simple score"),
+        models::Score::FootballScore(_) => panic!("expected a simple score"),
+        models::Score::NetballScore(_) => panic!("expected a simple score"),
+        models::Score::TennisScore(_) => panic!("expected a simple score"),
     };
     points.sort_by(|a, b| a.0.cmp(&b.0));
     points
@@ -44,24 +44,31 @@ async fn scoring_a_match_completes_it_and_records_a_pending_submission() {
     // The scorer must be an assigned participant, so put the owner on side "a".
     let mut input = create_match_input(&invitee.profile.id);
     input.creator_side_client_id = Some("a".to_string());
-    let created = matches_post(&config, input).await.expect("create match");
+    let created = config
+        .api()
+        .create_match(&input)
+        .result()
+        .await
+        .expect("create match");
     assert!(matches!(created.status, models::MatchStatus::Scheduled));
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
 
     // PATCH a score as the owner, who is also on a side: a match admin's score
     // is confirmed immediately, whether or not they play.
-    let updated = matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(simple_score(&side_a, &side_b, 6, 3)),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch score");
+    let updated = config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 6, 3)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch score");
     assert!(matches!(updated.status, models::MatchStatus::Completed));
     assert!(
         updated.confirmed_score.is_some(),
@@ -78,7 +85,10 @@ async fn non_playing_owner_can_finish_a_match_without_waiting_on_confirmation() 
     // Owner creates the match but never plays in it (no `creator_side_client_id`) —
     // same as a tournament organiser who authored the tournament but isn't an
     // entrant themselves.
-    let created = matches_post(&owner_config, create_match_input(&invitee.profile.id))
+    let created = owner_config
+        .api()
+        .create_match(&create_match_input(&invitee.profile.id))
+        .result()
         .await
         .expect("create match");
     assert_eq!(created.viewer_role, Some(models::MatchPlayerRole::Owner));
@@ -88,17 +98,19 @@ async fn non_playing_owner_can_finish_a_match_without_waiting_on_confirmation() 
     // The owner has no side of their own, so there's no side to attribute a
     // pending submission to, or to wait on for confirmation — their authority
     // over the match settles the result directly.
-    let updated = matches_match_id_patch(
-        &owner_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(simple_score(&side_a, &side_b, 6, 3)),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("owner patches a score despite not being on a side");
+    let updated = owner_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 6, 3)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("owner patches a score despite not being on a side");
     assert!(matches!(updated.status, models::MatchStatus::Completed));
     assert!(
         updated.confirmed_score.is_some(),
@@ -106,7 +118,10 @@ async fn non_playing_owner_can_finish_a_match_without_waiting_on_confirmation() 
     );
     assert!(updated.pending_score.is_none());
 
-    let submissions = matches_match_id_score_submissions_get(&owner_config, &created.id)
+    let submissions = owner_config
+        .api()
+        .list_score_submissions(&created.id)
+        .result()
         .await
         .expect("list submissions");
     assert!(
@@ -125,36 +140,36 @@ async fn an_old_confirmation_cannot_restore_the_score_an_admin_corrected() {
         invited_externals: vec![],
         reserve_spot: None,
     }]);
-    let m = matches_post(&owner, input).await.unwrap();
+    let m = owner.api().create_match(&input).result().await.unwrap();
     let stale = m.pending_score.unwrap().submission_id;
     let a = &m.sides[0].id;
     let b = &m.sides[1].id;
-    let corrected = matches_match_id_patch(
-        &owner,
-        &m.id,
-        models::UpdateMatchInput {
-            score: Some(simple_score(a, b, 6, 4)),
-            winner_side_id: Some(a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap();
+    let corrected = owner
+        .api()
+        .update_match(
+            &m.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(a, b, 6, 4)),
+                winner_side_id: Some(a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .unwrap();
     assert!(corrected.confirmed_score.is_some());
     for response in [
         models::ScoreResponseKind::Confirm,
         models::ScoreResponseKind::Dispute,
     ] {
-        let result = matches_match_id_score_submissions_submission_id_respond_post(
-            &opponent,
-            &m.id,
-            &stale,
-            models::RespondToScoreInput { response },
-        )
-        .await;
+        let result = opponent
+            .api()
+            .respond_to_score_submission(&m.id, &stale, &models::RespondToScoreInput { response })
+            .result()
+            .await;
         assert_status(result, reqwest::StatusCode::FORBIDDEN);
     }
-    let latest = matches_match_id_get(&owner, &m.id).await.unwrap();
+    let latest = owner.api().get_match(&m.id).result().await.unwrap();
     assert_eq!(
         serde_json::to_value(latest.confirmed_score).unwrap(),
         serde_json::to_value(corrected.confirmed_score).unwrap()
@@ -179,7 +194,10 @@ async fn rejecting_a_score_and_resubmitting_requires_approval_again() {
     input.score = Some(simple_score("a", "b", 6, 3));
     input.winner_side_id = Some("a".to_string());
 
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
     let side_a = created.sides[0].id.clone();
@@ -194,18 +212,23 @@ async fn rejecting_a_score_and_resubmitting_requires_approval_again() {
         .clone();
 
     // The opponent rejects (disputes) the submitted score.
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &opponent_config,
-        &created.id,
-        &first_submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Dispute,
-        },
-    )
-    .await
-    .expect("dispute score");
+    opponent_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &first_submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Dispute,
+            },
+        )
+        .result()
+        .await
+        .expect("dispute score");
 
-    let after_dispute = matches_match_id_get(&owner_config, &created.id)
+    let after_dispute = owner_config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match");
     assert!(after_dispute.confirmed_score.is_none());
@@ -218,17 +241,19 @@ async fn rejecting_a_score_and_resubmitting_requires_approval_again() {
     // immediately — the owner still has to approve/reject it, just like the
     // first submission.
     grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
-    let resubmitted = matches_match_id_patch(
-        &opponent_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(simple_score(&side_a, &side_b, 6, 4)),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch new score");
+    let resubmitted = opponent_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 6, 4)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch new score");
     assert!(
         resubmitted.confirmed_score.is_none(),
         "a resubmitted score must await confirmation, not appear confirmed immediately"
@@ -243,7 +268,10 @@ async fn rejecting_a_score_and_resubmitting_requires_approval_again() {
 
     // The submission history now has both the disputed original and the new
     // pending one.
-    let submissions = matches_match_id_score_submissions_get(&owner_config, &created.id)
+    let submissions = owner_config
+        .api()
+        .list_score_submissions(&created.id)
+        .result()
         .await
         .expect("list submissions");
     assert_eq!(submissions.len(), 2);
@@ -258,18 +286,23 @@ async fn rejecting_a_score_and_resubmitting_requires_approval_again() {
 
     // The owner can now confirm the resubmitted score, which finally
     // promotes it to the match's confirmed score.
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &owner_config,
-        &created.id,
-        &pending.submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm resubmitted score");
+    owner_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &pending.submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm resubmitted score");
 
-    let final_match = matches_match_id_get(&owner_config, &created.id)
+    let final_match = owner_config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match");
     let confirmed = final_match
@@ -305,7 +338,10 @@ async fn match_with_a_confirmed_score() -> (
     input.score = Some(simple_score("a", "b", 6, 3));
     input.winner_side_id = Some("a".to_string());
 
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
     // `created.sides` is keyed (and returned) by side id, not creation order,
@@ -320,18 +356,23 @@ async fn match_with_a_confirmed_score() -> (
         .submission_id
         .clone();
 
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &opponent_config,
-        &created.id,
-        &first_submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm original score");
+    opponent_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &first_submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm original score");
 
-    let confirmed = matches_match_id_get(&owner_config, &created.id)
+    let confirmed = owner_config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match");
     assert!(
@@ -357,17 +398,19 @@ async fn editing_a_confirmed_score_stays_pending_until_the_other_side_confirms()
 
     // The opponent (a side admin, not a match admin) edits the match with a new, different score.
     grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
-    let edited = matches_match_id_patch(
-        &opponent_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(simple_score(&side_a, &side_b, 6, 4)),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch edited score");
+    let edited = opponent_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 6, 4)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch edited score");
 
     // The old confirmed score is untouched; the new one shows up as pending.
     let still_confirmed = edited
@@ -387,24 +430,32 @@ async fn editing_a_confirmed_score_stays_pending_until_the_other_side_confirms()
     );
 
     // History now has the confirmed original plus the new pending edit.
-    let submissions = matches_match_id_score_submissions_get(&owner_config, &created.id)
+    let submissions = owner_config
+        .api()
+        .list_score_submissions(&created.id)
+        .result()
         .await
         .expect("list submissions");
     assert_eq!(submissions.len(), 2);
 
     // The owner confirms the edit, promoting it to the confirmed score.
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &owner_config,
-        &created.id,
-        &pending.submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm edited score");
+    owner_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &pending.submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm edited score");
 
-    let final_match = matches_match_id_get(&owner_config, &created.id)
+    let final_match = owner_config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match");
     let final_confirmed = final_match
@@ -423,32 +474,39 @@ async fn disputing_an_edit_to_a_confirmed_score_leaves_the_original_confirmed_sc
         match_with_a_confirmed_score().await;
 
     grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
-    let edited = matches_match_id_patch(
-        &opponent_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(simple_score(&side_a, &side_b, 6, 4)),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch edited score");
+    let edited = opponent_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 6, 4)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch edited score");
     let pending = edited.pending_score.expect("the edit is pending");
 
     // The owner disputes the edit.
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &owner_config,
-        &created.id,
-        &pending.submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Dispute,
-        },
-    )
-    .await
-    .expect("dispute edited score");
+    owner_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &pending.submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Dispute,
+            },
+        )
+        .result()
+        .await
+        .expect("dispute edited score");
 
-    let after_dispute = matches_match_id_get(&owner_config, &created.id)
+    let after_dispute = owner_config
+        .api()
+        .get_match(&created.id)
+        .result()
         .await
         .expect("get match");
     assert!(
@@ -465,7 +523,10 @@ async fn disputing_an_edit_to_a_confirmed_score_leaves_the_original_confirmed_sc
     );
 
     // History has the original confirmed submission and the disputed edit.
-    let submissions = matches_match_id_score_submissions_get(&owner_config, &created.id)
+    let submissions = owner_config
+        .api()
+        .list_score_submissions(&created.id)
+        .result()
         .await
         .expect("list submissions");
     assert_eq!(submissions.len(), 2);
@@ -499,13 +560,19 @@ async fn submitting_a_score_notifies_the_other_side_to_confirm() {
     }];
     input.creator_side_client_id = Some("a".to_string());
 
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
     assert!(created.confirmed_score.is_none(), "no score yet");
 
     // The opponent accepts their invite before any score exists.
-    let inbox = users_me_invitations_get(&opponent_config, None, None, None)
+    let inbox = opponent_config
+        .api()
+        .list_my_invitations(None, None, None)
+        .result()
         .await
         .expect("inbox");
     let detail = inbox
@@ -513,19 +580,21 @@ async fn submitting_a_score_notifies_the_other_side_to_confirm() {
         .iter()
         .find(|i| {
             matches!(&i.context,
-            models::InvitationContext::Match(ctx) if ctx.match_id == created.id)
+            models::InvitationContext::MatchContext(ctx) if ctx.match_id == created.id)
         })
         .expect("match invitation in inbox");
-    invitations_invitation_id_respond_post(
-        &opponent_config,
-        &detail.invitation.id,
-        models::RespondToInvitationInput {
-            response: models::InvitationResponse::Accepted,
-            side_id: None,
-        },
-    )
-    .await
-    .expect("accept invitation");
+    opponent_config
+        .api()
+        .respond_to_invitation(
+            &detail.invitation.id,
+            &models::RespondToInvitationInput {
+                response: models::InvitationResponse::Accepted,
+                side_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("accept invitation");
 
     // Now the opponent submits a score (post-creation, via PATCH) — pending on
     // the owner's side. (A match admin's own score confirms immediately, so the
@@ -533,17 +602,19 @@ async fn submitting_a_score_notifies_the_other_side_to_confirm() {
     let side_a = created.sides[0].id.clone();
     let side_b = created.sides[1].id.clone();
     grant_side_admin(&owner_config, &created.id, &side_b, &opponent.profile.id).await;
-    matches_match_id_patch(
-        &opponent_config,
-        &created.id,
-        models::UpdateMatchInput {
-            score: Some(simple_score(&side_a, &side_b, 6, 3)),
-            winner_side_id: Some(side_a.clone()),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch score");
+    opponent_config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                score: Some(simple_score(&side_a, &side_b, 6, 3)),
+                winner_side_id: Some(side_a.clone()),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch score");
 
     // The owner gets a ScoreSubmitted notification asking them to confirm, with
     // the opponent as the submitter.
@@ -552,9 +623,14 @@ async fn submitting_a_score_notifies_the_other_side_to_confirm() {
         let match_id = &created.id;
         let opponent_id = &opponent.profile.id;
         async move {
-            let page = notifications_get(config, None, None).await.ok()?;
+            let page = config
+                .api()
+                .list_notifications(None, None)
+                .result()
+                .await
+                .ok()?;
             page.items.into_iter().find(|n| match &n.kind {
-                models::NotificationKind::ScoreSubmitted(s) => {
+                models::NotificationKind::ScoreSubmittedNotification(s) => {
                     &s.match_id == match_id && &s.submitted_by.id == opponent_id
                 }
                 _ => false,
@@ -562,7 +638,7 @@ async fn submitting_a_score_notifies_the_other_side_to_confirm() {
         }
     })
     .await;
-    let models::NotificationKind::ScoreSubmitted(submitted) = &notif.kind else {
+    let models::NotificationKind::ScoreSubmittedNotification(submitted) = &notif.kind else {
         unreachable!("filtered to ScoreSubmitted above");
     };
     assert!(
@@ -571,16 +647,18 @@ async fn submitting_a_score_notifies_the_other_side_to_confirm() {
     );
 
     // The owner confirms the submission, which completes the score.
-    matches_match_id_score_submissions_submission_id_respond_post(
-        &owner_config,
-        &created.id,
-        &submitted.submission_id,
-        models::RespondToScoreInput {
-            response: models::ScoreResponseKind::Confirm,
-        },
-    )
-    .await
-    .expect("confirm score");
+    owner_config
+        .api()
+        .respond_to_score_submission(
+            &created.id,
+            &submitted.submission_id,
+            &models::RespondToScoreInput {
+                response: models::ScoreResponseKind::Confirm,
+            },
+        )
+        .result()
+        .await
+        .expect("confirm score");
 
     // The opponent (the submitter) is notified that their score was confirmed,
     // with the owner as the confirming actor.
@@ -589,9 +667,14 @@ async fn submitting_a_score_notifies_the_other_side_to_confirm() {
         let match_id = &created.id;
         let owner_id = &owner.profile.id;
         async move {
-            let page = notifications_get(config, None, None).await.ok()?;
+            let page = config
+                .api()
+                .list_notifications(None, None)
+                .result()
+                .await
+                .ok()?;
             page.items.into_iter().find(|n| match &n.kind {
-                models::NotificationKind::ScoreConfirmed(c) => {
+                models::NotificationKind::ScoreConfirmedNotification(c) => {
                     &c.match_id == match_id && &c.confirmed_by.id == owner_id
                 }
                 _ => false,
@@ -627,7 +710,10 @@ async fn inviting_with_a_score_does_not_duplicate_the_invite_notification() {
     input.score = Some(simple_score("a", "b", 6, 3));
     input.winner_side_id = Some("a".to_string());
 
-    let created = matches_post(&owner_config, input)
+    let created = owner_config
+        .api()
+        .create_match(&input)
+        .result()
         .await
         .expect("create match");
 
@@ -638,9 +724,14 @@ async fn inviting_with_a_score_does_not_duplicate_the_invite_notification() {
         let config = &opponent_config;
         let match_id = &created.id;
         async move {
-            let page = notifications_get(config, None, None).await.ok()?;
+            let page = config
+                .api()
+                .list_notifications(None, None)
+                .result()
+                .await
+                .ok()?;
             page.items.into_iter().find(|n| match &n.kind {
-                models::NotificationKind::MatchInvitation(m) => m.match_id == *match_id,
+                models::NotificationKind::MatchInvitationNotification(m) => m.match_id == *match_id,
                 _ => false,
             })
         }
@@ -651,12 +742,15 @@ async fn inviting_with_a_score_does_not_duplicate_the_invite_notification() {
     // then confirm no score-submitted notification arrived for the invitee —
     // their invite is still pending, so it was deliberately deduped.
     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
-    let page = notifications_get(&opponent_config, None, None)
+    let page = opponent_config
+        .api()
+        .list_notifications(None, None)
+        .result()
         .await
         .expect("list notifications");
     assert!(
         !page.items.iter().any(|n| matches!(&n.kind,
-            models::NotificationKind::ScoreSubmitted(s) if s.match_id == created.id)),
+            models::NotificationKind::ScoreSubmittedNotification(s) if s.match_id == created.id)),
         "a still-pending invitee should not get a separate score-submitted notification"
     );
 }

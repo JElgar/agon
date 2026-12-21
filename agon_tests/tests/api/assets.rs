@@ -1,8 +1,8 @@
 use crate::support::assertions::{assert_bad_request, assert_not_found, eventually};
 use crate::support::auth::new_user;
 use crate::support::matches::match_between;
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 use agon_client::models;
 
 //
@@ -28,16 +28,16 @@ const TINY_PNG: &[u8] = &[
 
 /// Create a pending asset for the given purpose sized to `TINY_PNG`.
 async fn create_png_asset(config: &Client, purpose: models::UploadPurpose) -> models::Asset {
-    assets_post(
-        config,
-        models::CreateAssetInput {
+    config
+        .api()
+        .create_asset(&models::CreateAssetInput {
             purpose,
             content_type: "image/png".to_string(),
             content_length: TINY_PNG.len() as i64,
-        },
-    )
-    .await
-    .expect("create asset")
+        })
+        .result()
+        .await
+        .expect("create asset")
 }
 
 /// Replay a presigned upload target against storage with the PNG bytes, then
@@ -69,7 +69,7 @@ async fn upload_and_confirm(config: &Client, asset: &models::Asset) -> models::A
 
     // The worker marks it uploaded off the S3 event — eventually consistent.
     eventually("asset to be marked uploaded", || async {
-        let a = assets_asset_id_get(config, &asset.id).await.ok()?;
+        let a = config.api().get_asset(&asset.id).result().await.ok()?;
         matches!(a.status, models::AssetStatus::Uploaded).then_some(a)
     })
     .await
@@ -102,15 +102,15 @@ async fn create_asset_returns_pending_with_upload_target() {
 async fn create_asset_rejects_non_image_content_type() {
     let (config, _user) = new_user().await;
 
-    let response = assets_post(
-        &config,
-        models::CreateAssetInput {
+    let response = config
+        .api()
+        .create_asset(&models::CreateAssetInput {
             purpose: models::UploadPurpose::ProfileImage,
             content_type: "application/pdf".to_string(),
             content_length: 1024,
-        },
-    )
-    .await;
+        })
+        .result()
+        .await;
     assert_bad_request(response);
 }
 
@@ -119,15 +119,15 @@ async fn create_asset_rejects_oversized_content_length() {
     let (config, _user) = new_user().await;
 
     // 11 MB — over the 10 MB server cap.
-    let response = assets_post(
-        &config,
-        models::CreateAssetInput {
+    let response = config
+        .api()
+        .create_asset(&models::CreateAssetInput {
             purpose: models::UploadPurpose::ProfileImage,
             content_type: "image/png".to_string(),
             content_length: 11 * 1024 * 1024,
-        },
-    )
-    .await;
+        })
+        .result()
+        .await;
     assert_bad_request(response);
 }
 
@@ -135,15 +135,15 @@ async fn create_asset_rejects_oversized_content_length() {
 async fn create_asset_rejects_zero_content_length() {
     let (config, _user) = new_user().await;
 
-    let response = assets_post(
-        &config,
-        models::CreateAssetInput {
+    let response = config
+        .api()
+        .create_asset(&models::CreateAssetInput {
             purpose: models::UploadPurpose::ProfileImage,
             content_type: "image/png".to_string(),
             content_length: 0,
-        },
-    )
-    .await;
+        })
+        .result()
+        .await;
     assert_bad_request(response);
 }
 
@@ -151,7 +151,7 @@ async fn create_asset_rejects_zero_content_length() {
 async fn get_missing_asset_returns_not_found() {
     let (config, _user) = new_user().await;
 
-    let response = assets_asset_id_get(&config, "does-not-exist").await;
+    let response = config.api().get_asset("does-not-exist").result().await;
     assert_not_found(response);
 }
 
@@ -172,15 +172,15 @@ async fn upload_profile_image_end_to_end() {
     );
 
     // Attach it to the profile; it should surface on /users/me.
-    let updated = users_me_patch(
-        &config,
-        models::UpdateUserInput {
+    let updated = config
+        .api()
+        .update_current_user(&models::UpdateUserInput {
             name: None,
             profile_image_asset_id: Some(asset.id.clone()),
-        },
-    )
-    .await
-    .expect("attach profile image");
+        })
+        .result()
+        .await
+        .expect("attach profile image");
     let photo = updated
         .profile
         .profile_image
@@ -197,18 +197,18 @@ async fn create_team_with_logo() {
     let asset = create_png_asset(&config, models::UploadPurpose::TeamLogo).await;
     upload_and_confirm(&config, &asset).await;
 
-    let team = teams_post(
-        &config,
-        models::CreateTeamInput {
+    let team = config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Pictured FC".to_string(),
             logo_asset_id: Some(asset.id.clone()),
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await
-    .expect("create team with logo");
+        })
+        .result()
+        .await
+        .expect("create team with logo");
     let logo = team.logo.expect("logo is set from creation");
     assert!(!logo.image_url.is_empty());
 }
@@ -222,17 +222,17 @@ async fn create_team_rejects_wrong_purpose_asset() {
     let asset = create_png_asset(&config, models::UploadPurpose::ProfileImage).await;
     upload_and_confirm(&config, &asset).await;
 
-    let response = teams_post(
-        &config,
-        models::CreateTeamInput {
+    let response = config
+        .api()
+        .create_team(&models::CreateTeamInput {
             name: "Wrong Purpose FC".to_string(),
             logo_asset_id: Some(asset.id.clone()),
             invited_user_ids: vec![],
             invited_external_names: vec![],
             invited_role: None,
-        },
-    )
-    .await;
+        })
+        .result()
+        .await;
     assert_bad_request(response);
 }
 
@@ -246,7 +246,12 @@ async fn upload_match_header_end_to_end() {
     // Create a match with the uploaded asset as its header.
     let mut input = match_between("Header Match", &[], &[]);
     input.header_photo_asset_ids = Some(vec![asset.id.clone()]);
-    let created = matches_post(&config, input).await.expect("create match");
+    let created = config
+        .api()
+        .create_match(&input)
+        .result()
+        .await
+        .expect("create match");
 
     assert_eq!(
         created.header_photos.len(),
@@ -268,16 +273,18 @@ async fn upload_match_header_end_to_end() {
         .asset_id
         .clone()
         .expect("first photo has an asset id");
-    let updated = matches_match_id_patch(
-        &config,
-        &created.id,
-        models::UpdateMatchInput {
-            header_photo_asset_ids: Some(vec![second_asset.id.clone(), first_asset_id.clone()]),
-            ..Default::default()
-        },
-    )
-    .await
-    .expect("patch photos");
+    let updated = config
+        .api()
+        .update_match(
+            &created.id,
+            &models::UpdateMatchInput {
+                header_photo_asset_ids: Some(vec![second_asset.id.clone(), first_asset_id.clone()]),
+                ..Default::default()
+            },
+        )
+        .result()
+        .await
+        .expect("patch photos");
     assert_eq!(updated.header_photos.len(), 2, "both photos are kept");
     assert_eq!(
         updated.header_photos[0].asset_id.as_deref(),
@@ -297,14 +304,14 @@ async fn attach_rejects_pending_asset() {
     // Created but never uploaded → still pending.
     let asset = create_png_asset(&config, models::UploadPurpose::ProfileImage).await;
 
-    let response = users_me_patch(
-        &config,
-        models::UpdateUserInput {
+    let response = config
+        .api()
+        .update_current_user(&models::UpdateUserInput {
             name: None,
             profile_image_asset_id: Some(asset.id.clone()),
-        },
-    )
-    .await;
+        })
+        .result()
+        .await;
     assert_bad_request(response);
 }
 
@@ -318,14 +325,14 @@ async fn attach_rejects_asset_owned_by_another_user() {
     upload_and_confirm(&owner_config, &asset).await;
 
     // A different user tries to attach it → rejected (ownership check).
-    let response = users_me_patch(
-        &other_config,
-        models::UpdateUserInput {
+    let response = other_config
+        .api()
+        .update_current_user(&models::UpdateUserInput {
             name: None,
             profile_image_asset_id: Some(asset.id.clone()),
-        },
-    )
-    .await;
+        })
+        .result()
+        .await;
     assert_bad_request(response);
 }
 
@@ -337,13 +344,13 @@ async fn attach_rejects_wrong_purpose_asset() {
     let asset = create_png_asset(&config, models::UploadPurpose::MatchHeader).await;
     upload_and_confirm(&config, &asset).await;
 
-    let response = users_me_patch(
-        &config,
-        models::UpdateUserInput {
+    let response = config
+        .api()
+        .update_current_user(&models::UpdateUserInput {
             name: None,
             profile_image_asset_id: Some(asset.id.clone()),
-        },
-    )
-    .await;
+        })
+        .result()
+        .await;
     assert_bad_request(response);
 }

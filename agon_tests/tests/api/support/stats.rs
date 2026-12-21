@@ -1,12 +1,17 @@
 use crate::support::assertions::eventually;
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 use agon_client::models;
 
 /// The caller's own `matches_played` for a sport (0 if they have no stat row for
 /// it yet). Reads `/users/me`, whose profile carries one field per sport.
 pub(crate) async fn my_matches_played(config: &Client, sport: models::MatchType) -> i32 {
-    let me = users_me_get(config).await.expect("get me");
+    let me = config
+        .api()
+        .get_current_user()
+        .result()
+        .await
+        .expect("get me");
     let stats = &me.profile.stats;
     let matches_played = match sport {
         models::MatchType::Cricket => stats.cricket.as_ref().map(|s| s.matches_played),

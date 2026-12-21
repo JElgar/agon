@@ -1,5 +1,5 @@
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 use agon_client::models;
 
 /// An RFC-3339 UTC timestamp `hours` from now (negative => in the past). Used to
@@ -196,12 +196,13 @@ pub(crate) fn completed_match(
 /// A simple score for the two default sides ("a"/"b" client ids map to real
 /// side ids on the created match, so we read them off the created match).
 pub(crate) fn simple_score(side_a: &str, side_b: &str, a: u32, b: u32) -> models::Score {
-    models::Score::Simple(Box::new(models::SimpleScore {
+    models::Score::SimpleScore(models::ScoreSimpleScore {
+        type_: models::ScoreSimpleScoreType::Simple,
         entries: std::collections::HashMap::from([
             (side_a.to_string(), a),
             (side_b.to_string(), b),
         ]),
-    }))
+    })
 }
 
 /// The bearer token minted for an external (unaccounted) invitee, pulled off a
@@ -212,9 +213,9 @@ pub(crate) fn external_invite_token(match_: &models::Match) -> String {
         .players
         .iter()
         .find_map(|p| match &p.member {
-            models::Member::External(ext) => {
+            models::Member::ExternalMember(ext) => {
                 ext.invitation.as_ref().and_then(|inv| match &inv.kind {
-                    models::InvitationKind::Token(t) => Some(t.invite_token.clone()),
+                    models::InvitationKind::TokenInvitation(t) => Some(t.invite_token.clone()),
                     _ => None,
                 })
             }
@@ -232,7 +233,7 @@ pub(crate) fn side_id_for_user(match_: &models::Match, user_id: &str) -> String 
     match_
         .players
         .iter()
-        .find(|p| matches!(&p.member, models::Member::User(u) if u.user_id == user_id))
+        .find(|p| matches!(&p.member, models::Member::UserMember(u) if u.user_id == user_id))
         .and_then(|p| p.side_id.clone())
         .expect("player with a side assigned")
 }
@@ -245,7 +246,7 @@ pub(crate) fn player_id_for_user(match_: &models::Match, user_id: &str) -> Strin
         .players
         .iter()
         .find_map(|p| match &p.member {
-            models::Member::User(u) if u.user_id == user_id => Some(u.id.clone()),
+            models::Member::UserMember(u) if u.user_id == user_id => Some(u.id.clone()),
             _ => None,
         })
         .expect("player with that user id")
@@ -256,26 +257,31 @@ pub(crate) fn player_id_for_user(match_: &models::Match, user_id: &str) -> Strin
 /// counts toward their stats once accepted — the creator/self-added case has
 /// no invitation to accept in the first place.
 pub(crate) async fn accept_match_invitation(config: &Client, match_id: &str) {
-    let inbox = users_me_invitations_get(config, None, None, None)
+    let inbox = config
+        .api()
+        .list_my_invitations(None, None, None)
+        .result()
         .await
         .expect("inbox");
     let detail = inbox
         .items
         .iter()
         .find(|i| {
-            matches!(&i.context, models::InvitationContext::Match(ctx) if ctx.match_id == match_id)
+            matches!(&i.context, models::InvitationContext::MatchContext(ctx) if ctx.match_id == match_id)
         })
         .expect("match invitation in inbox");
-    invitations_invitation_id_respond_post(
-        config,
-        &detail.invitation.id,
-        models::RespondToInvitationInput {
-            response: models::InvitationResponse::Accepted,
-            side_id: None,
-        },
-    )
-    .await
-    .expect("accept invitation");
+    config
+        .api()
+        .respond_to_invitation(
+            &detail.invitation.id,
+            &models::RespondToInvitationInput {
+                response: models::InvitationResponse::Accepted,
+                side_id: None,
+            },
+        )
+        .result()
+        .await
+        .expect("accept invitation");
 }
 
 /// Makes `user_id` a `SideAdmin` of `side_id`. A plain player can't submit a
@@ -287,14 +293,16 @@ pub(crate) async fn grant_side_admin(
     side_id: &str,
     user_id: &str,
 ) {
-    matches_match_id_sides_side_id_admins_put(
-        admin_config,
-        match_id,
-        side_id,
-        models::SetSideAdminsInput {
-            user_ids: vec![user_id.to_string()],
-        },
-    )
-    .await
-    .expect("grant side admin");
+    admin_config
+        .api()
+        .set_side_admins(
+            match_id,
+            side_id,
+            &models::SetSideAdminsInput {
+                user_ids: vec![user_id.to_string()],
+            },
+        )
+        .result()
+        .await
+        .expect("grant side admin");
 }

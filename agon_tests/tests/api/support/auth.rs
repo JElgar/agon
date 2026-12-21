@@ -1,5 +1,5 @@
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 use agon_client::models;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use serde::{Deserialize, Serialize};
@@ -82,13 +82,13 @@ pub(crate) fn config_with_email(subject: &str, email: &str) -> Client {
 pub(crate) async fn new_user() -> (Client, models::User) {
     let subject = Uuid::new_v4().to_string();
     let config = config_for(&subject);
-    let user = users_post(
-        &config,
-        models::CreateUserInput {
+    let user = config
+        .api()
+        .create_user(&models::CreateUserInput {
             name: "Test User".to_string(),
-        },
-    )
-    .await
-    .expect("create user");
+        })
+        .result()
+        .await
+        .expect("create user");
     (config, user)
 }

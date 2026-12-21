@@ -1,7 +1,7 @@
 use crate::support::assertions::{assert_bad_request, assert_status_with_content};
 use crate::support::auth::{JwtData, config_with_email, new_user, sign_es256};
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 use agon_client::models;
 use uuid::Uuid;
 
@@ -9,7 +9,12 @@ use uuid::Uuid;
 async fn create_user_and_get_me() {
     let (config, user) = new_user().await;
 
-    let me = users_me_get(&config).await.expect("get me");
+    let me = config
+        .api()
+        .get_current_user()
+        .result()
+        .await
+        .expect("get me");
     assert_eq!(me.profile.id, user.profile.id);
     assert_eq!(me.email, user.email);
 }
@@ -20,14 +25,14 @@ async fn signup_email_comes_from_the_token() {
     let claimed_email = format!("claimed-{subject}@example.com");
     let config = config_with_email(&subject, &claimed_email);
 
-    let user = users_post(
-        &config,
-        models::CreateUserInput {
+    let user = config
+        .api()
+        .create_user(&models::CreateUserInput {
             name: "Token Email".to_string(),
-        },
-    )
-    .await
-    .expect("create user");
+        })
+        .result()
+        .await
+        .expect("create user");
 
     assert_eq!(
         user.email, claimed_email,
@@ -48,13 +53,13 @@ async fn signup_without_an_email_claim_is_rejected() {
     });
     let config = Client::new(&std::env::var("AGON_SERVICE_URL").unwrap(), &token).unwrap();
 
-    let response = users_post(
-        &config,
-        models::CreateUserInput {
+    let response = config
+        .api()
+        .create_user(&models::CreateUserInput {
             name: "No Email".to_string(),
-        },
-    )
-    .await;
+        })
+        .result()
+        .await;
     assert_status_with_content(response, reqwest::StatusCode::BAD_REQUEST, "email");
 }
 
@@ -64,7 +69,10 @@ async fn get_user_profile_by_id() {
     // A second user views the first's public profile.
     let (viewer_config, _viewer) = new_user().await;
 
-    let profile = users_user_id_get(&viewer_config, &subject.profile.id)
+    let profile = viewer_config
+        .api()
+        .get_user(&subject.profile.id)
+        .result()
         .await
         .expect("get profile");
     assert_eq!(profile.id, subject.profile.id);
@@ -75,15 +83,15 @@ async fn get_user_profile_by_id() {
 async fn update_me_changes_name() {
     let (config, _user) = new_user().await;
 
-    let updated = users_me_patch(
-        &config,
-        models::UpdateUserInput {
+    let updated = config
+        .api()
+        .update_current_user(&models::UpdateUserInput {
             name: Some("New Name".to_string()),
             profile_image_asset_id: None,
-        },
-    )
-    .await
-    .expect("patch me");
+        })
+        .result()
+        .await
+        .expect("patch me");
 
     assert_eq!(updated.profile.name, "New Name");
 }
@@ -97,13 +105,13 @@ async fn creating_a_user_with_a_duplicate_email_is_rejected() {
     // identities presenting the same authenticated email.
     let other_subject = Uuid::new_v4().to_string();
     let other_config = config_with_email(&other_subject, &user.email);
-    let response = users_post(
-        &other_config,
-        models::CreateUserInput {
+    let response = other_config
+        .api()
+        .create_user(&models::CreateUserInput {
             name: "Dupe".to_string(),
-        },
-    )
-    .await;
+        })
+        .result()
+        .await;
     // Email uniqueness is guarded. The API surfaces DAO conflicts as a 400
     // ValidationError (its consistent convention — there are no 409s), rather
     // than 409 Conflict.

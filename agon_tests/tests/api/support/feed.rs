@@ -1,18 +1,21 @@
 use crate::support::assertions::eventually;
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 
 /// Whether `match_id` is currently anywhere in the viewer's paged feed.
 pub(crate) async fn feed_contains(config: &Client, match_id: &str) -> bool {
     let mut cursor: Option<String> = None;
     loop {
-        let page = feed_get(config, cursor.as_deref(), Some(50), None, None, None, None)
+        let page = config
+            .api()
+            .get_user_feed(cursor.as_deref(), None, Some(50), None, None, None)
+            .result()
             .await
             .expect("list feed");
         if page
             .items
             .iter()
-            .any(|agon_client::models::FeedItem::Match(item)| item.id == match_id)
+            .any(|agon_client::models::FeedItem(item)| item.id == match_id)
         {
             return true;
         }

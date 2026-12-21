@@ -4,8 +4,8 @@
 
 use crate::support::assertions::{assert_status, assert_status_with_content};
 use crate::support::auth::new_user;
+use agon_client::ApiCall;
 use agon_client::Client;
-use agon_client::api::*;
 use agon_client::models;
 
 async fn players_tournament(
@@ -41,7 +41,10 @@ async fn players_tournament(
     if format == models::TournamentFormat::League {
         input.team_formation = Some("manual".to_string());
     }
-    tournaments_post(owner, input)
+    owner
+        .api()
+        .create_tournament(&input)
+        .result()
         .await
         .expect("create players tournament")
 }
@@ -53,7 +56,10 @@ fn join_input(token: Option<&str>) -> models::JoinTournamentInput {
 }
 
 async fn entry_statuses(config: &Client, tournament_id: &str) -> Vec<(String, String)> {
-    tournaments_tournament_id_entries_get(config, tournament_id, None, Some(50))
+    config
+        .api()
+        .list_tournament_entries(tournament_id, None, Some(50))
+        .result()
         .await
         .expect("list entries")
         .items
@@ -72,52 +78,81 @@ async fn a_private_tournament_is_joined_through_a_join_link() {
     let tournament = players_tournament(&owner, models::TournamentFormat::Rotating, None).await;
     assert!(tournament.open_join.is_none());
 
-    let res = tournaments_tournament_id_join_post(&player, &tournament.id, join_input(None)).await;
+    let res = player
+        .api()
+        .join_tournament(&tournament.id, &join_input(None))
+        .result()
+        .await;
     assert_status_with_content(res, reqwest::StatusCode::BAD_REQUEST, "private");
 
     // Only an admin can make a link.
-    let res = tournaments_tournament_id_join_links_post(&player, &tournament.id).await;
+    let res = player
+        .api()
+        .create_tournament_join_link(&tournament.id)
+        .result()
+        .await;
     assert_status(res, reqwest::StatusCode::FORBIDDEN);
-    let link = tournaments_tournament_id_join_links_post(&owner, &tournament.id)
+    let link = owner
+        .api()
+        .create_tournament_join_link(&tournament.id)
+        .result()
         .await
         .expect("create join link");
 
     // Asking again reuses the active link.
-    let again = tournaments_tournament_id_join_links_post(&owner, &tournament.id)
+    let again = owner
+        .api()
+        .create_tournament_join_link(&tournament.id)
+        .result()
         .await
         .expect("create join link again");
     assert_eq!(link.id, again.id);
 
     // Anyone can preview it before signing in.
     let public = Client::anonymous(&std::env::var("AGON_SERVICE_URL").unwrap()).unwrap();
-    let preview = tournament_join_links_by_token_token_get(&public, &link.token)
+    let preview = public
+        .api()
+        .get_tournament_join_link_preview(&link.token)
+        .result()
         .await
         .expect("preview");
     assert_eq!(preview.tournament_id, tournament.id);
     assert_eq!(preview.status, "open");
 
-    let entry =
-        tournaments_tournament_id_join_post(&player, &tournament.id, join_input(Some(&link.token)))
-            .await
-            .expect("join through link");
+    let entry = player
+        .api()
+        .join_tournament(&tournament.id, &join_input(Some(&link.token)))
+        .result()
+        .await
+        .expect("join through link");
     assert_eq!(entry.status, "accepted");
     assert_eq!(entry.entrant_id, player_user.profile.id);
-    let res =
-        tournaments_tournament_id_join_post(&player, &tournament.id, join_input(Some(&link.token)))
-            .await;
+    let res = player
+        .api()
+        .join_tournament(&tournament.id, &join_input(Some(&link.token)))
+        .result()
+        .await;
     assert_status(res, reqwest::StatusCode::CONFLICT);
 
-    let after = tournaments_tournament_id_get(&owner, &tournament.id)
+    let after = owner
+        .api()
+        .get_tournament(&tournament.id)
+        .result()
         .await
         .expect("get tournament");
     assert_eq!(after.entry_count, 1);
 
-    tournaments_tournament_id_join_links_join_link_id_delete(&owner, &tournament.id, &link.id)
+    owner
+        .api()
+        .revoke_tournament_join_link(&tournament.id, &link.id)
+        .result()
         .await
         .expect("revoke link");
-    let res =
-        tournaments_tournament_id_join_post(&late, &tournament.id, join_input(Some(&link.token)))
-            .await;
+    let res = late
+        .api()
+        .join_tournament(&tournament.id, &join_input(Some(&link.token)))
+        .result()
+        .await;
     assert_status(res, reqwest::StatusCode::NOT_FOUND);
 }
 
@@ -131,43 +166,56 @@ async fn an_open_tournament_takes_players_up_to_its_maximum() {
     let (c, _) = new_user().await;
     let tournament = players_tournament(&owner, models::TournamentFormat::Rotating, Some(2)).await;
 
-    let res = tournaments_tournament_id_open_join_put(
-        &a,
-        &tournament.id,
-        models::OpenJoinPolicyInput {
-            audience: models::OpenJoinAudience::Individuals,
-            min_matches_played: None,
-            requires_approval: false,
-            max_open_spots: None,
-        },
-    )
-    .await;
+    let res = a
+        .api()
+        .set_tournament_open_join(
+            &tournament.id,
+            &models::OpenJoinPolicyInput {
+                audience: models::OpenJoinAudience::Individuals,
+                min_matches_played: None,
+                requires_approval: false,
+                max_open_spots: None,
+            },
+        )
+        .result()
+        .await;
     assert_status(res, reqwest::StatusCode::FORBIDDEN);
-    let opened = tournaments_tournament_id_open_join_put(
-        &owner,
-        &tournament.id,
-        models::OpenJoinPolicyInput {
-            audience: models::OpenJoinAudience::Individuals,
-            min_matches_played: None,
-            requires_approval: false,
-            max_open_spots: None,
-        },
-    )
-    .await
-    .expect("open tournament");
+    let opened = owner
+        .api()
+        .set_tournament_open_join(
+            &tournament.id,
+            &models::OpenJoinPolicyInput {
+                audience: models::OpenJoinAudience::Individuals,
+                min_matches_played: None,
+                requires_approval: false,
+                max_open_spots: None,
+            },
+        )
+        .result()
+        .await
+        .expect("open tournament");
     assert!(opened.open_join.is_some());
 
     for config in [&a, &b] {
-        let entry = tournaments_tournament_id_join_post(config, &tournament.id, join_input(None))
+        let entry = config
+            .api()
+            .join_tournament(&tournament.id, &join_input(None))
+            .result()
             .await
             .expect("join open tournament");
         assert_eq!(entry.status, "accepted");
     }
-    let res = tournaments_tournament_id_join_post(&c, &tournament.id, join_input(None)).await;
+    let res = c
+        .api()
+        .join_tournament(&tournament.id, &join_input(None))
+        .result()
+        .await;
     assert_status_with_content(res, reqwest::StatusCode::CONFLICT, "full");
 
     // A leaves, which frees the spot for C.
-    tournaments_tournament_id_leave_post(&a, &tournament.id)
+    a.api()
+        .leave_tournament(&tournament.id)
+        .result()
         .await
         .expect("leave");
     assert!(
@@ -176,15 +224,24 @@ async fn an_open_tournament_takes_players_up_to_its_maximum() {
             .iter()
             .any(|(id, _)| id == &a_user.profile.id)
     );
-    tournaments_tournament_id_join_post(&c, &tournament.id, join_input(None))
+    c.api()
+        .join_tournament(&tournament.id, &join_input(None))
+        .result()
         .await
         .expect("join after a spot frees up");
 
     // Closing it again stops new joins.
-    tournaments_tournament_id_open_join_delete(&owner, &tournament.id)
+    owner
+        .api()
+        .clear_tournament_open_join(&tournament.id)
+        .result()
         .await
         .expect("close tournament");
-    let res = tournaments_tournament_id_join_post(&a, &tournament.id, join_input(None)).await;
+    let res = a
+        .api()
+        .join_tournament(&tournament.id, &join_input(None))
+        .result()
+        .await;
     assert_status_with_content(res, reqwest::StatusCode::BAD_REQUEST, "private");
 }
 
@@ -203,44 +260,61 @@ async fn asking_to_join_waits_for_an_admin() {
         max_open_spots: None,
     };
     policy.requires_approval = true;
-    tournaments_tournament_id_open_join_put(&owner, &tournament.id, policy)
+    owner
+        .api()
+        .set_tournament_open_join(&tournament.id, &policy)
+        .result()
         .await
         .expect("open with approval");
 
     for config in [&a, &b] {
-        let entry = tournaments_tournament_id_join_post(config, &tournament.id, join_input(None))
+        let entry = config
+            .api()
+            .join_tournament(&tournament.id, &join_input(None))
+            .result()
             .await
             .expect("ask to join");
         assert_eq!(entry.status, "requested");
     }
-    let res = tournaments_tournament_id_join_post(&a, &tournament.id, join_input(None)).await;
+    let res = a
+        .api()
+        .join_tournament(&tournament.id, &join_input(None))
+        .result()
+        .await;
     assert_status_with_content(res, reqwest::StatusCode::CONFLICT, "already asked");
-    let pending = tournaments_tournament_id_get(&owner, &tournament.id)
+    let pending = owner
+        .api()
+        .get_tournament(&tournament.id)
+        .result()
         .await
         .expect("get tournament");
     assert_eq!(pending.entry_count, 0);
 
     // Only an admin can approve.
-    let res = tournaments_tournament_id_entries_entrant_id_approve_post(
-        &b,
-        &tournament.id,
-        &a_user.profile.id,
-    )
-    .await;
+    let res = b
+        .api()
+        .approve_tournament_entry(&tournament.id, &a_user.profile.id)
+        .result()
+        .await;
     assert_status(res, reqwest::StatusCode::FORBIDDEN);
-    let approved = tournaments_tournament_id_entries_entrant_id_approve_post(
-        &owner,
-        &tournament.id,
-        &a_user.profile.id,
-    )
-    .await
-    .expect("approve");
+    let approved = owner
+        .api()
+        .approve_tournament_entry(&tournament.id, &a_user.profile.id)
+        .result()
+        .await
+        .expect("approve");
     assert_eq!(approved.status, "accepted");
-    tournaments_tournament_id_entries_entrant_id_delete(&owner, &tournament.id, &b_user.profile.id)
+    owner
+        .api()
+        .withdraw_tournament_entry(&tournament.id, &b_user.profile.id)
+        .result()
         .await
         .expect("decline");
 
-    let after = tournaments_tournament_id_get(&owner, &tournament.id)
+    let after = owner
+        .api()
+        .get_tournament(&tournament.id)
+        .result()
         .await
         .expect("get tournament");
     assert_eq!(after.entry_count, 1);
@@ -257,39 +331,52 @@ async fn nobody_joins_after_the_start() {
     let (a, a_user) = new_user().await;
     let (late, _) = new_user().await;
     let tournament = players_tournament(&owner, models::TournamentFormat::Rotating, None).await;
-    tournaments_tournament_id_open_join_put(
-        &owner,
-        &tournament.id,
-        models::OpenJoinPolicyInput {
-            audience: models::OpenJoinAudience::Individuals,
-            min_matches_played: None,
-            requires_approval: false,
-            max_open_spots: None,
-        },
-    )
-    .await
-    .expect("open tournament");
-    tournaments_tournament_id_entries_post(
-        &owner,
-        &tournament.id,
-        models::AddTournamentEntryInput {
-            entrant_id: owner_user.profile.id.clone(),
-            seed: None,
-            guest_name: None,
-        },
-    )
-    .await
-    .expect("add owner");
-    tournaments_tournament_id_join_post(&a, &tournament.id, join_input(None))
+    owner
+        .api()
+        .set_tournament_open_join(
+            &tournament.id,
+            &models::OpenJoinPolicyInput {
+                audience: models::OpenJoinAudience::Individuals,
+                min_matches_played: None,
+                requires_approval: false,
+                max_open_spots: None,
+            },
+        )
+        .result()
+        .await
+        .expect("open tournament");
+    owner
+        .api()
+        .add_tournament_entry(
+            &tournament.id,
+            &models::AddTournamentEntryInput {
+                entrant_id: owner_user.profile.id.clone(),
+                seed: None,
+                guest_name: None,
+            },
+        )
+        .result()
+        .await
+        .expect("add owner");
+    a.api()
+        .join_tournament(&tournament.id, &join_input(None))
+        .result()
         .await
         .expect("join");
-    tournaments_tournament_id_start_post(&owner, &tournament.id)
+    owner
+        .api()
+        .start_tournament(&tournament.id)
+        .result()
         .await
         .expect("start");
 
-    let res = tournaments_tournament_id_join_post(&late, &tournament.id, join_input(None)).await;
+    let res = late
+        .api()
+        .join_tournament(&tournament.id, &join_input(None))
+        .result()
+        .await;
     assert_status_with_content(res, reqwest::StatusCode::BAD_REQUEST, "started");
-    let res = tournaments_tournament_id_leave_post(&a, &tournament.id).await;
+    let res = a.api().leave_tournament(&tournament.id).result().await;
     assert_status(res, reqwest::StatusCode::BAD_REQUEST);
     assert!(
         entry_statuses(&owner, &tournament.id)
@@ -327,20 +414,31 @@ async fn a_teams_tournament_cannot_be_opened_to_individuals() {
         generation: None,
         open_join: None,
     };
-    let tournament = tournaments_post(&owner, input).await.expect("create");
-    let res = tournaments_tournament_id_open_join_put(
-        &owner,
-        &tournament.id,
-        models::OpenJoinPolicyInput {
-            audience: models::OpenJoinAudience::Individuals,
-            min_matches_played: None,
-            requires_approval: false,
-            max_open_spots: None,
-        },
-    )
-    .await;
+    let tournament = owner
+        .api()
+        .create_tournament(&input)
+        .result()
+        .await
+        .expect("create");
+    let res = owner
+        .api()
+        .set_tournament_open_join(
+            &tournament.id,
+            &models::OpenJoinPolicyInput {
+                audience: models::OpenJoinAudience::Individuals,
+                min_matches_played: None,
+                requires_approval: false,
+                max_open_spots: None,
+            },
+        )
+        .result()
+        .await;
     assert_status(res, reqwest::StatusCode::BAD_REQUEST);
-    let res = tournaments_tournament_id_join_links_post(&owner, &tournament.id).await;
+    let res = owner
+        .api()
+        .create_tournament_join_link(&tournament.id)
+        .result()
+        .await;
     assert_status(res, reqwest::StatusCode::BAD_REQUEST);
 }
 
@@ -356,62 +454,80 @@ async fn a_squad_tournament_takes_guests() {
         guest_name: None,
     };
     guest.guest_name = Some("Sam".to_string());
-    let guest_entry = tournaments_tournament_id_entries_post(&owner, &tournament.id, guest)
+    let guest_entry = owner
+        .api()
+        .add_tournament_entry(&tournament.id, &guest)
+        .result()
         .await
         .expect("add guest");
     assert_eq!(guest_entry.display_name.as_deref(), Some("Sam"));
-    tournaments_tournament_id_entries_post(
-        &owner,
-        &tournament.id,
-        models::AddTournamentEntryInput {
-            entrant_id: owner_user.profile.id.clone(),
-            seed: None,
-            guest_name: None,
-        },
-    )
-    .await
-    .expect("add owner");
+    owner
+        .api()
+        .add_tournament_entry(
+            &tournament.id,
+            &models::AddTournamentEntryInput {
+                entrant_id: owner_user.profile.id.clone(),
+                seed: None,
+                guest_name: None,
+            },
+        )
+        .result()
+        .await
+        .expect("add owner");
 
     for (squad, entrant, name, colour) in [
         (0, &guest_entry.entrant_id, "Reds", "red"),
         (1, &owner_user.profile.id, "Blues", "blue"),
     ] {
-        tournaments_tournament_id_entries_entrant_id_squad_post(
-            &owner,
-            &tournament.id,
-            entrant,
-            models::AssignTournamentEntrySquadInput { squad },
-        )
-        .await
-        .expect("assign squad");
-        tournaments_tournament_id_squads_squad_put(
-            &owner,
-            &tournament.id,
-            squad,
-            models::SetSquadLabelInput {
-                name: name.to_string(),
-                colour: colour.to_string(),
-            },
-        )
-        .await
-        .expect("label squad");
+        owner
+            .api()
+            .assign_tournament_entry_squad(
+                &tournament.id,
+                entrant,
+                &models::AssignTournamentEntrySquadInput { squad },
+            )
+            .result()
+            .await
+            .expect("assign squad");
+        owner
+            .api()
+            .set_tournament_squad_label(
+                &tournament.id,
+                squad,
+                &models::SetSquadLabelInput {
+                    name: name.to_string(),
+                    colour: colour.to_string(),
+                },
+            )
+            .result()
+            .await
+            .expect("label squad");
     }
-    tournaments_tournament_id_start_post(&owner, &tournament.id)
+    owner
+        .api()
+        .start_tournament(&tournament.id)
+        .result()
         .await
         .expect("start");
 
-    let matches = tournaments_tournament_id_matches_get(&owner, &tournament.id, None, Some(50))
+    let matches = owner
+        .api()
+        .list_tournament_matches(&tournament.id, None, Some(50))
+        .result()
         .await
         .expect("list matches");
     let first = matches.items.first().expect("a fixture");
-    let match_ = matches_match_id_get(&owner, &first.id)
+    let match_ = owner
+        .api()
+        .get_match(&first.id)
+        .result()
         .await
         .expect("get match");
     let guest = match_
         .players
         .iter()
         .find_map(|p| match &p.member {
-            models::Member::External(m) if m.id == guest_entry.entrant_id => Some(m),
+            models::Member::ExternalMember(m) if m.id == guest_entry.entrant_id => Some(m),
             _ => None,
         })
         .expect("the guest plays in the fixture under their entry id");

@@ -58,7 +58,7 @@ run:
 # agon_worker: consumes the DynamoDB stream + runs the Temporal workflows
 # (feed fan-out, accept-invitation). Needs the `full` docker-compose profile
 # up (Temporal) — see local/README.md. Requires protobuf-compiler (`protoc`)
-# to build, unlike agon_service. Locally, also needs run-stream-bridge
+# to build, as does agon_service. Locally, also needs run-stream-bridge
 # running alongside it (a separate terminal) or it'll just idle — see that
 # target's comment.
 run-worker:

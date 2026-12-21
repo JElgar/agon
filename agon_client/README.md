@@ -1,6 +1,6 @@
 # Agon HTTP client
 
-Run `make generate-api-spec` at the repository root before the first Cargo
+Run `make generate-api-spec` at the repository root with `protoc` installed before the first Cargo
 build and after API changes. This compiles the service and exports its
 OpenAPI document to the ignored `schema.json` without starting a server.
 Cargo generates the Rust client in its build directory.

@@ -16,7 +16,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
-      - run: brew install xcodegen
+      - run: brew install xcodegen protobuf
       - run: agon_ios/prepare.sh
       - uses: actions/setup-java@v5
         with:

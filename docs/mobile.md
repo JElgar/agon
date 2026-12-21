@@ -5,7 +5,8 @@ sample players, call the Rust planner with seed 1 and increment the seed on
 each shuffle. No account, server, API keys or web build are needed.
 
 Run commands from the repository root. Use stable Rust with rustup (the
-workspace uses edition 2024) and Bash on Linux or macOS.
+workspace uses edition 2024) and Bash on Linux or macOS. The service schema export
+requires `protoc` (install `protobuf-compiler` on Ubuntu or `protobuf` with Homebrew).
 
 ## Shared code
 

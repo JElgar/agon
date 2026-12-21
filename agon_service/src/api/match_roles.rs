@@ -88,7 +88,11 @@ impl MatchRolesApi {
     /// transfer *to* an accepted roster player (never to a non-playing
     /// organiser). `created_by_user_id` is unaffected — see its own doc
     /// comment for why it's a separate, immutable concept.
-    #[oai(path = "/matches/:match_id/transfer-ownership", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/transfer-ownership",
+        method = "post",
+        operation_id = "transfer_match_ownership"
+    )]
     async fn transfer_match_ownership(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -148,7 +152,11 @@ impl MatchRolesApi {
     /// or remove the `Owner` role, or to change the current owner's own
     /// role — `POST /matches/:match_id/transfer-ownership` is the only way
     /// either of those moves.
-    #[oai(path = "/matches/:match_id/players/:player_id/role", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/players/:player_id/role",
+        method = "post",
+        operation_id = "set_match_player_role"
+    )]
     async fn set_match_player_role(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -213,7 +221,11 @@ impl MatchRolesApi {
     /// `caller_can_manage_side`). A granted user doesn't need to be on the
     /// side, or on the roster at all — see `MatchRecord::side_authority`'s
     /// doc comment.
-    #[oai(path = "/matches/:match_id/sides/:side_id/admins", method = "put")]
+    #[oai(
+        path = "/matches/:match_id/sides/:side_id/admins",
+        method = "put",
+        operation_id = "set_side_admins"
+    )]
     async fn set_side_admins(
         &self,
         Data(dao): Data<&dao::Dao>,

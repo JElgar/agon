@@ -51,6 +51,7 @@ pub(crate) struct MatchSide {
     /// feed's `FeedMatch` (which never fetches the full roster) it comes from
     /// a denormalized cache refreshed whenever the roster changes, so it can
     /// occasionally lag a just-now roster change.
+    #[oai(nullable)]
     pub(crate) roster_preview: Option<Vec<RosterPreviewPlayer>>,
     /// Total players currently on this side — unlike `roster_preview`, always
     /// present regardless of roster size, so callers can show "4/10" (with
@@ -250,6 +251,7 @@ pub(crate) struct Match {
     /// that decides whether to show a "join" affordance at all) — `None` on
     /// every other `Match`-returning response, not because it doesn't
     /// apply, just because nothing reads it there.
+    #[oai(nullable)]
     pub(crate) viewer_team_join_side_ids: Option<Vec<String>>,
     /// This match's open-join scope and policy, set via `PUT
     /// /matches/:match_id/open-join`. `None` means invite/link/team-only —

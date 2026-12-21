@@ -52,7 +52,11 @@ pub(super) struct ScoresApi;
 
 #[OpenApi]
 impl ScoresApi {
-    #[oai(path = "/matches/:match_id/score-submissions", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/score-submissions",
+        method = "get",
+        operation_id = "list_score_submissions"
+    )]
     async fn list_score_submissions(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -95,7 +99,8 @@ impl ScoresApi {
 
     #[oai(
         path = "/matches/:match_id/score-submissions/:submission_id/respond",
-        method = "post"
+        method = "post",
+        operation_id = "respond_to_score_submission"
     )]
     async fn respond_to_score_submission(
         &self,

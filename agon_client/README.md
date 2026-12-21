@@ -12,7 +12,7 @@ fields the workflows need. Both bindings call the same `Client::execute`.
 The typed Rust API below is available in native builds.
 
 ```rust
-use agon_client::{Client, Event, api};
+use agon_client::{Client, Event};
 use agon_core::football::LiveEvent;
 
 async fn count_cards(client: &Client, id: &str) -> Result<usize, agon_client::Error> {
@@ -30,12 +30,16 @@ a 30-second timeout and reject redirects. Keep external uploads separate.
 
 ## Adding an endpoint
 
-1. Update the Poem service and run `make generate` at the repository root.
-   This refreshes the local schema and the UI's TypeScript types.
-2. Use the generated function in `agon_client::api`, for example
-   `api::matches_match_id_get(&client, id).await?`. Parameters follow the
-   service contract order. All body and response types are in `models`.
-   Use `cargo doc --no-deps -p agon_client` to browse the signatures.
+1. Give the Poem handler a unique, stable `operation_id` such as `get_match`.
+   Run `make generate` at the repository root to refresh the local schema
+   and TypeScript types.
+2. Import `agon_client::ApiCall` and call the Progenitor method directly,
+   for example `client.api().get_match(id).result().await?`. The extension
+   unwraps the body and converts failures to `agon_client::Error`.
+   Pass path parameters in URL order, query parameters in alphabetical
+   order and the borrowed body last. Request and response types are in
+   `agon_client::models`. Use `client.pair_device(&input).await?` for pairing
+   so the caller sees both `Pairing::Pending` and `Pairing::Paired`.
 3. Put reusable request orchestration on `Client`. Keep pure rules in
    `agon_core` and user interface state in the host.
 4. Run `cargo test --locked -p agon_client` and
@@ -44,18 +48,20 @@ a 30-second timeout and reject redirects. Keep external uploads separate.
 
 ## Generation details
 
-CI exports the schema from the service on each build. `build.rs` assigns
-missing operation IDs and simplifies description-only reference wrappers
-in memory before running Progenitor. It checks the operation count
-and preserves optional collections so an omitted PATCH field differs from
-an explicit empty array. Named Serde variants come from the OpenAPI
-discriminator mapping. For live events, `Event` selects the sport and then
-reuses the corresponding `agon_core` enum to decode `kind` on the same object.
+Poem declares operation IDs, discriminator mappings and nullable collections.
+Use `#[oai(nullable)]` on optional collections that accept null. This keeps
+an omitted PATCH field distinct from an explicit empty array in Progenitor.
+The service test checks that every operation has a unique ID.
 
-Progenitor accepts only one payload type in each success or error group.
-The generator checks and removes seven secondary responses from its in-memory
-view. The client interprets their raw responses as `Pairing::Pending` for
-empty 202 or `Error::Conflict(RosterConflict)` for JSON 409. Other HTTP
-errors retain their status and message. Transport and decoding errors have
-no HTTP status. The binding dispatcher accepts only known method and path
-templates. Rust callers use the typed API directly.
+Progenitor generates the tagged models. The one replacement is
+`LiveEventInput`. Its `Event` selects the sport and reuses the matching
+`agon_core` enum to decode `kind` on the same object. The native build
+also unwraps references with description-only `allOf` wrappers to avoid
+duplicate Rust types.
+
+Progenitor 0.11 accepts one payload type per success or error group.
+The native generator omits the empty pairing 202 and JSON roster 409
+responses only from its private input. The client decodes them as
+`Pairing::Pending` and `Error::Conflict(RosterConflict)`. Poem still
+documents every status and body for all consumers. The generated UniFFI
+dispatcher accepts only known method and path templates.

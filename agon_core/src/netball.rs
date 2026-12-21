@@ -225,11 +225,13 @@ pub struct NetballScore {
     /// `None` for a quarter-only-scored or manually-entered result, which
     /// has no such detail.
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub goals: Option<Vec<NetballGoalEvent>>,
     /// Non-scoring infringements, for stat display — same role as
     /// `FootballScore.cards`. `None` for a quarter-only-scored or
     /// manually-entered result.
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub fouls: Option<Vec<NetballFoulEvent>>,
     /// The most recent period marker seen, if any. `None` for a result with
     /// no live detail behind it.
@@ -238,12 +240,14 @@ pub struct NetballScore {
     /// When each period marker was recorded, keyed by kind — same convention
     /// as `FootballScore.period_times`.
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub period_times: Option<HashMap<NetballPeriod, chrono::DateTime<chrono::Utc>>>,
     /// The score *as of* each quarter-end marker — this is what lets a
     /// client render "Q1 12-9, Q2 22-18, ..." regardless of which
     /// live-scoring method produced it (see `NetballPeriodEvent::score`'s
     /// doc comment).
     #[cfg_attr(feature = "wasm", tsify(optional))]
+    #[cfg_attr(feature = "openapi", oai(nullable))]
     pub period_scores: Option<HashMap<NetballPeriod, HashMap<String, u32>>>,
 }
 

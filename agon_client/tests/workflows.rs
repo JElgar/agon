@@ -1,4 +1,4 @@
-use agon_client::{Client, Error, api, models};
+use agon_client::{ApiCall, Client, Error, models};
 use serde_json::{Value, json};
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
@@ -134,10 +134,10 @@ async fn preserves_mixed_errors() {
         .mount(&server)
         .await;
     let input = serde_json::from_value(json!({})).unwrap();
-    assert!(
-        matches!(api::matches_match_id_join_post(&client,"full",input).await,
-        Err(Error::Conflict(c)) if matches!(c.kind,models::RosterConflictKind::SideFull))
-    );
+    assert!(matches!(
+        client.api().join_match("full", &input).result().await,
+        Err(Error::Conflict(c)) if matches!(c.kind, models::RosterConflictKind::SideFull)
+    ));
     Mock::given(method("POST"))
         .and(path("/matches/closed/join"))
         .respond_with(ResponseTemplate::new(403).set_body_string("closed"))
@@ -155,6 +155,20 @@ async fn preserves_mixed_errors() {
     assert_eq!(response.status, 403);
     assert_eq!(response.body.as_deref(), Some("closed"));
     assert_eq!(response.content_type, "text/plain");
+}
+
+#[test]
+fn score_uses_the_service_discriminator() {
+    let body = json!({"type":"Simple","entries":{"home":1,"away":0}});
+    let score = serde_json::from_value::<models::Score>(body.clone()).unwrap();
+    assert!(matches!(score, models::Score::SimpleScore(_)));
+    assert_eq!(serde_json::to_value(score).unwrap(), body);
+    for invalid in [
+        json!({"entries":{}}),
+        json!({"type":"Unknown","entries":{}}),
+    ] {
+        assert!(serde_json::from_value::<models::Score>(invalid).is_err());
+    }
 }
 
 #[test]

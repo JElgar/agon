@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 
-use crate::{api, generated, models};
+use crate::{generated, models};
 use futures_util::StreamExt;
 
 /// Both tags are on the same JSON object. Each shared sport enum consumes
@@ -119,7 +119,21 @@ pub(crate) async fn text(stream: generated::ByteStream) -> Result<String, Error>
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
-pub(crate) async fn finish<T, E: Into<ErrorBody>>(
+/// Unwrap the response and normalize HTTP and transport failures on any
+/// Progenitor request, without generating a second function per operation.
+pub trait ApiCall<T> {
+    fn result(self) -> impl Future<Output = Result<T, Error>>;
+}
+impl<T, E: Into<ErrorBody>, F> ApiCall<T> for F
+where
+    F: Future<Output = Result<generated::ResponseValue<T>, generated::Error<E>>>,
+{
+    async fn result(self) -> Result<T, Error> {
+        finish(self.await).await
+    }
+}
+
+async fn finish<T, E: Into<ErrorBody>>(
     response: Result<generated::ResponseValue<T>, generated::Error<E>>,
 ) -> Result<T, Error> {
     use generated::Error::*;
@@ -201,6 +215,20 @@ pub(crate) fn snapshot_reply(snapshot: Snapshot) -> Result<Reply, Error> {
 }
 
 impl Client {
+    /// The schema-generated operations for this session.
+    pub fn api(&self) -> &generated::Client {
+        &self.0
+    }
+
+    pub async fn pair_device(&self, input: &models::PairDeviceInput) -> Result<Pairing, Error> {
+        match self.api().pair_device(input).await {
+            Err(generated::Error::UnexpectedResponse(r)) if r.status() == 202 => {
+                Ok(Pairing::Pending)
+            }
+            response => finish(response).await.map(Pairing::Paired),
+        }
+    }
+
     pub fn new(base_url: &str, token: &str) -> Result<Self, Error> {
         Self::connect(base_url, Some(token))
     }
@@ -244,7 +272,11 @@ impl Client {
         cursor: Option<&str>,
         limit: u32,
     ) -> Result<Page, Error> {
-        let page = api::matches_match_id_live_events_get(self, id, cursor, Some(limit)).await?;
+        let page = self
+            .api()
+            .list_live_events(id, cursor, Some(limit))
+            .result()
+            .await?;
         Ok(Page {
             items: page
                 .items
@@ -279,11 +311,11 @@ impl Client {
 
     /// The counter advances even on deletes. Never infer it from the log.
     pub async fn live_seq(&self, id: &str) -> Result<u32, Error> {
-        Ok(api::matches_match_id_live_seq_get(self, id).await?.last_seq)
+        Ok(self.api().get_live_seq(id).result().await?.last_seq)
     }
 
     pub async fn score(&self, id: &str) -> Result<Option<models::Score>, Error> {
-        match api::matches_match_id_score_get(self, id).await {
+        match self.api().get_match_score(id).result().await {
             Err(Error::Api { status: 404, .. }) => Ok(None),
             result => result.map(Some),
         }
@@ -296,20 +328,21 @@ impl Client {
         expected_last_seq: u32,
         events: Vec<models::NewLiveEventInput>,
     ) -> Result<models::LiveScoreSnapshot, Error> {
-        api::matches_match_id_live_events_post(
-            self,
-            id,
-            models::AppendLiveEventsInput {
-                expected_last_seq,
-                events,
-            },
-        )
-        .await
+        self.api()
+            .append_live_events(
+                id,
+                &models::AppendLiveEventsInput {
+                    expected_last_seq,
+                    events,
+                },
+            )
+            .result()
+            .await
     }
 
     /// Use the physical event selected by the user. A stale selection must fail.
     pub async fn undo(&self, id: &str, seq: u32) -> Result<models::LiveScoreSnapshot, Error> {
-        api::matches_match_id_live_events_seq_delete(self, id, seq).await
+        self.api().delete_live_event(id, seq).result().await
     }
     pub async fn amend(
         &self,
@@ -317,6 +350,6 @@ impl Client {
         seq: u32,
         event: Event,
     ) -> Result<models::LiveScoreSnapshot, Error> {
-        api::matches_match_id_live_events_seq_patch(self, id, seq, event).await
+        self.api().amend_live_event(id, seq, &event).result().await
     }
 }

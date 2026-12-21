@@ -108,7 +108,7 @@ pub(super) struct MatchesApi;
 
 #[OpenApi]
 impl MatchesApi {
-    #[oai(path = "/matches", method = "get")]
+    #[oai(path = "/matches", method = "get", operation_id = "list_matches")]
     async fn list_matches(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -315,7 +315,11 @@ impl MatchesApi {
         })))
     }
 
-    #[oai(path = "/matches/:match_id", method = "get")]
+    #[oai(
+        path = "/matches/:match_id",
+        method = "get",
+        operation_id = "get_match"
+    )]
     async fn get_match(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -327,7 +331,7 @@ impl MatchesApi {
         get_match(dao, device_touch, assets, jwt_data, match_id).await
     }
 
-    #[oai(path = "/matches", method = "post")]
+    #[oai(path = "/matches", method = "post", operation_id = "create_match")]
     async fn create_match(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -350,7 +354,11 @@ impl MatchesApi {
     ///
     /// Owner or admin only. Rejects a match that isn't in progress, or one
     /// that belongs to a league or knockout tournament.
-    #[oai(path = "/matches/:match_id/convert-to-tournament", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/convert-to-tournament",
+        method = "post",
+        operation_id = "convert_match_to_tournament"
+    )]
     async fn convert_match_to_tournament(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -372,7 +380,8 @@ impl MatchesApi {
     /// series, or one already in a tournament.
     #[oai(
         path = "/matches/:match_id/convert-to-open-tournament",
-        method = "post"
+        method = "post",
+        operation_id = "convert_scheduled_match_to_tournament"
     )]
     async fn convert_scheduled_match_to_tournament(
         &self,
@@ -383,7 +392,11 @@ impl MatchesApi {
         convert_to_tournament::convert_scheduled_match_to_tournament(dao, jwt_data, match_id).await
     }
 
-    #[oai(path = "/matches/:match_id", method = "patch")]
+    #[oai(
+        path = "/matches/:match_id",
+        method = "patch",
+        operation_id = "update_match"
+    )]
     async fn update_match(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -400,7 +413,11 @@ impl MatchesApi {
     /// completed`, for clients that can't send a PATCH (the Garmin watch
     /// app). A paired device may call this and nothing else on the match.
     /// For a live-scored match the score is derived from its live events.
-    #[oai(path = "/matches/:match_id/finish", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/finish",
+        method = "post",
+        operation_id = "finish_match"
+    )]
     async fn finish_match(
         &self,
         Data(dao): Data<&dao::Dao>,

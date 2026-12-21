@@ -8,7 +8,7 @@ publish = false
 # code generator on the host when building agon_core_wasm.
 [features]
 default = ["native-codegen"]
-native-codegen = ["dep:progenitor", "dep:prettyplease", "dep:syn", "dep:heck", "dep:quote"]
+native-codegen = ["dep:progenitor"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -34,7 +34,3 @@ wiremock = "0.6"
 [build-dependencies]
 progenitor = { version = "0.11.2", default-features = false, optional = true }
 serde_json = "1"
-prettyplease = { version = "0.2", optional = true }
-syn = { version = "2", features = ["full"], optional = true }
-heck = { version = "0.5", optional = true }
-quote = { version = "1", optional = true }

@@ -105,7 +105,11 @@ impl WaitlistApi {
     ///
     /// Queue for a spot on a match/side that isn't free right now — see
     /// `WaitlistJoinResponse`'s doc comment.
-    #[oai(path = "/matches/:match_id/waitlist/join", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/waitlist/join",
+        method = "post",
+        operation_id = "waitlist_join"
+    )]
     async fn waitlist_join(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -251,7 +255,11 @@ impl WaitlistApi {
     }
 
     /// List a match's waitlist, longest-waiting first.
-    #[oai(path = "/matches/:match_id/waitlist", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/waitlist",
+        method = "get",
+        operation_id = "get_waitlist"
+    )]
     async fn get_waitlist(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -283,7 +291,11 @@ impl WaitlistApi {
     ///
     /// The waiting player themselves, or a match admin, may cancel a
     /// waitlist entry. Idempotent, same as `POST /matches/:match_id/leave`.
-    #[oai(path = "/matches/:match_id/waitlist/:user_id", method = "delete")]
+    #[oai(
+        path = "/matches/:match_id/waitlist/:user_id",
+        method = "delete",
+        operation_id = "leave_waitlist"
+    )]
     async fn leave_waitlist(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -317,7 +329,11 @@ impl WaitlistApi {
     ///
     /// Admin-only, and only if one is actually free — see
     /// `MoveInFromWaitlistResponse`'s doc comment.
-    #[oai(path = "/matches/:match_id/waitlist/:user_id/move-in", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/waitlist/:user_id/move-in",
+        method = "post",
+        operation_id = "move_in_from_waitlist"
+    )]
     async fn move_in_from_waitlist(
         &self,
         Data(dao): Data<&dao::Dao>,

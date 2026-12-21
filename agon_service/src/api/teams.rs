@@ -207,7 +207,11 @@ pub(super) struct TeamsApi;
 
 #[OpenApi]
 impl TeamsApi {
-    #[oai(path = "/users/me/teams", method = "get")]
+    #[oai(
+        path = "/users/me/teams",
+        method = "get",
+        operation_id = "list_my_teams"
+    )]
     async fn list_my_teams(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -235,7 +239,11 @@ impl TeamsApi {
 
     /// The teams the caller follows, paginated. Tournament squad teams are
     /// left out (they can't be followed through the team endpoints).
-    #[oai(path = "/users/me/followed-teams", method = "get")]
+    #[oai(
+        path = "/users/me/followed-teams",
+        method = "get",
+        operation_id = "list_my_followed_teams"
+    )]
     async fn list_my_followed_teams(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -263,7 +271,7 @@ impl TeamsApi {
         })))
     }
 
-    #[oai(path = "/teams/search", method = "get")]
+    #[oai(path = "/teams/search", method = "get", operation_id = "search_teams")]
     async fn search_teams(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -303,7 +311,7 @@ impl TeamsApi {
         })))
     }
 
-    #[oai(path = "/teams", method = "post")]
+    #[oai(path = "/teams", method = "post", operation_id = "create_team")]
     async fn create_team(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -392,7 +400,7 @@ impl TeamsApi {
         ))))
     }
 
-    #[oai(path = "/teams/:team_id", method = "get")]
+    #[oai(path = "/teams/:team_id", method = "get", operation_id = "get_team")]
     async fn get_team(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -425,7 +433,11 @@ impl TeamsApi {
     /// Split out from `Team` itself (see its doc comment) so a large roster
     /// doesn't grow the team response unboundedly, and so a client can page
     /// through it the same way it already does a user's followers.
-    #[oai(path = "/teams/:team_id/members", method = "get")]
+    #[oai(
+        path = "/teams/:team_id/members",
+        method = "get",
+        operation_id = "list_team_members"
+    )]
     async fn list_team_members(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -462,7 +474,11 @@ impl TeamsApi {
         })))
     }
 
-    #[oai(path = "/teams/:team_id/members", method = "post")]
+    #[oai(
+        path = "/teams/:team_id/members",
+        method = "post",
+        operation_id = "add_team_members"
+    )]
     async fn add_team_members(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -515,7 +531,11 @@ impl TeamsApi {
         ))))
     }
 
-    #[oai(path = "/teams/:team_id", method = "patch")]
+    #[oai(
+        path = "/teams/:team_id",
+        method = "patch",
+        operation_id = "update_team"
+    )]
     async fn update_team(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -583,7 +603,11 @@ impl TeamsApi {
         }
     }
 
-    #[oai(path = "/teams/:team_id/members/:member_id", method = "delete")]
+    #[oai(
+        path = "/teams/:team_id/members/:member_id",
+        method = "delete",
+        operation_id = "remove_team_member"
+    )]
     async fn remove_team_member(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -645,7 +669,11 @@ impl TeamsApi {
     /// which is permanent (see `AssignableTeamRole`'s doc comment). Owner or
     /// admin may call this; the target can't be the team's owner (their role
     /// can't be changed by anyone, including themselves).
-    #[oai(path = "/teams/:team_id/members/:member_id", method = "patch")]
+    #[oai(
+        path = "/teams/:team_id/members/:member_id",
+        method = "patch",
+        operation_id = "update_team_member_role"
+    )]
     async fn update_team_member_role(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -692,7 +720,11 @@ impl TeamsApi {
     /// Permanently delete a team — owner-only. Cascades: every membership and
     /// follow edge in the team's partition is deleted along with it
     /// (`Dao::delete_team`), not just the team's own meta item.
-    #[oai(path = "/teams/:team_id", method = "delete")]
+    #[oai(
+        path = "/teams/:team_id",
+        method = "delete",
+        operation_id = "delete_team"
+    )]
     async fn delete_team(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -728,7 +760,11 @@ impl TeamsApi {
     /// at which point this works. Without that block a leaving owner would
     /// take the role with them, leaving the team permanently ownerless (no
     /// transfer flow to recover with once nobody holds it).
-    #[oai(path = "/teams/:team_id/leave", method = "post")]
+    #[oai(
+        path = "/teams/:team_id/leave",
+        method = "post",
+        operation_id = "leave_team"
+    )]
     async fn leave_team(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -771,7 +807,11 @@ impl TeamsApi {
     /// promote themselves to owner via `PATCH .../members/:member_id` either
     /// (`AssignableTeamRole` excludes `Owner` entirely), so this endpoint is
     /// the only path ownership ever moves through.
-    #[oai(path = "/teams/:team_id/transfer-ownership", method = "post")]
+    #[oai(
+        path = "/teams/:team_id/transfer-ownership",
+        method = "post",
+        operation_id = "transfer_team_ownership"
+    )]
     async fn transfer_team_ownership(
         &self,
         Data(dao): Data<&dao::Dao>,

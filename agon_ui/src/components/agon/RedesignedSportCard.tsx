@@ -46,6 +46,7 @@ import {
   phaseFromState as netballPhaseFromState,
   phaseLabel as netballPhaseLabel,
   recentEvents as recentNetballEvents,
+  type NetballPeriodTimes,
   type NetballScore,
 } from '@/lib/netballScore'
 import { netballFormat } from '@/lib/matchFormat'
@@ -982,7 +983,7 @@ export function NetballFeedCardBody({
   finishedHeadline?: Record<string, number>
   finishedGoals: NetballGoalEvent[] | null
   finishedPlayers?: ScorePlayers
-  finishedPeriodTimes?: Record<string, string>
+  finishedPeriodTimes?: NetballPeriodTimes
   aWon?: boolean
   bWon?: boolean
   startsAt: string

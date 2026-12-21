@@ -24,7 +24,8 @@ live workflows. The service enforces authorization, writes and concurrency.
 
 ### Consumers
 
-- **Rust integration suite** uses `agon_client::api` and the shared models.
+- **Rust integration suite** calls the typed methods on `client.api()`
+  and uses `ApiCall::result` for shared error handling.
   Two negative tests deliberately send malformed JSON shapes through the
   client. Presigned asset transfers use a separate, unauthenticated transport.
 - **Web** keeps TypeScript inference and React Query cache keys. An

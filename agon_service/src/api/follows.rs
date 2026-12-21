@@ -42,7 +42,11 @@ pub(super) struct FollowsApi;
 
 #[OpenApi]
 impl FollowsApi {
-    #[oai(path = "/users/:user_id/follow", method = "post")]
+    #[oai(
+        path = "/users/:user_id/follow",
+        method = "post",
+        operation_id = "follow_user"
+    )]
     async fn follow_user(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -63,7 +67,11 @@ impl FollowsApi {
         }
     }
 
-    #[oai(path = "/users/:user_id/follow", method = "delete")]
+    #[oai(
+        path = "/users/:user_id/follow",
+        method = "delete",
+        operation_id = "unfollow_user"
+    )]
     async fn unfollow_user(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -78,7 +86,11 @@ impl FollowsApi {
         Ok(FollowResponse::Ok)
     }
 
-    #[oai(path = "/users/:user_id/followers", method = "get")]
+    #[oai(
+        path = "/users/:user_id/followers",
+        method = "get",
+        operation_id = "list_user_followers"
+    )]
     async fn list_user_followers(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -103,7 +115,11 @@ impl FollowsApi {
         })))
     }
 
-    #[oai(path = "/users/:user_id/following", method = "get")]
+    #[oai(
+        path = "/users/:user_id/following",
+        method = "get",
+        operation_id = "list_user_following"
+    )]
     async fn list_user_following(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -128,7 +144,11 @@ impl FollowsApi {
         })))
     }
 
-    #[oai(path = "/teams/:team_id/follow", method = "post")]
+    #[oai(
+        path = "/teams/:team_id/follow",
+        method = "post",
+        operation_id = "follow_team"
+    )]
     async fn follow_team(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -146,7 +166,11 @@ impl FollowsApi {
         Ok(FollowResponse::Ok)
     }
 
-    #[oai(path = "/teams/:team_id/follow", method = "delete")]
+    #[oai(
+        path = "/teams/:team_id/follow",
+        method = "delete",
+        operation_id = "unfollow_team"
+    )]
     async fn unfollow_team(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -161,7 +185,11 @@ impl FollowsApi {
         Ok(FollowResponse::Ok)
     }
 
-    #[oai(path = "/teams/:team_id/followers", method = "get")]
+    #[oai(
+        path = "/teams/:team_id/followers",
+        method = "get",
+        operation_id = "list_team_followers"
+    )]
     async fn list_team_followers(
         &self,
         Data(dao): Data<&dao::Dao>,

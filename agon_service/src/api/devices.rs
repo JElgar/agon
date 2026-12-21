@@ -157,7 +157,7 @@ pub(super) struct DevicesApi;
 
 #[OpenApi]
 impl DevicesApi {
-    #[oai(path = "/devices", method = "post")]
+    #[oai(path = "/devices", method = "post", operation_id = "register_device")]
     async fn register_device(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -184,7 +184,11 @@ impl DevicesApi {
         }
     }
 
-    #[oai(path = "/devices/unregister", method = "post")]
+    #[oai(
+        path = "/devices/unregister",
+        method = "post",
+        operation_id = "unregister_device"
+    )]
     async fn unregister_device(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -209,7 +213,11 @@ impl DevicesApi {
     /// that until now existed only on the device's own screen. See
     /// `POST /devices/pair`, which the device polls to notice this
     /// happened and claim its credential.
-    #[oai(path = "/devices/pairing-codes/:code/confirm", method = "post")]
+    #[oai(
+        path = "/devices/pairing-codes/:code/confirm",
+        method = "post",
+        operation_id = "confirm_device_pairing"
+    )]
     async fn confirm_device_pairing(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -256,7 +264,7 @@ impl DevicesApi {
     /// a freshly-generated code until someone confirms it (see
     /// `confirm_device_pairing`), so an unconfirmed code is expected to
     /// come back `Pending`, not an error.
-    #[oai(path = "/devices/pair", method = "post")]
+    #[oai(path = "/devices/pair", method = "post", operation_id = "pair_device")]
     async fn pair_device(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -311,7 +319,11 @@ impl DevicesApi {
     /// a paired device's own live-scoring-scoped token can't call this,
     /// only the real, logged-in account owner can see/manage what's
     /// paired to them.
-    #[oai(path = "/devices/paired", method = "get")]
+    #[oai(
+        path = "/devices/paired",
+        method = "get",
+        operation_id = "list_paired_devices"
+    )]
     async fn list_paired_devices(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -338,7 +350,11 @@ impl DevicesApi {
     /// instant this returns (no separate blocklist — see
     /// `dao::paired_device::revoke_paired_device`). Full access only, same
     /// reasoning as `list_paired_devices`.
-    #[oai(path = "/devices/paired/:device_sub", method = "delete")]
+    #[oai(
+        path = "/devices/paired/:device_sub",
+        method = "delete",
+        operation_id = "revoke_paired_device"
+    )]
     async fn revoke_paired_device(
         &self,
         Data(dao): Data<&dao::Dao>,

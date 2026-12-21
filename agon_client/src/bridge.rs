@@ -1,9 +1,9 @@
 //! Single binding boundary. Only the cross-language arguments use JSON.
 
-use crate::{Client, Error, backend};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{Pairing, api};
-use serde::{Serialize, de::DeserializeOwned};
+use crate::{ApiCall, Pairing};
+use crate::{Client, Error, backend};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Serialize)]
@@ -11,6 +11,16 @@ pub struct Reply {
     pub status: u16,
     pub body: Option<String>,
     pub content_type: String,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Pairing {
+    fn into_reply(self) -> Result<Reply, Error> {
+        match self {
+            Self::Pending => Ok(Reply::empty(202)),
+            Self::Paired(token) => Reply::json(200, &token),
+        }
+    }
 }
 
 impl Reply {
@@ -39,7 +49,7 @@ impl Reply {
     }
 }
 
-fn arg<T: DeserializeOwned>(value: &Value) -> Result<T, Error> {
+fn arg<'a, T: Deserialize<'a>>(value: &'a Value) -> Result<T, Error> {
     T::deserialize(value).map_err(|e| Error::Request(e.to_string()))
 }
 fn string(value: &Value) -> Result<&str, Error> {

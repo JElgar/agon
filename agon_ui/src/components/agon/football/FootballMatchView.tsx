@@ -17,6 +17,7 @@ import {
   type FootballEventKind,
   type FootballEventSource,
   type FootballEventView,
+  type FootballPeriodTimes,
   type GoalContributionEntry,
 } from '@/lib/liveScore'
 import { initials, memberAvatarUrl, memberName, playerId, type ScorePlayers, sideDisplayName } from '@/lib/members'
@@ -131,7 +132,7 @@ function sideLabel(side: MatchSide | undefined, fallback: string): string {
 
 /** Numeric match minute for a goal/event: its live-clock minute when it was
  *  live-scored, else the manually entered minute. */
-function numericMinute(ev: { minute?: number; occurred_at?: string }, periodTimes?: Record<string, string>): number | null {
+function numericMinute(ev: { minute?: number; occurred_at?: string }, periodTimes?: FootballPeriodTimes): number | null {
   if (ev.occurred_at) {
     const m = minuteAt(periodTimes, ev.occurred_at)
     if (m !== null) return m

@@ -6,7 +6,6 @@ mod generated {
 #[cfg(not(target_arch = "wasm32"))]
 pub mod models {
     pub use crate::generated::types::*;
-    include!(concat!(env!("OUT_DIR"), "/unions.rs"));
 }
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "client.rs"]
@@ -14,16 +13,9 @@ mod backend;
 #[cfg(target_arch = "wasm32")]
 #[path = "fetch.rs"]
 mod backend;
+#[cfg(not(target_arch = "wasm32"))]
+pub use backend::{ApiCall, Event, Pairing};
 pub use backend::{Error, LiveEvent};
-#[cfg(not(target_arch = "wasm32"))]
-pub use backend::{Event, Pairing};
-
-/// Typed HTTP operations for the full service contract.
-#[cfg(not(target_arch = "wasm32"))]
-pub mod api {
-    use crate::{Client, Error, backend::finish, models as types};
-    include!(concat!(env!("OUT_DIR"), "/endpoints.rs"));
-}
 
 mod bridge;
 pub use bridge::Reply;

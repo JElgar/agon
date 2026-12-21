@@ -63,7 +63,11 @@ impl StartTournamentApi {
     /// sizes are small (tens of matches at most), so this doesn't need the
     /// rolling-window async machinery `agon_worker`'s `materialize_series`
     /// uses for an open-ended series.
-    #[oai(path = "/tournaments/:tournament_id/start", method = "post")]
+    #[oai(
+        path = "/tournaments/:tournament_id/start",
+        method = "post",
+        operation_id = "start_tournament"
+    )]
     async fn start_tournament(
         &self,
         Data(dao): Data<&dao::Dao>,

@@ -78,6 +78,7 @@ fn generated_spec_includes_every_registered_operation() {
     fn check<T: OpenApi>(api: T) {
         let raw = poem_openapi::OpenApiService::new(api, "Agon API", "1.0").spec();
         let spec: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let mut ids = std::collections::HashSet::new();
         for path in T::meta().into_iter().flat_map(|group| group.paths) {
             for operation in path.operations {
                 let verb = operation.method.as_str().to_ascii_lowercase();
@@ -87,6 +88,11 @@ fn generated_spec_includes_every_registered_operation() {
                     operation.method,
                     path.path,
                 );
+                let id = spec["paths"][&path.path][&verb]["operationId"]
+                    .as_str()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| panic!("missing operation_id on {verb} {}", path.path));
+                assert!(ids.insert(id), "duplicate operation_id {id}");
             }
         }
     }

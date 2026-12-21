@@ -448,7 +448,11 @@ impl TeamStatsApi {
     /// answers for the team's most-played sport, with every sport it plays
     /// in `sports` — enough to render the page and its sport switcher from
     /// one call, with no guessing and no speculative request per sport.
-    #[oai(path = "/teams/:team_id/summary", method = "get")]
+    #[oai(
+        path = "/teams/:team_id/summary",
+        method = "get",
+        operation_id = "get_team_summary"
+    )]
     async fn get_team_summary(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -567,7 +571,11 @@ impl TeamStatsApi {
     /// non-member is a ringer (`is_member: false`). `scope` picks the
     /// matches (squad games count in `all`); `tournament_id` narrows it to
     /// one league season or cup and overrides `scope`.
-    #[oai(path = "/teams/:team_id/leaderboard", method = "get")]
+    #[oai(
+        path = "/teams/:team_id/leaderboard",
+        method = "get",
+        operation_id = "get_team_leaderboard"
+    )]
     async fn get_team_leaderboard(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -661,7 +669,11 @@ impl TeamStatsApi {
     /// excluded. `record` is from `team_id`'s side, with the sport's own
     /// scoreline totals. List the meetings themselves with
     /// `GET /matches?team_id=<a>&team_id=<b>&team_match=all`.
-    #[oai(path = "/teams/:team_id/head-to-head/:other_team_id", method = "get")]
+    #[oai(
+        path = "/teams/:team_id/head-to-head/:other_team_id",
+        method = "get",
+        operation_id = "get_team_head_to_head"
+    )]
     async fn get_team_head_to_head(
         &self,
         Data(dao): Data<&dao::Dao>,

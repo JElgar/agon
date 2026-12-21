@@ -205,7 +205,11 @@ impl MetricsApi {
     /// token *is* the `user_id` samples are attributed to, never a
     /// caller-supplied id, so there's no way to post on anyone else's
     /// behalf.
-    #[oai(path = "/matches/:match_id/metrics", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/metrics",
+        method = "post",
+        operation_id = "append_metric_batch"
+    )]
     async fn append_metric_batch(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -321,7 +325,11 @@ impl MetricsApi {
 
     /// Heart rate and distance summaries for every player in a match whose
     /// watch recorded them.
-    #[oai(path = "/matches/:match_id/metrics/summary", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/metrics/summary",
+        method = "get",
+        operation_id = "get_match_metrics_summary"
+    )]
     async fn get_match_metrics_summary(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -342,7 +350,8 @@ impl MetricsApi {
     /// their watch recorded nothing.
     #[oai(
         path = "/matches/:match_id/players/:user_id/metrics/summary",
-        method = "get"
+        method = "get",
+        operation_id = "get_player_metrics_summary"
     )]
     async fn get_player_metrics_summary(
         &self,
@@ -371,7 +380,11 @@ impl MetricsApi {
     /// its own timestamp, for plotting. Ask for one metric at a time.
     /// `gps` is empty (`available: false`) unless the player's whole track is
     /// good enough for a heat map.
-    #[oai(path = "/matches/:match_id/players/:user_id/metrics", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/players/:user_id/metrics",
+        method = "get",
+        operation_id = "get_player_metric_series"
+    )]
     async fn get_player_metric_series(
         &self,
         Data(dao): Data<&dao::Dao>,

@@ -246,7 +246,11 @@ impl LiveApi {
     /// all) always reads the persisted record too — there's nothing else
     /// for it to be caught up with. Not status-gated: this serves the same
     /// `Score` whether the match is still being scored or long finished.
-    #[oai(path = "/matches/:match_id/score", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/score",
+        method = "get",
+        operation_id = "get_match_score"
+    )]
     async fn get_match_score(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -318,7 +322,11 @@ impl LiveApi {
     /// tip it last saw, and a mismatch (another device moved the log on, or
     /// this is a stale retry) comes back as `409 Conflict` rather than
     /// silently reordering or duplicating events.
-    #[oai(path = "/matches/:match_id/live/events", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/live/events",
+        method = "post",
+        operation_id = "append_live_events"
+    )]
     async fn append_live_events(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -488,7 +496,11 @@ impl LiveApi {
     /// a client that seeded its append token from the log instead would
     /// send a stale `expected_last_seq` on every append from then on and
     /// get rejected with `Conflict` forever.
-    #[oai(path = "/matches/:match_id/live/seq", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/live/seq",
+        method = "get",
+        operation_id = "get_live_seq"
+    )]
     async fn get_live_seq(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -519,7 +531,11 @@ impl LiveApi {
     /// delete/amend picker. Paginated: a full multi-innings, unlimited-overs
     /// match can run to thousands of events, which is fine for the
     /// per-item-safe log itself but not something to ship as one response.
-    #[oai(path = "/matches/:match_id/live/events", method = "get")]
+    #[oai(
+        path = "/matches/:match_id/live/events",
+        method = "get",
+        operation_id = "list_live_events"
+    )]
     async fn list_live_events(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -574,7 +590,11 @@ impl LiveApi {
     /// moment earlier here) — a `Conflict` back from it means `seq` wasn't
     /// the tip at commit time, surfaced the same way as any other "the log
     /// moved on" case.
-    #[oai(path = "/matches/:match_id/live/events/:seq", method = "delete")]
+    #[oai(
+        path = "/matches/:match_id/live/events/:seq",
+        method = "delete",
+        operation_id = "delete_live_event"
+    )]
     async fn delete_live_event(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -681,7 +701,11 @@ impl LiveApi {
     /// queue, the way appends and tip-only deletes don't. The correction
     /// path for "recorded the wrong facts" is delete-and-reappend, currently
     /// restricted to the tip — see `delete_live_event`.
-    #[oai(path = "/matches/:match_id/live/events/:seq", method = "patch")]
+    #[oai(
+        path = "/matches/:match_id/live/events/:seq",
+        method = "patch",
+        operation_id = "amend_live_event"
+    )]
     async fn amend_live_event(
         &self,
         Data(dao): Data<&dao::Dao>,

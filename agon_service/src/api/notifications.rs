@@ -38,7 +38,11 @@ pub(super) struct NotificationsApi;
 
 #[OpenApi]
 impl NotificationsApi {
-    #[oai(path = "/notifications", method = "get")]
+    #[oai(
+        path = "/notifications",
+        method = "get",
+        operation_id = "list_notifications"
+    )]
     async fn list_notifications(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -110,7 +114,11 @@ impl NotificationsApi {
         )))
     }
 
-    #[oai(path = "/notifications/unread-count", method = "get")]
+    #[oai(
+        path = "/notifications/unread-count",
+        method = "get",
+        operation_id = "notifications_unread_count"
+    )]
     async fn notifications_unread_count(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -127,7 +135,11 @@ impl NotificationsApi {
         })))
     }
 
-    #[oai(path = "/notifications/read", method = "post")]
+    #[oai(
+        path = "/notifications/read",
+        method = "post",
+        operation_id = "mark_all_notifications_read"
+    )]
     async fn mark_all_notifications_read(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -141,7 +153,11 @@ impl NotificationsApi {
         Ok(MarkNotificationReadResponse::Ok)
     }
 
-    #[oai(path = "/notifications/:notification_id/read", method = "post")]
+    #[oai(
+        path = "/notifications/:notification_id/read",
+        method = "post",
+        operation_id = "mark_notification_read"
+    )]
     async fn mark_notification_read(
         &self,
         Data(dao): Data<&dao::Dao>,

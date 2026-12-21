@@ -122,7 +122,11 @@ pub(super) struct InvitationsApi;
 
 #[OpenApi]
 impl InvitationsApi {
-    #[oai(path = "/matches/:match_id/invitations", method = "post")]
+    #[oai(
+        path = "/matches/:match_id/invitations",
+        method = "post",
+        operation_id = "add_match_invitations"
+    )]
     async fn add_match_invitations(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -256,7 +260,11 @@ impl InvitationsApi {
         Ok(AddInvitationsResponse::Invitations(Json(created)))
     }
 
-    #[oai(path = "/teams/:team_id/invitations", method = "post")]
+    #[oai(
+        path = "/teams/:team_id/invitations",
+        method = "post",
+        operation_id = "add_team_invitations"
+    )]
     async fn add_team_invitations(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -299,7 +307,11 @@ impl InvitationsApi {
         Ok(AddInvitationsResponse::Invitations(Json(created)))
     }
 
-    #[oai(path = "/users/me/invitations", method = "get")]
+    #[oai(
+        path = "/users/me/invitations",
+        method = "get",
+        operation_id = "list_my_invitations"
+    )]
     async fn list_my_invitations(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -342,7 +354,11 @@ impl InvitationsApi {
         })))
     }
 
-    #[oai(path = "/invitations/:invitation_id", method = "get")]
+    #[oai(
+        path = "/invitations/:invitation_id",
+        method = "get",
+        operation_id = "get_invitation"
+    )]
     async fn get_invitation(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -370,7 +386,11 @@ impl InvitationsApi {
     /// itself the credential, so anyone holding an invite link can see what it is
     /// an invite *to* before signing in. Used by the invite-link landing/accept
     /// flow to render context and to know which match/team to open on acceptance.
-    #[oai(path = "/invitations/by-token/:token", method = "get")]
+    #[oai(
+        path = "/invitations/by-token/:token",
+        method = "get",
+        operation_id = "get_invitation_by_token"
+    )]
     async fn get_invitation_by_token(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -391,7 +411,11 @@ impl InvitationsApi {
         }
     }
 
-    #[oai(path = "/invitations/:invitation_id", method = "delete")]
+    #[oai(
+        path = "/invitations/:invitation_id",
+        method = "delete",
+        operation_id = "revoke_invitation"
+    )]
     async fn revoke_invitation(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -447,7 +471,11 @@ impl InvitationsApi {
         }
     }
 
-    #[oai(path = "/invitations/:invitation_id/respond", method = "post")]
+    #[oai(
+        path = "/invitations/:invitation_id/respond",
+        method = "post",
+        operation_id = "respond_to_invitation"
+    )]
     async fn respond_to_invitation(
         &self,
         AuthSchema(jwt_data): AuthSchema,
@@ -586,7 +614,11 @@ impl InvitationsApi {
         Ok(RespondToInvitationResponse::Invitation(Json(invitation)))
     }
 
-    #[oai(path = "/invitations/respond-by-token", method = "post")]
+    #[oai(
+        path = "/invitations/respond-by-token",
+        method = "post",
+        operation_id = "respond_to_invitation_by_token"
+    )]
     async fn respond_to_invitation_by_token(
         &self,
         Data(dao): Data<&dao::Dao>,

@@ -250,6 +250,7 @@ pub struct JoinLink {
 /// ever be *more* restrictive than the match, never less.
 #[derive(Object, Debug, Clone, Default)]
 pub struct JoinLinkScope {
+    #[oai(nullable)]
     pub side_ids: Option<Vec<String>>,
     #[oai(default = "true_default")]
     pub allow_unassigned: bool,

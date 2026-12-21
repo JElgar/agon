@@ -43,7 +43,7 @@ pub(super) struct UploadsApi;
 
 #[OpenApi]
 impl UploadsApi {
-    #[oai(path = "/assets", method = "post")]
+    #[oai(path = "/assets", method = "post", operation_id = "create_asset")]
     async fn create_asset(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -98,7 +98,7 @@ impl UploadsApi {
         )))
     }
 
-    #[oai(path = "/assets/:asset_id", method = "get")]
+    #[oai(path = "/assets/:asset_id", method = "get", operation_id = "get_asset")]
     async fn get_asset(
         &self,
         Data(dao): Data<&dao::Dao>,

@@ -146,6 +146,7 @@ pub(crate) struct CreateMatchInput {
     /// via `POST /assets` (purpose `match_header`) and uploaded; the server
     /// rejects any that aren't `Uploaded` and owned by the caller, and resolves
     /// them to stored URLs. Omit/null for no header.
+    #[oai(nullable)]
     pub(crate) header_photo_asset_ids: Option<Vec<String>>,
     /// Sport-specific format/rules. Optional — omit for the app's own
     /// defaults; must match `match_type`'s sport if supplied.
@@ -223,21 +224,26 @@ pub(crate) struct UpdateMatchInput {
     /// of the agreement — but a guest has no profile to keep a rating on, and
     /// the pipeline refuses to rate such a match at all rather than rate
     /// around them (see `UnratablePlayers::without_account`).
+    #[oai(nullable)]
     pub(crate) added_players: Option<Vec<AddMatchPlayerInput>>,
     /// Reassign existing players to sides (late changes to who played for whom).
+    #[oai(nullable)]
     pub(crate) side_assignments: Option<Vec<SetPlayerSideInput>>,
     /// Drop players from the roster entirely, by member id (e.g. someone added
     /// by mistake, or who dropped out before the match). Unlike `side_assignments`
     /// with a `None` side, this removes the player record itself rather than
     /// just unassigning them from a side.
+    #[oai(nullable)]
     pub(crate) removed_player_ids: Option<Vec<String>>,
     /// Rename one or more of the match's sides — the custom name given at
     /// creation (or a previous edit here). Only the sides listed are
     /// touched; every other side's name is left alone.
+    #[oai(nullable)]
     pub(crate) side_names: Option<Vec<UpdateMatchSideNameInput>>,
     /// Recolour one or more of the match's sides — the colour given at
     /// creation (or a previous edit here). Only the sides listed are
     /// touched; every other side's colour is left alone.
+    #[oai(nullable)]
     pub(crate) side_colours: Option<Vec<UpdateMatchSideColourInput>>,
     /// The result. Creates a score submission when changed; for a not-yet-played
     /// match this also completes it. `side_id`s reference the match's sides.
@@ -269,6 +275,7 @@ pub(crate) struct UpdateMatchInput {
     /// `match_header`) the caller created and uploaded. `Some([])` clears the
     /// headers; `None` leaves them unchanged. Any asset not `Uploaded`/owned by
     /// the caller rejects the whole request.
+    #[oai(nullable)]
     pub(crate) header_photo_asset_ids: Option<Vec<String>>,
     /// Replace the match's format/rules. `None` leaves it unchanged; must
     /// match the match's sport if supplied.
@@ -287,6 +294,7 @@ pub(crate) struct UpdateMatchInput {
     /// below that side's current roster size, or would take a side with no
     /// team and no name above 2 (it needs a name first). Same admin gate as
     /// `allow_unassigned`.
+    #[oai(nullable)]
     pub(crate) side_join_settings: Option<Vec<SetSideJoinSettingsInput>>,
     /// Switch the match between ranked and friendly — **only while nobody
     /// could know the result yet**. Refused (400), not ignored, once a score

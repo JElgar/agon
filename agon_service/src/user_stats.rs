@@ -288,7 +288,11 @@ impl UserStatsApi {
     /// a team's squad record, a squad game has a real personal outcome for
     /// the player. `from`/`to` bound the records to a `starts_at` range. `form`, `streak`,
     /// `last10` and `next_match` are always current.
-    #[oai(path = "/users/:user_id/summary", method = "get")]
+    #[oai(
+        path = "/users/:user_id/summary",
+        method = "get",
+        operation_id = "get_user_summary"
+    )]
     async fn get_user_summary(
         &self,
         Data(dao): Data<&dao::Dao>,

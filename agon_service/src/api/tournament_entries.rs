@@ -102,7 +102,11 @@ pub(super) struct TournamentEntriesApi;
 #[OpenApi]
 impl TournamentEntriesApi {
     /// List a tournament's entries, paginated. Read-only, no authority check.
-    #[oai(path = "/tournaments/:tournament_id/entries", method = "get")]
+    #[oai(
+        path = "/tournaments/:tournament_id/entries",
+        method = "get",
+        operation_id = "list_tournament_entries"
+    )]
     async fn list_tournament_entries(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -144,7 +148,11 @@ impl TournamentEntriesApi {
     /// An admin adds an entrant directly: a team, a player, or (players
     /// tournaments) a guest by name. Only while the tournament is still
     /// `"open"`, or for a rotating tournament's pool, while it runs.
-    #[oai(path = "/tournaments/:tournament_id/entries", method = "post")]
+    #[oai(
+        path = "/tournaments/:tournament_id/entries",
+        method = "post",
+        operation_id = "add_tournament_entry"
+    )]
     async fn add_tournament_entry(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -272,7 +280,8 @@ impl TournamentEntriesApi {
     /// still `"open"`; `start` requires every accepted entry to have one.
     #[oai(
         path = "/tournaments/:tournament_id/entries/:entrant_id/squad",
-        method = "post"
+        method = "post",
+        operation_id = "assign_tournament_entry_squad"
     )]
     async fn assign_tournament_entry_squad(
         &self,
@@ -342,7 +351,11 @@ impl TournamentEntriesApi {
     /// which `start` requires for every squad and copies onto the squad's
     /// tournament team. While it's `"in_progress"` it also renames that team,
     /// so every match shows the new name and colour.
-    #[oai(path = "/tournaments/:tournament_id/squads/:squad", method = "put")]
+    #[oai(
+        path = "/tournaments/:tournament_id/squads/:squad",
+        method = "put",
+        operation_id = "set_tournament_squad_label"
+    )]
     async fn set_tournament_squad_label(
         &self,
         Data(dao): Data<&dao::Dao>,
@@ -420,7 +433,8 @@ impl TournamentEntriesApi {
     /// place in the bracket/fixture list can't be pulled back out.
     #[oai(
         path = "/tournaments/:tournament_id/entries/:entrant_id",
-        method = "delete"
+        method = "delete",
+        operation_id = "withdraw_tournament_entry"
     )]
     async fn withdraw_tournament_entry(
         &self,

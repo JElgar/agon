@@ -233,8 +233,11 @@ async fn persist_score(dao: &dao::Dao, match_id: &str, score: &Score, last_seq: 
     }
 }
 
-/// A match's current score, recovered from its event log if the persisted
-/// record is missing.
+/// A match's current score from its persisted record. Every append saves
+/// that record after writing the events, and the save is best-effort (see
+/// `persist_score`), so a failed save leaves events with no record. This
+/// refolds the log and saves it again in that case. A match with no events
+/// has no score.
 pub(crate) async fn get_match_score(
     dao: &dao::Dao,
     match_id: String,

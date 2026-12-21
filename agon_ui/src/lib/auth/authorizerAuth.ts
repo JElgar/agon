@@ -30,7 +30,7 @@ function authorizerClient() {
 }
 
 const listeners = new Set<(event: AuthEvent, session: AuthSession | null) => void>()
-let refreshing: Promise<StoredSession | null> | null = null
+let refreshing: Promise<RefreshResult> | null = null
 /** The reset token from an emailed link, held until the new password is set. */
 let resetToken: string | null = null
 
@@ -78,17 +78,54 @@ function fromToken(token: AuthToken, previous?: StoredSession | null): StoredSes
   }
 }
 
-async function refresh(current: StoredSession): Promise<StoredSession | null> {
-  if (!current.refresh_token) return null
-  const { data, errors } = await authorizerClient().getToken({
+type RefreshResult =
+  | { kind: 'ok'; session: StoredSession }
+  /** Authorizer answered and refused the refresh token: the user must sign in again. */
+  | { kind: 'rejected' }
+  /** No usable answer (offline, timeout, 5xx): says nothing about the session. */
+  | { kind: 'unreachable' }
+
+const REFRESH_TIMEOUT_MS = 10_000
+/** Waits between attempts when Authorizer can't be reached. */
+const REFRESH_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000]
+
+/** An error that means "no answer", as opposed to an answer that refuses us. */
+function isUnreachable(message: string | undefined) {
+  return !message || /HTTP (5\d\d|429)|fetch|network|load failed|timed out|abort/i.test(message)
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function refreshOnce(current: StoredSession): Promise<RefreshResult> {
+  if (!current.refresh_token) return { kind: 'rejected' }
+  const request = authorizerClient().getToken({
     grant_type: 'refresh_token',
     refresh_token: current.refresh_token,
   })
-  if (errors.length || !data?.access_token) return null
-  return fromToken(
-    { ...(data as unknown as AuthToken), user: null },
-    current,
-  )
+  const timeout = sleep(REFRESH_TIMEOUT_MS).then(() => 'timeout' as const)
+  const result = await Promise.race([request, timeout]).catch(() => 'timeout' as const)
+  if (result === 'timeout') return { kind: 'unreachable' }
+  const { data, errors } = result
+  if (errors.length) {
+    return isUnreachable(errors[0]?.message) ? { kind: 'unreachable' } : { kind: 'rejected' }
+  }
+  const session = data?.access_token
+    ? fromToken({ ...(data as unknown as AuthToken), user: null }, current)
+    : null
+  return session ? { kind: 'ok', session } : { kind: 'rejected' }
+}
+
+/** Retries with backoff while Authorizer is unreachable. */
+async function refresh(current: StoredSession): Promise<RefreshResult> {
+  let result = await refreshOnce(current)
+  for (const delay of REFRESH_RETRY_DELAYS_MS) {
+    if (result.kind !== 'unreachable') break
+    await sleep(delay)
+    result = await refreshOnce(current)
+  }
+  return result
 }
 
 function expiringSoon(stored: StoredSession) {
@@ -102,7 +139,13 @@ async function currentSession(): Promise<StoredSession | null> {
   refreshing ??= refresh(stored).finally(() => {
     refreshing = null
   })
-  const next = await refreshing
+  const result = await refreshing
+  if (result.kind === 'unreachable') {
+    // Still offline or Authorizer is down. Keep the account signed in; the
+    // app's own requests report the failure and offer a retry.
+    return stored
+  }
+  const next = result.kind === 'ok' ? result.session : null
   save(next)
   emit(next ? 'TOKEN_REFRESHED' : 'SIGNED_OUT', publicSession(next))
   return next

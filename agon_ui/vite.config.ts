@@ -90,7 +90,7 @@ export default defineConfig(({ mode }) => {
         // precached: workbox would otherwise serve the stale build-time copy from
         // Cache Storage and ignore the runtime-substituted file nginx serves —
         // which is exactly how an old Supabase project URL survived a redeploy.
-        // Exclude it from the precache and never let the SW serve a cached copy.
+        // Exclude it from the precache; the runtime route below only uses a cached copy when the network fails.
         globIgnores: ['**/runtime-env*.js'],
         // Also exclude /api/* from the SPA navigation fallback: without this,
         // a direct browser navigation to e.g. /api/docs (not in the precache)
@@ -102,7 +102,14 @@ export default defineConfig(({ mode }) => {
         runtimeCaching: [
           {
             urlPattern: /\/assets\/runtime-env.*\.js$/,
-            handler: 'NetworkOnly',
+            // The whole app imports this file, so if it can't be fetched
+            // (flaky connection on a cold open) nothing renders at all. Always
+            // prefer the live copy, and fall back to the last one fetched.
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'runtime-env-cache',
+              networkTimeoutSeconds: 5,
+            },
           },
           // Cache API reads so a page that already fetched something once
           // can still show it offline (e.g. a cold reload with no

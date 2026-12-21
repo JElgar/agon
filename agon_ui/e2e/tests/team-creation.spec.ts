@@ -66,7 +66,7 @@ test.describe('team creation — real user search', () => {
     // ...and the invite actually went out, not just the client-side tag: the
     // squad lists them under Invited.
     await page.goto(`/teams/${teamId}/squad`)
-    await expect(page.getByText('INVITED')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'INVITED' })).toBeVisible()
     await expect(page.getByText(targetName).first()).toBeVisible()
 
     // Delete the team (Settings › Danger zone) so repeated runs don't pile

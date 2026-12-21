@@ -347,7 +347,6 @@ function AuthenticatedApp() {
   const gate = useQuery({
     queryKey: ['profile-gate'],
     enabled: !!session,
-    retry: false,
     queryFn: async ({ signal }): Promise<ProfileGate> => {
       try {
         const { data, response } = await fetchClient.GET('/users/me', { signal })

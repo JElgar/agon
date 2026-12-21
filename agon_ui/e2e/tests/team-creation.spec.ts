@@ -40,12 +40,14 @@ test.describe('team creation — real user search', () => {
     const teamName = `E2E Team ${uniqueSuffix()}`
 
     await page.goto('/teams')
-    await page.getByRole('button', { name: 'Create team' }).click()
+    await page.getByRole('link', { name: 'Create', exact: true }).click()
+    await expect(page).toHaveURL(/\/teams\/new$/)
     await page.getByPlaceholder('e.g. Kent CC').fill(teamName)
 
     await page.getByPlaceholder('Add a teammate…').fill(targetName)
-    // The regression lived here: before the fix, this click landed on the
-    // dialog behind the popup and did nothing. A generous timeout — on a
+    // The regression lived here: before the fix (when create was a dialog),
+    // this click landed on the dialog behind the popup and did nothing. A
+    // generous timeout — on a
     // fresh environment the target account's profile may only just have been
     // created above and can take a moment to reach the search index.
     await page.getByRole('option', { name: targetName }).click({ timeout: 20_000 })
@@ -56,22 +58,20 @@ test.describe('team creation — real user search', () => {
     const created = page.waitForResponse(
       (r) => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/teams'),
     )
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: 'Create team', exact: true })
-      .click()
+    await page.getByRole('button', { name: 'Create team', exact: true }).click()
     const teamId = (await (await created).json()).id as string
-    await expect(page.getByRole('dialog')).toHaveCount(0)
+    // Creating opens the new team's page.
+    await expect(page).toHaveURL(new RegExp(`/teams/${teamId}$`))
 
-    // ...and the invite actually went out, not just the client-side tag.
-    // Open the team by id: the "my teams" list is paginated in id order, so
-    // a new team is not reliably on its first page once the account has
-    // accumulated more than a page of teams.
-    await page.goto(`/teams/${teamId}`)
+    // ...and the invite actually went out, not just the client-side tag: the
+    // squad lists them under Invited.
+    await page.goto(`/teams/${teamId}/squad`)
+    await expect(page.getByText('INVITED')).toBeVisible()
     await expect(page.getByText(targetName).first()).toBeVisible()
-    await expect(page.getByText('· invited')).toBeVisible()
 
-    // Delete the team so repeated runs don't pile teams up on the test account.
+    // Delete the team (Settings › Danger zone) so repeated runs don't pile
+    // teams up on the test account.
+    await page.goto(`/teams/${teamId}/settings`)
     await page.getByRole('button', { name: 'Delete team', exact: true }).click()
     await page
       .getByRole('dialog')

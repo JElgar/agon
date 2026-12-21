@@ -26,7 +26,7 @@ export interface InviteToTeamDialogProps {
 
 /**
  * Invite more people to an existing team — the after-the-fact counterpart of
- * `CreateTeamDialog`'s bundled initial invites, same `PlayerSideEditor` tagging
+ * `CreateTeamPage`'s bundled initial invites, same `PlayerSideEditor` tagging
  * UI over `POST /teams/{id}/invitations` — including the same "invite as
  * admin" toggle, applied to the whole batch. Admin-only; the team page only
  * renders the trigger for an admin viewer. On success, invalidates the team's

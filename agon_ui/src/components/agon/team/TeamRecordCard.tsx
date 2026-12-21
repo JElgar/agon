@@ -1,7 +1,11 @@
+import { Link } from 'react-router-dom'
+import { ChevronRight } from 'lucide-react'
 import type { components } from '@/types/api'
 import { recordFigures, winRate } from '@/lib/teamSummary'
 
 type TeamSummary = components['schemas']['TeamSummary']
+type TeamRecord = components['schemas']['TeamRecord']
+type MatchType = TeamSummary['sport']
 
 /**
  * The team's record in one sport against other teams (league, cup and
@@ -10,12 +14,30 @@ type TeamSummary = components['schemas']['TeamSummary']
  * Straight from `TeamSummary.record`. Renders nothing before the first
  * result against another team.
  */
-export function TeamRecordCard({ summary }: { summary: TeamSummary }) {
-  const { record } = summary
-  if (record.played === 0) return null
+export function TeamRecordCard({
+  summary,
+  record = summary?.record,
+  sport = summary?.sport,
+  scope = 'League · Cup · Friendlies',
+  seeAll,
+  showEmpty = false,
+}: {
+  summary?: TeamSummary
+  /** The record to show (default: the summary's league + cup + friendly). */
+  record?: TeamRecord
+  sport?: MatchType
+  /** What the record covers, top right. */
+  scope?: string
+  /** A "See all N matches ›" footer. */
+  seeAll?: { to: string; count: number }
+  /** Show zeros rather than nothing before the first result. */
+  showEmpty?: boolean
+}) {
+  if (!record || !sport) return null
+  if (record.played === 0 && !showEmpty) return null
   const rate = winRate(record)
-  const pct = (n: number) => `${(n / record.played) * 100}%`
-  const figures = recordFigures(summary.sport, record)
+  const pct = (n: number) => (record.played === 0 ? '0%' : `${(n / record.played) * 100}%`)
+  const figures = recordFigures(sport, record)
 
   return (
     <section
@@ -24,7 +46,7 @@ export function TeamRecordCard({ summary }: { summary: TeamSummary }) {
     >
       <div className="flex items-baseline justify-between text-banner-tint-muted-foreground">
         <span className="text-[11px] font-bold tracking-wider">RECORD</span>
-        <span className="text-xs font-semibold">League · Cup · Friendlies</span>
+        <span className="text-xs font-semibold">{scope}</span>
       </div>
 
       <div className="grid grid-cols-[1fr_1.5fr_1fr] gap-2">
@@ -64,6 +86,15 @@ export function TeamRecordCard({ summary }: { summary: TeamSummary }) {
             </div>
           ))}
         </div>
+      )}
+      {seeAll && (
+        <Link
+          to={seeAll.to}
+          className="-mb-1 flex items-center justify-between border-t border-banner-tint-border pt-3 text-sm font-semibold text-primary"
+        >
+          See all {seeAll.count} {seeAll.count === 1 ? 'match' : 'matches'}
+          <ChevronRight className="size-4" />
+        </Link>
       )}
     </section>
   )

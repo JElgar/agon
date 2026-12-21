@@ -191,8 +191,9 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/matches/new" element={<LogMatchPage />} />
           <Route
             path="/matches/scheduled"
-            element={<Navigate to="/matches/search?tab=scheduled" replace />}
+            element={<Navigate to="/matches" replace />}
           />
+          <Route path="/matches" element={<BrowseMatchesPage />} />
           <Route path="/matches/search" element={<BrowseMatchesPage />} />
           <Route path="/matches/:matchId" element={<MatchDetailPage />} />
           <Route path="/matches/:matchId/edit" element={<EditMatchPage />} />

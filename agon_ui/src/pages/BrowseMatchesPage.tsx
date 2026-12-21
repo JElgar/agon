@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { ArrowLeft, ChevronDown, Search, X } from 'lucide-react'
+import { ChevronDown, Search, X } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
@@ -115,12 +115,14 @@ export function BrowseMatchesPage() {
   const currentUserId = useCurrentUserId()
   const [searchParams, setSearchParams] = useSearchParams()
 
-  const tab: Tab = searchParams.get('tab') === 'scheduled' ? 'scheduled' : 'all'
+  // The Matches tab opens on Scheduled › My games; `?tab=all` picks All
+  // matches (older `?tab=scheduled` links still land on Scheduled).
+  const tab: Tab = searchParams.get('tab') === 'all' ? 'all' : 'scheduled'
   const setTab = (next: Tab) => {
     setSearchParams(
       (prev) => {
         const params = new URLSearchParams(prev)
-        if (next === 'all') params.delete('tab')
+        if (next === 'scheduled') params.delete('tab')
         else params.set('tab', next)
         return params
       },
@@ -130,21 +132,12 @@ export function BrowseMatchesPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col gap-4 md:max-w-2xl md:gap-6">
-      <div className="flex items-center gap-2">
-        <Button
-          variant="ghost"
-          size="icon"
-          className="-ml-2"
-          onClick={() => navigate(-1)}
-          aria-label="Back"
-        >
-          <ArrowLeft className="size-5" />
-        </Button>
-        <h1 className="font-display text-xl font-extrabold md:text-3xl">Browse matches</h1>
-      </div>
+      {/* A nav tab now (Feed · Teams · ＋ · Matches · Profile), so no back
+          arrow. */}
+      <h1 className="font-display text-[28px] font-extrabold md:text-3xl">Matches</h1>
 
       <div className="inline-flex w-fit rounded-full border bg-card p-1">
-        {(['all', 'scheduled'] as const).map((t) => (
+        {(['scheduled', 'all'] as const).map((t) => (
           <button
             key={t}
             type="button"

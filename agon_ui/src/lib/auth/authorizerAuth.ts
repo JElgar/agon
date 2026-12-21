@@ -89,31 +89,38 @@ const REFRESH_TIMEOUT_MS = 10_000
 /** Waits between attempts when Authorizer can't be reached. */
 const REFRESH_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000]
 
-/** An error that means "no answer", as opposed to an answer that refuses us. */
-function isUnreachable(message: string | undefined) {
-  return !message || /HTTP (5\d\d|429)|fetch|network|load failed|timed out|abort/i.test(message)
-}
-
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/**
+ * Calls the token endpoint directly rather than through the SDK, which
+ * reports failures as bare messages with no HTTP status. The status is what
+ * separates "Authorizer refused this refresh token" (4xx) from "no usable
+ * answer" (network error, timeout, 5xx, 429).
+ */
 async function refreshOnce(current: StoredSession): Promise<RefreshResult> {
   if (!current.refresh_token) return { kind: 'rejected' }
-  const request = authorizerClient().getToken({
-    grant_type: 'refresh_token',
-    refresh_token: current.refresh_token,
-  })
-  const timeout = sleep(REFRESH_TIMEOUT_MS).then(() => 'timeout' as const)
-  const result = await Promise.race([request, timeout]).catch(() => 'timeout' as const)
-  if (result === 'timeout') return { kind: 'unreachable' }
-  const { data, errors } = result
-  if (errors.length) {
-    return isUnreachable(errors[0]?.message) ? { kind: 'unreachable' } : { kind: 'rejected' }
+  let response: Response
+  try {
+    response = await fetch(`${env.VITE_AUTHORIZER_URL}/oauth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: env.VITE_AUTHORIZER_CLIENT_ID,
+        grant_type: 'refresh_token',
+        refresh_token: current.refresh_token,
+      }).toString(),
+      credentials: 'include',
+      signal: AbortSignal.timeout(REFRESH_TIMEOUT_MS),
+    })
+  } catch {
+    return { kind: 'unreachable' }
   }
-  const session = data?.access_token
-    ? fromToken({ ...(data as unknown as AuthToken), user: null }, current)
-    : null
+  if (response.status >= 500 || response.status === 429) return { kind: 'unreachable' }
+  if (!response.ok) return { kind: 'rejected' }
+  const data = (await response.json().catch(() => null)) as AuthToken | null
+  const session = data?.access_token ? fromToken({ ...data, user: null }, current) : null
   return session ? { kind: 'ok', session } : { kind: 'rejected' }
 }
 

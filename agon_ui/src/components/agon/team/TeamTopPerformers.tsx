@@ -58,31 +58,33 @@ export function TeamTopPerformers({
   return (
     <section
       aria-label="Top performers"
-      className="flex flex-col gap-3 rounded-[20px] bg-foreground p-4 text-background"
+      // An inverted (ink) card in light mode; in dark mode inverting would make
+      // it glaring cream, so it becomes a dark card with a gold wash instead.
+      className="flex flex-col gap-3 rounded-[20px] bg-foreground p-4 text-background dark:border dark:border-gold/28 dark:bg-card dark:bg-[radial-gradient(110%_80%_at_0%_0%,color-mix(in_oklab,var(--gold)_14%,var(--card)),var(--card)_70%)] dark:text-card-foreground"
     >
       <div className="flex items-center gap-2">
         <Trophy className="size-4 text-warning" />
         <h2 className="font-display text-base font-bold">Top performers</h2>
-        <span className="ml-auto text-xs text-background/70">{caption}</span>
+        <span className="ml-auto text-xs text-background/70 dark:text-muted-foreground">{caption}</span>
       </div>
       <div className="grid grid-cols-3 gap-2">
         {awards.map((a) => (
           <div
             key={a.label}
-            className="flex flex-col items-center gap-1.5 rounded-[14px] bg-background/10 px-1.5 py-3 text-center"
+            className="flex flex-col items-center gap-1.5 rounded-[14px] bg-background/10 px-1.5 py-3 text-center dark:bg-foreground/6"
           >
             <Avatar
               name={a.row.name || 'Player'}
               imageUrl={a.row.profile_image?.image_url}
               size="lg"
-              className="size-10 ring-2 ring-warning ring-offset-2 ring-offset-foreground"
+              className="size-10 ring-2 ring-warning ring-offset-2 ring-offset-foreground dark:ring-offset-card"
               imagePx={40}
             />
             <div className="w-full truncate text-[13px] font-semibold">
               {(a.row.name || 'Player').split(' ')[0]}
             </div>
-            <div className="font-display text-2xl leading-none font-extrabold">{a.value}</div>
-            <div className="text-[11px] text-background/70">{a.label}</div>
+            <div className="font-display text-2xl leading-none font-extrabold dark:text-gold">{a.value}</div>
+            <div className="text-[11px] text-background/70 dark:text-muted-foreground">{a.label}</div>
           </div>
         ))}
       </div>

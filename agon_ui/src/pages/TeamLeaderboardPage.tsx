@@ -1,22 +1,20 @@
 import { useParams, useSearchParams } from 'react-router-dom'
-import { LeaderboardTable, type LeaderboardView } from '@/components/agon/team/LeaderboardTable'
+import { SortableLeaderboard } from '@/components/agon/team/SortableLeaderboard'
 import { SportPills } from '@/components/agon/team/SportPills'
 import { FilterSelect, SubpageHeader } from '@/components/agon/team/TeamUi'
 import { useTeamContext } from '@/hooks/useTeamContext'
-import { cn } from '@/lib/utils'
 import { sportLabel, type MatchType } from '@/lib/sports'
 import { useTeamLeaderboard, type TeamLeaderboardScope } from '@/lib/teamLeaderboard'
 import { useTeamSummary } from '@/lib/teamSummary'
 import { useTeamTournaments } from '@/lib/teamTournaments'
 
 /**
- * A team's full leaderboard (layout 2C from the Teams page design): a
- * COUNTING dropdown picks which matches count — all of them, one league
- * season, or league / cup / friendlies / squad games — and underline tabs
- * switch between Contributions (the sport's own counters) and Win rate
- * (5+ appearances). Ringers are included and tagged. Sport, scope and tab
- * live in the URL (`?sport=&counting=&view=`); `counting` is a scope name
- * or `t:<tournament id>` for one league.
+ * A team's full leaderboard: a COUNTING dropdown picks which matches count
+ * (all of them, one league season, or league / cup / friendlies / squad
+ * games), then one table with the sport's counters, Apps and Win%, sorted
+ * by tapping a column header (`SortableLeaderboard`). Ringers are included
+ * and tagged. Sport and scope live in the URL (`?sport=&counting=`);
+ * `counting` is a scope name or `t:<tournament id>` for one league.
  */
 export function TeamLeaderboardPage() {
   const { teamId } = useParams()
@@ -25,7 +23,6 @@ export function TeamLeaderboardPage() {
   const base = useTeamSummary(teamId).data
   const sport = (params.get('sport') as MatchType | null) ?? base?.sport
   const counting = params.get('counting') ?? 'all'
-  const view: LeaderboardView = params.get('view') === 'win' ? 'win' : 'contrib'
   const leagues = (useTeamTournaments(teamId).data ?? []).filter((t) => t.format === 'league')
 
   const tournamentId = counting.startsWith('t:') ? counting.slice(2) : undefined
@@ -72,30 +69,6 @@ export function TeamLeaderboardPage() {
       />
 
       <section className="overflow-hidden rounded-[20px] border bg-card">
-        <div role="tablist" aria-label="Rank by" className="flex border-b px-2">
-          {(
-            [
-              ['contrib', 'Contributions'],
-              ['win', 'Win rate'],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              role="tab"
-              aria-selected={view === k}
-              onClick={() => set('view', k === 'contrib' ? null : k)}
-              className={cn(
-                'h-12 flex-1 text-sm font-semibold',
-                view === k
-                  ? 'text-foreground shadow-[inset_0_-3px_0_var(--primary)]'
-                  : 'text-muted-foreground',
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
         {leaderboard.isLoading ? (
           <div className="h-60 animate-pulse bg-muted/40" aria-hidden />
         ) : leaderboard.isError || !leaderboard.data ? (
@@ -103,7 +76,7 @@ export function TeamLeaderboardPage() {
             Couldn't load the leaderboard.
           </p>
         ) : (
-          <LeaderboardTable leaderboard={leaderboard.data} view={view} showBars />
+          <SortableLeaderboard leaderboard={leaderboard.data} />
         )}
       </section>
     </div>

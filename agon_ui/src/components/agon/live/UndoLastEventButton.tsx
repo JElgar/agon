@@ -2,36 +2,24 @@ import { useState } from 'react'
 import { Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { useUndoLastLiveEvent } from '@/hooks/useLiveScore'
+import { useLiveQueue, useUndoLastLiveEvent, useUndoTargetSeq } from '@/hooks/useLiveScore'
 
 /**
- * "Undo" for the live scoring screens (football and cricket alike) —
- * deletes the most recently recorded event outright via
- * `useUndoLastLiveEvent`. That's the only correction the backend supports:
- * no arbitrary-position edits, just undo-the-tip (see `delete_live_event`'s
- * doc comment on the server) — so this is deliberately a single "undo last"
- * action rather than a per-event delete button in the event log.
+ * "Undo" for the live scoring screens: removes the last recorded event,
+ * whether it's still on this device or already uploaded. Only the last one,
+ * which is the only correction the server supports.
  *
- * Renders nothing once there's no `seq` yet (scoring hasn't started on this
- * match) — same "nothing to undo" gate the disabled state would otherwise
- * need to express. Confirms first since this genuinely deletes history
- * rather than marking it undone; there's no redo.
+ * Renders nothing until there is something to undo. Confirms first, since
+ * there's no redo.
  */
-export function UndoLastEventButton({
-  matchId,
-  seq,
-}: {
-  matchId: string
-  /** The log's real physical tip, from `useUndoTargetSeq` — NOT
-   *  `useLiveSeq` (that one's the append concurrency token, which points
-   *  past a real event once an undo has happened — see its doc comment).
-   *  `undefined` while still loading, `0` before anything's been recorded. */
-  seq: number | undefined
-}) {
+export function UndoLastEventButton({ matchId }: { matchId: string }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const undo = useUndoLastLiveEvent(matchId)
 
-  if (!seq) return null
+  const seq = useUndoTargetSeq(matchId).data
+  const { record } = useLiveQueue(matchId)
+
+  if (!seq && !record?.events.some((e) => !e.undone)) return null
 
   return (
     <>

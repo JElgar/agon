@@ -43,6 +43,11 @@ pub struct NewLiveEventInput {
     /// When this actually happened on the recording device — may be well
     /// before the server receives it, if the device was offline.
     pub occurred_at: chrono::DateTime<chrono::Utc>,
+    /// The device's own unique id for this event, returned on `LiveEvent`. A
+    /// device whose append got no reply finds out whether it was recorded by
+    /// looking for this id in the log, instead of sending the event twice.
+    #[oai(validator(min_length = 1, max_length = 64))]
+    pub client_id: Option<String>,
     pub event: LiveEventInput,
 }
 
@@ -71,6 +76,8 @@ pub struct LiveEvent {
     pub recorded_by_user_id: String,
     pub occurred_at: chrono::DateTime<chrono::Utc>,
     pub recorded_at: chrono::DateTime<chrono::Utc>,
+    /// The id the recording device gave the event, if it sent one.
+    pub client_id: Option<String>,
     pub event: LiveEventInput,
 }
 

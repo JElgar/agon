@@ -1466,6 +1466,9 @@ pub struct LiveEventRecord {
     pub occurred_at: String,
     /// When the server received/persisted the event.
     pub recorded_at: String,
+    /// The recording device's own id for the event, if it sent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 /// One heart-rate reading, `offset_s` seconds after the batch's `started_at`.

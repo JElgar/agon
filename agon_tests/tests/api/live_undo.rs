@@ -1,7 +1,8 @@
 use crate::support::assertions::{assert_not_found, assert_status, assert_status_with_content};
 use crate::support::auth::new_user;
 use crate::support::live::{
-    append_live_events_raw, netball_foul_event_json, netball_goal_event_json, netball_match_input,
+    append_live_events_raw, append_live_inputs_raw, netball_foul_event_json,
+    netball_goal_event_json, netball_match_input,
 };
 use crate::support::matches::{accept_match_invitation, iso_offset_hours};
 use openapi::apis::default_api::*;
@@ -622,4 +623,39 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
         .expect("list live events");
     let seqs: Vec<i32> = page.items.iter().map(|e| e.seq).collect();
     assert_eq!(seqs, vec![1]);
+}
+
+/// A device whose append got no reply looks for its events' own ids in the
+/// log to find out whether they were recorded, so the log has to return them.
+#[tokio::test]
+async fn an_events_client_id_comes_back_in_the_log() {
+    let (owner_config, _owner) = new_user().await;
+    let (_invitee_config, invitee) = new_user().await;
+
+    let created = matches_post(&owner_config, netball_match_input(&invitee.profile.id))
+        .await
+        .expect("create match");
+    let side_a = created.sides[0].id.clone();
+
+    let goal = netball_goal_event_json(&side_a, false);
+    append_live_inputs_raw(
+        &owner_config,
+        &created.id,
+        0,
+        vec![
+            serde_json::json!({
+                "client_id": "goal-1",
+                "occurred_at": iso_offset_hours(0),
+                "event": goal,
+            }),
+            serde_json::json!({ "occurred_at": iso_offset_hours(0), "event": goal }),
+        ],
+    )
+    .await;
+
+    let page = matches_match_id_live_events_get(&owner_config, &created.id, None, None)
+        .await
+        .expect("list live events");
+    let ids: Vec<_> = page.items.iter().map(|e| e.client_id.as_deref()).collect();
+    assert_eq!(ids, [Some("goal-1"), None]);
 }

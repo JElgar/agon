@@ -55,12 +55,24 @@ pub(crate) async fn append_live_events_raw(
     expected_last_seq: i32,
     events: Vec<serde_json::Value>,
 ) -> models::LiveScoreSnapshot {
+    let inputs = events
+        .into_iter()
+        .map(|event| serde_json::json!({ "occurred_at": iso_offset_hours(0), "event": event }))
+        .collect();
+    append_live_inputs_raw(config, match_id, expected_last_seq, inputs).await
+}
+
+/// [`append_live_events_raw`], for a test that sets more than the event
+/// itself: each input is a whole `NewLiveEventInput`.
+pub(crate) async fn append_live_inputs_raw(
+    config: &Configuration,
+    match_id: &str,
+    expected_last_seq: i32,
+    inputs: Vec<serde_json::Value>,
+) -> models::LiveScoreSnapshot {
     let body = serde_json::json!({
         "expected_last_seq": expected_last_seq,
-        "events": events
-            .into_iter()
-            .map(|event| serde_json::json!({ "occurred_at": iso_offset_hours(0), "event": event }))
-            .collect::<Vec<_>>(),
+        "events": inputs,
     });
     let res = reqwest::Client::new()
         .post(format!(

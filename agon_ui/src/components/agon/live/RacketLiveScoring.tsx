@@ -1,45 +1,13 @@
 import { useNavigate } from 'react-router-dom'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { useLiveSeq, useUndoTargetSeq } from '@/hooks/useLiveScore'
-import { matchScoreQueryKey } from '@/hooks/useMatchScore'
+import { useFinishLiveMatch } from '@/hooks/useFinishLiveMatch'
 import { LiveIndicator } from '@/components/agon/live/LiveIndicator'
 import { UndoLastEventButton } from '@/components/agon/live/UndoLastEventButton'
 import { sideDisplayName } from '@/lib/members'
 
 type Match = components['schemas']['Match']
-type Score = components['schemas']['Score']
-type UpdateMatchInput = components['schemas']['UpdateMatchInput']
-
-/** PATCHes `status: completed` with this device's own view of the live-derived
- *  score, same pattern (and 409-on-disagreement handling) as the other sports. */
-function useFinishMatch(match: Match) {
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async () => {
-      const score = queryClient.getQueryData<Score | null>(matchScoreQueryKey(match.id))
-      const body: UpdateMatchInput = { status: 'completed', score: score ?? undefined }
-      const { error, response } = await fetchClient.PATCH('/matches/{match_id}', {
-        params: { path: { match_id: match.id } },
-        body,
-      })
-      if (response.status === 409) {
-        await queryClient.refetchQueries({ queryKey: matchScoreQueryKey(match.id) })
-        throw new Error('The live score just changed — check the updated score above, then finish again')
-      }
-      if (error) throw new Error('Failed to finish the match')
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['match', match.id] })
-      queryClient.invalidateQueries({ queryKey: ['feed'] })
-      navigate(`/matches/${match.id}`)
-    },
-  })
-}
 
 /** One side's row on the scoreboard. */
 export interface RacketScoreRow {
@@ -88,9 +56,7 @@ export function RacketLiveScoring({
   children?: React.ReactNode
 }) {
   const navigate = useNavigate()
-  useLiveSeq(match.id)
-  const undoSeq = useUndoTargetSeq(match.id)
-  const finishMatch = useFinishMatch(match)
+  const finishMatch = useFinishLiveMatch(match)
   const sides = racketSides(match)
   const winner = winnerSideId ? sides.find((s) => s.id === winnerSideId) : undefined
 
@@ -101,7 +67,7 @@ export function RacketLiveScoring({
           Back
         </Button>
         <div className="flex items-center gap-1">
-          <UndoLastEventButton matchId={match.id} seq={undoSeq.data} />
+          <UndoLastEventButton matchId={match.id} />
           <LiveIndicator />
         </div>
       </div>

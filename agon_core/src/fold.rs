@@ -24,7 +24,9 @@ pub struct Timed<E> {
     pub event: E,
 }
 
-/// An ordered event log to fold, tagged by sport.
+/// Ordered events to fold, tagged by sport. With a `score`, folding carries on
+/// from it, so a client that has a score and some newer events doesn't need
+/// the whole log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(from_wasm_abi))]
@@ -34,10 +36,16 @@ pub enum FoldInput {
         events: Vec<Timed<football::LiveEvent>>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
+        score: Option<football::FootballScore>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
         format: Option<football::Format>,
     },
     Cricket {
         events: Vec<Timed<cricket::CricketLiveEvent>>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
+        score: Option<cricket::CricketScore>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
         format: Option<cricket::CricketFormat>,
@@ -46,10 +54,16 @@ pub enum FoldInput {
         events: Vec<Timed<netball::NetballLiveEvent>>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
+        score: Option<netball::NetballScore>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
         format: Option<netball::NetballFormat>,
     },
     Tennis {
         events: Vec<Timed<tennis::TennisLiveEvent>>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
+        score: Option<tennis::TennisScore>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
         format: Option<tennis::TennisFormat>,
@@ -58,16 +72,25 @@ pub enum FoldInput {
         events: Vec<Timed<badminton::BadmintonLiveEvent>>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
+        score: Option<RallyScore>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
         format: Option<badminton::BadmintonFormat>,
     },
     Squash {
         events: Vec<Timed<squash::SquashLiveEvent>>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
+        score: Option<RallyScore>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
         format: Option<squash::SquashFormat>,
     },
     TableTennis {
         events: Vec<Timed<table_tennis::TableTennisLiveEvent>>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
+        score: Option<RallyScore>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
         format: Option<table_tennis::TableTennisFormat>,
@@ -121,47 +144,75 @@ pub enum FoldOutput {
 /// used to decide the winner.
 pub fn fold(input: FoldInput, side_ids: &[String]) -> FoldOutput {
     match input {
-        FoldInput::Football { events, format } => {
-            let (score, winner) = fold_sport::<Football>(events, format, side_ids);
+        FoldInput::Football {
+            score,
+            events,
+            format,
+        } => {
+            let (score, winner) = fold_sport::<Football>(score, events, format, side_ids);
             FoldOutput::Football { score, winner }
         }
-        FoldInput::Cricket { events, format } => {
-            let (score, winner) = fold_sport::<Cricket>(events, format, side_ids);
+        FoldInput::Cricket {
+            score,
+            events,
+            format,
+        } => {
+            let (score, winner) = fold_sport::<Cricket>(score, events, format, side_ids);
             FoldOutput::Cricket { score, winner }
         }
-        FoldInput::Netball { events, format } => {
-            let (score, winner) = fold_sport::<Netball>(events, format, side_ids);
+        FoldInput::Netball {
+            score,
+            events,
+            format,
+        } => {
+            let (score, winner) = fold_sport::<Netball>(score, events, format, side_ids);
             FoldOutput::Netball { score, winner }
         }
-        FoldInput::Tennis { events, format } => {
-            let (score, winner) = fold_sport::<Tennis>(events, format, side_ids);
+        FoldInput::Tennis {
+            score,
+            events,
+            format,
+        } => {
+            let (score, winner) = fold_sport::<Tennis>(score, events, format, side_ids);
             FoldOutput::Tennis { score, winner }
         }
-        FoldInput::Badminton { events, format } => {
-            let (score, winner) = fold_sport::<Badminton>(events, format, side_ids);
+        FoldInput::Badminton {
+            score,
+            events,
+            format,
+        } => {
+            let (score, winner) = fold_sport::<Badminton>(score, events, format, side_ids);
             FoldOutput::Badminton { score, winner }
         }
-        FoldInput::Squash { events, format } => {
-            let (score, winner) = fold_sport::<Squash>(events, format, side_ids);
+        FoldInput::Squash {
+            score,
+            events,
+            format,
+        } => {
+            let (score, winner) = fold_sport::<Squash>(score, events, format, side_ids);
             FoldOutput::Squash { score, winner }
         }
-        FoldInput::TableTennis { events, format } => {
-            let (score, winner) = fold_sport::<TableTennis>(events, format, side_ids);
+        FoldInput::TableTennis {
+            score,
+            events,
+            format,
+        } => {
+            let (score, winner) = fold_sport::<TableTennis>(score, events, format, side_ids);
             FoldOutput::TableTennis { score, winner }
         }
     }
 }
 
 fn fold_sport<S: Sport>(
+    score: Option<S::Score>,
     events: Vec<Timed<S::LiveEvent>>,
     format: Option<S::Format>,
     side_ids: &[String],
 ) -> (S::Score, Option<String>) {
-    let events: Vec<_> = events
-        .into_iter()
-        .map(|t| (t.occurred_at, t.event))
-        .collect();
-    let score = S::from_events(&events, format.as_ref());
+    let mut score = score.unwrap_or_else(S::new_score);
+    for Timed { occurred_at, event } in &events {
+        S::apply_event(&mut score, *occurred_at, event, format.as_ref());
+    }
     let winner = S::winner(&score, side_ids);
     (score, winner)
 }
@@ -189,6 +240,7 @@ mod tests {
         };
         let out = fold(
             FoldInput::Football {
+                score: None,
                 events: vec![goal("a"), goal("a"), goal("b")],
                 format: None,
             },
@@ -293,6 +345,7 @@ mod tests {
         let mut events: Vec<_> = ["a", "b"].repeat(29).into_iter().map(point).collect();
         events.push(point("b"));
         let input = FoldInput::Badminton {
+            score: None,
             events,
             format: None,
         };
@@ -301,6 +354,66 @@ mod tests {
         };
         assert_eq!((score.games["a"][0], score.games["b"][0]), (29, 30));
         assert_eq!(score.games_won["b"], 1);
+    }
+
+    /// Folding a log in two parts, passing the first part's score through JSON,
+    /// gives the same score as folding it in one go.
+    #[test]
+    fn carries_on_from_a_score() {
+        let at = r#""occurred_at":"2023-11-14T22:13:20Z""#;
+        let ball = |over: u32, ball: u32, runs: u32| {
+            format!(
+                r#"{{{at},"event":{{"kind":"Delivery","over":{over},"ball":{ball},"bowler_player_id":"p",
+                "striker_player_id":"s","non_striker_player_id":"n","runs_off_bat":{runs}}}}}"#
+            )
+        };
+        let start = format!(
+            r#"{{{at},"event":{{"kind":"InningsStart","batting_side_id":"a","bowling_side_id":"b"}}}}"#
+        );
+        let point =
+            |side: &str| format!(r#"{{{at},"event":{{"kind":"Point","side_id":"{side}"}}}}"#);
+        let goal = |side: &str| {
+            format!(
+                r#"{{{at},"event":{{"kind":"Goal","side_id":"{side}","own_goal":false,
+                "penalty":false,"two_points":false}}}}"#
+            )
+        };
+        let points: Vec<_> = "aababbbaaaabab"
+            .repeat(5)
+            .chars()
+            .map(|c| point(&c.to_string()))
+            .collect();
+        let logs = [
+            ("football", vec![goal("a"), goal("b"), goal("a")]),
+            ("netball", vec![goal("a"), goal("b"), goal("a")]),
+            (
+                "cricket",
+                std::iter::once(start)
+                    .chain((0..15).map(|i| ball(i / 6, i % 6 + 1, i % 5)))
+                    .collect(),
+            ),
+            ("tennis", points.clone()),
+            ("badminton", points.clone()),
+            ("squash", points.clone()),
+            ("table_tennis", points),
+        ];
+        let sides = ["a".to_string(), "b".to_string()];
+        let run = |sport: &str, score: Option<serde_json::Value>, events: &[String]| {
+            let score = score.unwrap_or(serde_json::Value::Null);
+            let input = format!(
+                r#"{{"sport":"{sport}","score":{score},"events":[{}]}}"#,
+                events.join(",")
+            );
+            serde_json::to_value(fold(serde_json::from_str(&input).unwrap(), &sides)).unwrap()
+        };
+        for (sport, events) in logs {
+            let whole = run(sport, None, &events);
+            for split in 0..=events.len() {
+                let first = run(sport, None, &events[..split]);
+                let both = run(sport, Some(first["score"].clone()), &events[split..]);
+                assert_eq!(both, whole, "{sport} split at {split}");
+            }
+        }
     }
 
     #[test]

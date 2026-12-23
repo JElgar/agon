@@ -1,7 +1,7 @@
 import type { components } from '../types/api'
 import { goalContributions } from './liveScore'
 import { sideDisplayName } from './members'
-import { headlineBySide, setLine } from './score'
+import { headlineBySide, setLine, setsBySide } from './score'
 import type { MatchType } from './sports'
 
 type Match = components['schemas']['SearchMatch']
@@ -47,12 +47,13 @@ function footballGame(m: Match, userId: string, sideId: string) {
 
 function squashWin(m: Match, sideId: string) {
   const score = m.confirmed_score?.score
-  if (score?.type !== 'Sets' || m.sides.length !== 2) return
+  const played = setsBySide(score)
+  if (!score || !played || m.sides.length !== 2) return
   const us = m.sides.find((s) => s.id === sideId)
   const them = m.sides.find((s) => s.id !== sideId)
   if (!us || !them) return
-  const ours = score.entries[us.id],
-    theirs = score.entries[them.id]
+  const ours = played[us.id],
+    theirs = played[them.id]
   if (!ours?.length || ours.length !== theirs?.length) return
   const games = headlineBySide(score)
   return {

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, Flame, MailOpen, MessageCircle, Share2 } from 'lucide-react'
 import type { components } from '@/types/api'
+import { isLiveScoredSport } from '@/lib/sports'
+import { racketLiveExtras } from '@/lib/tennisScore'
 import { cn } from '@/lib/utils'
 import { useToggleLike } from '@/hooks/useToggleLike'
 import { isStartingSoon, relativeTime, scheduledDateTime } from '@/lib/datetime'
@@ -43,7 +45,7 @@ import {
   headlineBySide,
   headlineLabel,
   setLine,
-  setsScoreFrom,
+  setsBySide,
 } from '@/lib/score'
 import {
   myPendingInvitation,
@@ -240,9 +242,7 @@ export function MatchCard({
   const winningTeamName = bWon ? nameB : nameA
   const losingTeamName = bWon ? nameA : nameB
 
-  const isLiveSport =
-    match.match_type === 'football' || match.match_type === 'cricket' || match.match_type === 'netball'
-  const isCurrentlyLive = isLiveSport && match.status === 'in_progress'
+  const isCurrentlyLive = isLiveScoredSport(match.match_type) && match.status === 'in_progress'
   // Only fetched while live — a finished match doesn't need it. Football's
   // confirmed/pending `Score.Football` already embeds its goals (see
   // `footballGoalsFromScore`/`FootballScorersBySide` below), and cricket's
@@ -288,12 +288,11 @@ export function MatchCard({
   // `CricketLiveScoringPage`) — a manually-logged result still degrades to
   // the generic totals-only `Score::Simple`.
   const cricketScore = scoreInfo ? cricketScoreFrom(scoreInfo.score) : null
-  // A racket sport's set-by-set score, when there is one — feeds the
-  // tennis/badminton/squash/table_tennis redesigned card bodies below. No
-  // live poll backs this (see `TennisFeedCardBody`'s doc comment on why
-  // `isLiveSport` doesn't include these sports), so this is always the
-  // confirmed/pending score, never a live one.
-  const setsScore = scoreInfo ? setsScoreFrom(scoreInfo.score) : null
+  // A racket sport's running score while it's live, else its result: feeds
+  // the tennis/badminton/squash/table_tennis card bodies below. A match
+  // started without live scoring may still have a typed-in result.
+  const racketScore = (isCurrentlyLive ? scoreQuery.data : null) ?? scoreInfo?.score ?? null
+  const racketSets = setsBySide(racketScore)
   // Cricket's own state-of-game line ("England won by 4 wickets" / "...need
   // 200 to win" / "...lead by 30 runs") is a strictly better headline than
   // the generic "beat"/"vs" — it carries the margin, not just the winner —
@@ -409,10 +408,11 @@ export function MatchCard({
             nameA={nameA}
             nameB={nameB}
             sport={match.match_type}
-            score={setsScore}
+            sets={racketSets}
             aWon={aWon}
             bWon={bWon}
-            isLive={false}
+            isLive={isCurrentlyLive}
+            live={racketScore ? racketLiveExtras(racketScore, sideA?.id, sideB?.id, match.format) : undefined}
             startsAt={match.starts_at}
             onOpen={onOpen}
           />
@@ -424,10 +424,11 @@ export function MatchCard({
             nameA={nameA}
             nameB={nameB}
             sport={match.match_type}
-            score={setsScore}
-            headline={headline}
+            sets={racketSets}
+            headline={racketScore ? headlineBySide(racketScore) : {}}
             aWon={aWon}
             bWon={bWon}
+            isLive={isCurrentlyLive}
             startsAt={match.starts_at}
             onOpen={onOpen}
           />

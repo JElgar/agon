@@ -13,6 +13,17 @@ jobs:
       - run: cargo fmt -- --check
       - run: cargo clippy -- -D warnings
 
+  # Unit tests only: nothing here needs a database or a running service.
+  unit-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: cargo test -p agon_core -p agon_services_core -p agon_service -p agon_worker --lib --bins
+
   # NOTE: the previous localhost `test` job (make run + wait_till_up + make test)
   # was removed. It booted the service against a local Postgres (via
   # docker-compose + sqlx migrations) and ran the integration tests over HTTP.

@@ -81,8 +81,12 @@ make generate-schema  # Generates schema.json and rebuilds openapi_client
 
 ### Frontend Changes
 Any change to `agon_ui` must come with screenshots of every screen it
-touches, at phone width (390px). Put them in the PR description, or share
-them in the session when they can't be uploaded. Without a backend, run
+touches, at phone width (390px). Always attach them to the PR description:
+push the images to the `pr-screenshots` branch in a folder named after the
+change (add a commit, never force-push), and embed them with
+`https://raw.githubusercontent.com/JElgar/agon/pr-screenshots/<folder>/<file>.png`.
+Use mocked data only, never real users' names or photos. Sharing them in the
+session is not a substitute. Without a backend, run
 `npx vite` and mock `/api/*` (and the Supabase session) with Playwright's
 `page.route`, then screenshot from that.
 

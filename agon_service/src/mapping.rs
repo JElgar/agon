@@ -2155,6 +2155,7 @@ pub fn new_live_event_to_dao(
             .occurred_at
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
         recorded_at: recorded_at.to_string(),
+        client_id: input.client_id.clone(),
     }
 }
 
@@ -2166,6 +2167,7 @@ pub fn live_event_from_record(rec: &LiveEventRecord) -> LiveEvent {
         recorded_by_user_id: rec.recorded_by_user_id.clone(),
         occurred_at: parse_ts(&rec.occurred_at),
         recorded_at: parse_ts(&rec.recorded_at),
+        client_id: rec.client_id.clone(),
         event: live_event_payload_from_record(&rec.payload),
     }
 }

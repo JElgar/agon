@@ -70,6 +70,8 @@ import {
   type PendingInvite,
 } from '@/lib/pendingInvite'
 import { getHasProfileCache, setHasProfileCache } from '@/lib/profileGateCache'
+import { useLiveContext } from '@/hooks/useLiveScore'
+import { startLiveUploads } from '@/lib/liveQueue'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { identifyPosthogUser } from '@/lib/posthog'
 
@@ -100,6 +102,13 @@ function CenteredMessage({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen flex items-center justify-center">{children}</div>
   )
+}
+
+/** Uploads live scoring left on this device, whichever page is open. */
+function LiveQueueUploads() {
+  const { account, queryClient } = useLiveContext()
+  useEffect(() => startLiveUploads({ account, queryClient }), [account, queryClient])
+  return null
 }
 
 /** Gates an `/admin/...` route on `useIsAdmin`. Purely a UX nicety — the
@@ -462,6 +471,7 @@ function AuthenticatedApp() {
 
   return (
     <PushNotificationsProvider account={user.id}>
+      <LiveQueueUploads />
       <AppShell onSignOut={signOut} />
     </PushNotificationsProvider>
   )

@@ -84,7 +84,8 @@ export default defineConfig(({ mode }) => {
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        // `wasm` is the shared scoring code, which offline live scoring runs.
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm}'],
         // `runtime-env-*.js` holds the Supabase URL/key placeholders that the
         // container's entrypoint rewrites at startup (envsubst). It must NOT be
         // precached: workbox would otherwise serve the stale build-time copy from

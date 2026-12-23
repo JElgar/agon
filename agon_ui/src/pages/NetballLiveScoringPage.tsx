@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate, Link } from 'react-router-dom'
 import { CircleDot, OctagonAlert, TimerReset } from 'lucide-react'
-import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { useAppendNetballEvent, useLiveSeq, useUndoTargetSeq } from '@/hooks/useLiveScore'
-import { matchScoreQueryKey, useMatchScore } from '@/hooks/useMatchScore'
+import { useFinishLiveMatch } from '@/hooks/useFinishLiveMatch'
+import { useAppendNetballEvent } from '@/hooks/useLiveScore'
+import { useMatchScore } from '@/hooks/useMatchScore'
 import {
   RecordNetballEventDialog,
   type NetballEventKind,
@@ -39,8 +39,6 @@ import {
 import { sideDisplayName } from '@/lib/members'
 
 type Match = components['schemas']['Match']
-type UpdateMatchInput = components['schemas']['UpdateMatchInput']
-type Score = components['schemas']['Score']
 
 function sideName(match: Match, index: number, fallback: string): string {
   return sideDisplayName(match.sides[index]) ?? fallback
@@ -165,36 +163,6 @@ function NetballScoringMethodPicker({
   )
 }
 
-/** Shared "finish the match" mutation — PATCHes `status: completed` with
- *  this device's own view of the live-derived score, same pattern (and same
- *  409-on-disagreement handling) as football's `finishMatch`. */
-function useFinishNetballMatch(match: Match) {
-  const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async () => {
-      const state = netballScoreFrom(
-        queryClient.getQueryData<Score | null>(matchScoreQueryKey(match.id)),
-      )
-      const body: UpdateMatchInput = { status: 'completed', score: state ?? undefined }
-      const { error, response } = await fetchClient.PATCH('/matches/{match_id}', {
-        params: { path: { match_id: match.id } },
-        body,
-      })
-      if (response.status === 409) {
-        await queryClient.refetchQueries({ queryKey: matchScoreQueryKey(match.id) })
-        throw new Error('The live score just changed — check the updated score above, then finish again')
-      }
-      if (error) throw new Error('Failed to finish the match')
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['match', match.id] })
-      queryClient.invalidateQueries({ queryKey: ['feed'] })
-      navigate(`/matches/${match.id}`)
-    },
-  })
-}
-
 /** How often the on-screen clock re-renders while a quarter is running —
  *  every second, so the scorer sees it actually ticking (not just jumping a
  *  minute at a time) and notices promptly once it goes red (see
@@ -222,13 +190,8 @@ function NetballEventByEventScoringPage({
 }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  // Not read directly here (only `undoSeq` feeds `UndoLastEventButton`) —
-  // called for its side effect of seeding the append-token cache
-  // `useAppendNetballEvent`'s mutation reads `expected_last_seq` from.
-  useLiveSeq(match.id)
-  const undoSeq = useUndoTargetSeq(match.id)
-  const append = useAppendNetballEvent(match.id)
-  const finishMatch = useFinishNetballMatch(match)
+  const append = useAppendNetballEvent(match)
+  const finishMatch = useFinishLiveMatch(match)
 
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -314,7 +277,7 @@ function NetballEventByEventScoringPage({
           Back
         </Button>
         <div className="flex items-center gap-1">
-          <UndoLastEventButton matchId={match.id} seq={undoSeq.data} />
+          <UndoLastEventButton matchId={match.id} />
           <LiveIndicator />
         </div>
       </div>
@@ -459,13 +422,8 @@ function NetballQuarterOnlyScoringPage({
 }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  // Not read directly here (only `undoSeq` feeds `UndoLastEventButton`) —
-  // called for its side effect of seeding the append-token cache
-  // `useAppendNetballEvent`'s mutation reads `expected_last_seq` from.
-  useLiveSeq(match.id)
-  const undoSeq = useUndoTargetSeq(match.id)
-  const append = useAppendNetballEvent(match.id)
-  const finishMatch = useFinishNetballMatch(match)
+  const append = useAppendNetballEvent(match)
+  const finishMatch = useFinishLiveMatch(match)
 
   const nameA = sideName(match, 0, 'Side A')
   const nameB = sideName(match, 1, 'Side B')
@@ -526,7 +484,7 @@ function NetballQuarterOnlyScoringPage({
           Back
         </Button>
         <div className="flex items-center gap-1">
-          <UndoLastEventButton matchId={match.id} seq={undoSeq.data} />
+          <UndoLastEventButton matchId={match.id} />
           <LiveIndicator />
         </div>
       </div>

@@ -36,6 +36,7 @@ pub struct NewLiveEvent {
     pub recorded_by_user_id: String,
     pub occurred_at: String,
     pub recorded_at: String,
+    pub client_id: Option<String>,
 }
 
 /// The result of a successful [`Dao::delete_live_event`].
@@ -136,6 +137,7 @@ impl Dao {
                 recorded_by_user_id: event.recorded_by_user_id.clone(),
                 occurred_at: event.occurred_at.clone(),
                 recorded_at: event.recorded_at.clone(),
+                client_id: event.client_id.clone(),
             };
             let item = to_item(
                 &Pk::Match(match_id.into()),

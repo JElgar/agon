@@ -14,7 +14,7 @@ type Match = components['schemas']['Match']
  */
 export function TennisLiveScoringPage({ match }: { match: Match }) {
   const scoreQuery = useMatchScore(match.id, { refetchInterval: 15_000 })
-  const append = useAppendTennisEvent(match.id)
+  const append = useAppendTennisEvent(match)
   const score = tennisScoreFrom(scoreQuery.data)
   const format = tennisFormat(match.format)
   const sides = racketSides(match)

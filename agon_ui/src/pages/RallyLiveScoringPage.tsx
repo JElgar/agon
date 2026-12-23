@@ -13,7 +13,7 @@ type Match = components['schemas']['Match']
  */
 export function RallyLiveScoringPage({ match, sport }: { match: Match; sport: RallySport }) {
   const scoreQuery = useMatchScore(match.id, { refetchInterval: 15_000 })
-  const append = useAppendRallyEvent(match.id, sport)
+  const append = useAppendRallyEvent(match, sport)
   const score = rallyScoreFrom(scoreQuery.data)
   const sides = racketSides(match)
 

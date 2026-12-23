@@ -15,6 +15,7 @@ import {
   Trophy,
   UserPlus,
 } from 'lucide-react'
+import { isLiveScoredSport, liveScoringPath } from '@/lib/sports'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
@@ -44,6 +45,7 @@ import { useCurrentUserId } from '@/hooks/useCurrentUserId'
 import {
   displayScore,
   headlineBySide,
+  setsBySide,
 } from '@/lib/score'
 import {
   canManageMatch,
@@ -236,7 +238,9 @@ function MatchDetail({
   const [shareOpen, setShareOpen] = useState(false)
   const share = () =>
     canEdit && !cancelled && match.status !== 'completed' ? setShareOpen(true) : shareMatch(match)
-  const isLiveSport =
+  // Sports whose live events make a timeline, per-player detail and rules. A
+  // racket sport is scored live too, but its board is just the sets.
+  const hasTimeline =
     match.match_type === 'football' || match.match_type === 'cricket' || match.match_type === 'netball'
 
   // The viewer's own side, when they're playing, reads first in the
@@ -259,14 +263,15 @@ function MatchDetail({
   // button becomes "Continue scoring") while a match is actually in
   // progress — see `footballState`/`cricketState`.
   const scoreQuery = useMatchScore(match.id, {
-    enabled: isLiveSport && match.status === 'in_progress',
+    enabled: isLiveScoredSport(match.match_type) && match.status === 'in_progress',
     refetchInterval: match.status === 'in_progress' ? 15000 : undefined,
   })
-  const isCurrentlyLive = isLiveSport && match.status === 'in_progress'
+  const isCurrentlyLive = isLiveScoredSport(match.match_type) && match.status === 'in_progress'
   const footballState = isCurrentlyLive ? footballScoreFrom(scoreQuery.data) : null
   const cricketState = isCurrentlyLive ? cricketScoreFrom(scoreQuery.data) : null
   const netballState = isCurrentlyLive ? netballScoreFrom(scoreQuery.data) : null
-  const hasLiveState = !!footballState || !!cricketState || !!netballState
+  const racketSets = setsBySide(isCurrentlyLive ? scoreQuery.data : null)
+  const hasLiveState = !!footballState || !!cricketState || !!netballState || !!racketSets
   // Same "live while in progress, else confirmed/pending" source as
   // `cricketScoreInnings` below — the hero card and the score's resolved
   // player names.
@@ -284,15 +289,7 @@ function MatchDetail({
   // netball's two live-scoring methods produced the score — shown even for a
   // quarter-only-scored match with no goal-by-goal detail at all.
   const netballQuarterScore = isCurrentlyLive ? netballState : netballScoreFrom(scoreInfo?.score ?? null)
-  // Football's and netball's setup screens also gate starting the clock;
-  // cricket has no equivalent preferences step, so it goes straight into
-  // scoring. Netball's "which live-scoring method" choice lives inline on
-  // its own live page instead of a separate setup route (see
-  // `NetballLiveScoringPage`).
-  const liveEntryPath =
-    match.match_type === 'cricket' || match.match_type === 'netball'
-      ? `/matches/${match.id}/live`
-      : `/matches/${match.id}/live/setup`
+  const liveEntryPath = liveScoringPath(match)
 
   // Each cricket innings' deliveries, folded in from the raw live event log
   // by matching innings order, for the run-rate graph — the score's own
@@ -326,15 +323,17 @@ function MatchDetail({
   // Football keeps the sides in their stored order (not viewer-first) so each
   // side's kit colour stays the same for everyone looking at the match.
   const [kitSideA, kitSideB] = match.sides
-  // Goals for the hero card: football's or netball's live tally, else the result.
-  const liveTally = footballState?.score ?? netballState?.score
+  // The hero card's figures: the live tally (goals, or sets won), else the result.
+  const liveTally =
+    footballState?.score ??
+    netballState?.score ??
+    (racketSets && scoreQuery.data ? headlineBySide(scoreQuery.data) : undefined)
   const footballGoalsA = (liveTally ?? headline)[kitSideA?.id ?? ''] ?? 0
   const footballGoalsB = (liveTally ?? headline)[kitSideB?.id ?? ''] ?? 0
-  // Sports without live scoring (racket sports, other) have just a result:
-  // sets or points, entered by hand.
+  // Racket sports and other have just a result: sets or points.
   const singles = singlesPlayers(match)
   const setsResult = (() => {
-    if (!scoreInfo || scoreInfo.score.type !== 'Sets' || !kitSideA || !kitSideB) return undefined
+    if (racketSets || !scoreInfo || !setsBySide(scoreInfo.score) || !kitSideA || !kitSideB) return undefined
     const a = headline[kitSideA.id] ?? 0
     const b = headline[kitSideB.id] ?? 0
     if (a === b) return 'Level on sets'
@@ -393,7 +392,7 @@ function MatchDetail({
             <Pencil className="size-4" /> Edit match details
           </DropdownMenuItem>
         )}
-        {canEdit && isLiveSport && !cancelled && match.status !== 'completed' && (
+        {canEdit && isLiveScoredSport(match.match_type) && !cancelled && match.status !== 'completed' && (
           <DropdownMenuItem onSelect={() => navigate(liveEntryPath)}>
             <Radio className="size-4" /> {hasLiveState ? 'Continue scoring' : 'Score live'}
           </DropdownMenuItem>
@@ -538,8 +537,8 @@ function MatchDetail({
         match={match}
         goalsA={footballGoalsA}
         goalsB={footballGoalsB}
-        state={!isLiveSport && matchView === 'live' ? (scoreInfo ? 'finished' : 'scheduled') : matchView}
-        finishedLabel={isCricket ? 'Result' : isLiveSport ? undefined : 'Final'}
+        state={!hasTimeline && !racketSets && matchView === 'live' ? (scoreInfo ? 'finished' : 'scheduled') : matchView}
+        finishedLabel={isCricket ? 'Result' : hasTimeline ? undefined : 'Final'}
         resultText={setsResult}
         avatars={
           singles
@@ -583,7 +582,11 @@ function MatchDetail({
       {isCricket && cricketInnings && (
         <RunsOverTimeCard match={match} innings={cricketInnings} format={cricketFmt} live={matchView === 'live'} />
       )}
-      {scoreInfo && !isLiveSport && <SetsCard match={match} score={scoreInfo.score} />}
+      {racketSets && scoreQuery.data ? (
+        <SetsCard match={match} score={scoreQuery.data} />
+      ) : (
+        scoreInfo && !hasTimeline && <SetsCard match={match} score={scoreInfo.score} />
+      )}
       {isNetball && netballQuarterScore && (
         <QuarterScoresCard match={match} score={netballQuarterScore} live={matchView === 'live'} />
       )}
@@ -615,7 +618,7 @@ function MatchDetail({
     />
   )
   const rulesCard =
-    !isLiveSport ? null : rulesOpen ? (
+    !hasTimeline ? null : rulesOpen ? (
       <MatchFormatCard match={match} canEdit={canEdit && !cancelled} />
     ) : (
       <MatchRulesRow
@@ -701,7 +704,7 @@ function MatchDetail({
   const playersView = (layout: PlayersLayout = 'stack') =>
     (editingRoster ? (
       <MatchRosterEditor match={match} onDone={() => setEditingRoster(false)} />
-    ) : !isLiveSport ? (
+    ) : !hasTimeline ? (
       <RosterTab match={match} currentUserId={currentUserId} result={sideResults} footer={playersFooter} layout={layout} canManage={canEdit} />
     ) : isNetball ? (
       <NetballPlayersTab
@@ -740,7 +743,11 @@ function MatchDetail({
       />
     ))
   const primaryAction =
-    canEdit && !cancelled && !isLiveSport && !scoreInfo ? (
+    canEdit && !cancelled && racketSets ? (
+      <Link to={liveEntryPath} className={primaryActionClass}>
+        Update score
+      </Link>
+    ) : canEdit && !cancelled && !hasTimeline && !scoreInfo ? (
       <button
         type="button"
         className={primaryActionClass}
@@ -753,7 +760,7 @@ function MatchDetail({
       </button>
     ) : !cancelled && matchView !== 'finished' && openJoinEligible(match, currentUserId) ? (
       <OpenJoinAction match={match} />
-    ) : !isLiveSport ? (
+    ) : !hasTimeline ? (
       <KudosButton liked={match.social.i_liked} onToggle={() => toggleLike.mutate(!match.social.i_liked)} />
     ) : canEdit && !cancelled && !isCricket && matchTab === 'timeline' && match.status === 'in_progress' ? (
       <AddEventButton to={liveEntryPath} />
@@ -825,14 +832,14 @@ function MatchDetail({
             {heroCard}
             {banners}
             {yourGameCard}
-            {!editingRoster && isLiveSport && matchView === 'finished' && playersView('top')}
+            {!editingRoster && hasTimeline && matchView === 'finished' && playersView('top')}
             {statCards}
             <MatchVideoCard matchId={match.id} canManage={canEdit} />
             {rulesCard}
             {adminFooter}
           </div>
           <div className="flex min-w-0 flex-col gap-4">
-            {isLiveSport && (
+            {hasTimeline && (
               <>
                 <div className="flex items-baseline justify-between px-1">
                   <h2 className="font-display text-[22px] font-bold">Timeline</h2>
@@ -841,7 +848,7 @@ function MatchDetail({
                 {timelineView}
               </>
             )}
-            {!isLiveSport && !singles && (
+            {!hasTimeline && !singles && (
               <WhoPlayedCard match={match} title="Who played" onClick={() => setMatchTab('players')} />
             )}
             {commentsCard}
@@ -917,8 +924,8 @@ function MatchDetail({
 
       {/* A finished singles match is already shown as its two players on the
           hero, so a separate roster tab would only repeat them. */}
-      {!(singles && !isLiveSport && matchView === 'finished') && (
-        <MatchTabBar tabs={isCricket ? CRICKET_TABS : isLiveSport ? FOOTBALL_TABS : BASIC_TABS} value={matchTab} onChange={setMatchTab} />
+      {!(singles && !hasTimeline && matchView === 'finished') && (
+        <MatchTabBar tabs={isCricket ? CRICKET_TABS : hasTimeline ? FOOTBALL_TABS : BASIC_TABS} value={matchTab} onChange={setMatchTab} />
       )}
 
       {matchTab === 'summary' && (

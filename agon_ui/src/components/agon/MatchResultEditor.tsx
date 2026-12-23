@@ -8,7 +8,7 @@ import { isSetsSport } from '@/lib/sports'
 import { FootballScoreFields } from '@/components/agon/FootballScoreFields'
 import { CricketScoreFields } from '@/components/agon/CricketScoreFields'
 import { NetballScoreFields } from '@/components/agon/NetballScoreFields'
-import { displayScore, headlineBySide } from '@/lib/score'
+import { displayScore, headlineBySide, setsBySide } from '@/lib/score'
 import { cricketProgressFromScore, matchTotalsBySide } from '@/lib/cricketScore'
 import { PendingInvitesNudge } from '@/components/agon/PendingInvitesNudge'
 import { sideDisplayName } from '@/lib/members'
@@ -43,10 +43,10 @@ function sideLabel(match: Match, index: number, fallback: string): string {
  * these two sides. Falls back to two empty rows for a fresh result.
  */
 function seedSets(match: Match, aId: string, bId: string): SetRow[] {
-  const score = displayScore(match)?.score
-  if (score && score.type === 'Sets') {
-    const a = score.entries[aId] ?? []
-    const b = score.entries[bId] ?? []
+  const entries = setsBySide(displayScore(match)?.score)
+  if (entries) {
+    const a = entries[aId] ?? []
+    const b = entries[bId] ?? []
     const rows = Math.max(a.length, b.length)
     if (rows > 0) {
       return Array.from({ length: rows }, (_, i) => ({

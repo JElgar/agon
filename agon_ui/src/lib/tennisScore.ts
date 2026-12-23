@@ -1,5 +1,6 @@
 import type { components } from '@/types/api'
-import type { TennisFormat } from '@/lib/matchFormat'
+import { tennisFormat, type TennisFormat } from '@/lib/matchFormat'
+import { rallyScoreFrom } from '@/lib/rallyScore'
 
 type Score = components['schemas']['Score']
 
@@ -49,4 +50,23 @@ export function setColumns(score: TennisScore | null): number {
 /** "Best of three" / "Best of five" for the format's sets-to-win. */
 export function formatSummary(format: TennisFormat): string {
   return `Best of ${format.sets_to_win * 2 - 1} sets`
+}
+
+/** What a live racket sport's feed tile shows beside its sets: tennis's
+ *  current game points, and who is serving when the score says. */
+export function racketLiveExtras(
+  score: Score,
+  sideA: string | undefined,
+  sideB: string | undefined,
+  format: unknown,
+): { points?: Record<string, string>; servingSideId?: string } | undefined {
+  if (score.type !== 'Tennis') return { servingSideId: rallyScoreFrom(score)?.server_side_id }
+  if (!sideA || !sideB) return undefined
+  const a = score.game_points[sideA] ?? 0
+  const b = score.game_points[sideB] ?? 0
+  const opts = { tiebreak: score.tiebreak, noAd: tennisFormat(format).no_ad }
+  return {
+    points: { [sideA]: gamePointLabel(a, b, opts), [sideB]: gamePointLabel(b, a, opts) },
+    servingSideId: score.server_side_id,
+  }
 }

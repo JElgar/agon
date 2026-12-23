@@ -16,6 +16,7 @@ import {
   UserMinus,
   UserPlus,
 } from 'lucide-react'
+import { isLiveScoredSport, liveScoringPath } from '@/lib/sports'
 import type { components } from '@/types/api'
 import { fetchClient } from '@/lib/api-client'
 import { PinnedActionBar } from '@/components/agon/PinnedActionBar'
@@ -101,13 +102,6 @@ const INVITE_TABS: { id: InviteTab; label: string }[] = [
   { id: 'details', label: 'Details' },
   { id: 'teams', label: 'Teams' },
 ]
-
-/** Sport that records live events as it's played (the other sports are
- *  scored after the fact via `LogMatchPage`) — the only ones with
- *  somewhere for "Start scoring" to actually send an admin. */
-function isLiveScoredSport(matchType: Match['match_type']): boolean {
-  return matchType === 'football' || matchType === 'cricket' || matchType === 'netball'
-}
 
 /** "MON" / "29" — the desktop layout's mini date tile (`DesktopInvite.dc.html`). */
 function dateTileParts(startsAt: string): { month: string; day: string } {
@@ -263,13 +257,7 @@ export function ScheduledMatchInvite({
   const viewerGoing = going.some((p) => p.member.type === 'User' && p.member.user_id === currentUserId)
   const { month, day } = dateTileParts(match.starts_at)
   const description = `${sideLabel(sideA, 'Side A')} vs ${sideLabel(sideB, 'Side B')}`
-  // Football/netball gate the clock behind a short pre-match setup screen;
-  // cricket has no equivalent step and goes straight into scoring — same
-  // split `MatchDetailPage` uses for its own "Start scoring" entry.
-  const liveEntryPath =
-    match.match_type === 'cricket' || match.match_type === 'netball'
-      ? `/matches/${match.id}/live`
-      : `/matches/${match.id}/live/setup`
+  const liveEntryPath = liveScoringPath(match)
 
   const invitation = myPendingInvitation(match, currentUserId)
   const [tab, setTab] = useState<InviteTab>('details')

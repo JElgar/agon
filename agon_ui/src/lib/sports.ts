@@ -105,6 +105,17 @@ export const SPORT_ICON_TINT: Partial<Record<MatchType, { bg: string; stroke: st
   netball: { bg: '#E1F3E8', stroke: '#1F6B42' },
 }
 
+/** Whether a match of this sport can be scored point by point as it's played. */
+export function isLiveScoredSport(sport: MatchType): boolean {
+  return sport !== 'other'
+}
+
+/** Where scoring a match live starts: football picks what to track first,
+ *  every other sport goes straight to its scoring page. */
+export function liveScoringPath(match: { id: string; match_type: MatchType }): string {
+  return match.match_type === 'football' ? `/matches/${match.id}/live/setup` : `/matches/${match.id}/live`
+}
+
 /** Racket sports are scored by sets; everything else by a single points total. */
 export function isSetsSport(sport: MatchType): boolean {
   return (

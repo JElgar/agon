@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { fetchClient } from '@/lib/api-client'
+import type { RallySport } from '@/lib/rallyScore'
 import type { components } from '@/types/api'
 import { matchScoreQueryKey } from './useMatchScore'
 
@@ -9,6 +10,8 @@ type FootballLiveEvent = components['schemas']['FootballLiveEvent']
 type CricketLiveEvent = components['schemas']['CricketLiveEvent']
 type NetballLiveEvent = components['schemas']['NetballLiveEvent']
 type TennisLiveEvent = components['schemas']['TennisLiveEvent']
+/** Badminton, squash and table tennis record the same point event. */
+type RallyLiveEvent = components['schemas']['BadmintonLiveEvent']
 
 /** Drains every page of a match's raw live event log, oldest first. */
 async function drainLiveEvents(matchId: string): Promise<LiveEvent[]> {
@@ -231,6 +234,10 @@ export function useAppendNetballEvent(matchId: string) {
 
 export function useAppendTennisEvent(matchId: string) {
   return useAppendLiveEvent<TennisLiveEvent>(matchId, 'Tennis')
+}
+
+export function useAppendRallyEvent(matchId: string, sport: RallySport) {
+  return useAppendLiveEvent<RallyLiveEvent>(matchId, sport)
 }
 
 /**

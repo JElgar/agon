@@ -11,11 +11,10 @@ use agon_services_core::sports::netball::{Netball, NetballBestsRecord, NetballSi
 use agon_services_core::sports::netball::{
     NetballFormatRecord, NetballFoulEventRecord, NetballFoulKindRecord, NetballGoalEventRecord,
     NetballLiveEventRecord, NetballMatchStatsRecord, NetballPeriodEventRecord, NetballPeriodRecord,
-    NetballPositionRecord, NetballScoreRecord, NetballStatsRecord,
+    NetballPositionRecord, NetballScoreRecord,
 };
 
-use crate::mapping::{generic_stats_from_record, parse_ts, parse_ts_opt};
-use crate::models::GenericPlayerStats;
+use crate::mapping::{parse_ts, parse_ts_opt};
 use crate::sports::Sport;
 use agon_core::netball as scoring;
 use agon_core::sport::Sport as CoreSport;
@@ -24,7 +23,6 @@ impl Sport for Netball {
     type Score = NetballScore;
     type Format = NetballFormat;
     type LiveEvent = NetballLiveEvent;
-    type PlayerStats = NetballPlayerStats;
     type MatchStats = NetballMatchStats;
     type Bests = NetballBests;
     type SideResult = NetballSideResult;
@@ -250,13 +248,6 @@ impl Sport for Netball {
         }
     }
 
-    fn stats_from_record(rec: &NetballStatsRecord) -> NetballPlayerStats {
-        NetballPlayerStats {
-            common: generic_stats_from_record(&rec.common),
-            goals: rec.goals as i32,
-        }
-    }
-
     fn bests_from_record(_: &NetballBestsRecord) -> NetballBests {
         NetballBests {}
     }
@@ -304,19 +295,6 @@ impl std::ops::DerefMut for NetballScore {
     }
 }
 
-/// Lifetime netball stats: the common counters plus goals scored, derived
-/// from every confirmed match's goal log. A quarter-only-scored or
-/// manually-entered match has no goal-by-goal log, so it still counts
-/// towards matches played/won/drawn/lost but adds no goals.
-#[derive(Object)]
-pub struct NetballPlayerStats {
-    #[oai(flatten)]
-    pub common: GenericPlayerStats,
-    /// Goals scored (career total) — successful shots, so a two-point-zone
-    /// goal counts once here even though it's worth two on the scoreboard.
-    pub goals: i32,
-}
-
 /// Netball keeps no personal bests.
 #[derive(Object)]
 pub struct NetballBests {}
@@ -324,7 +302,7 @@ pub struct NetballBests {}
 /// Netball counters summed over a set of matches, for a team or a player.
 #[derive(Object, Debug, Clone, PartialEq, Eq)]
 pub struct NetballMatchStats {
-    /// Goals scored, counted as in `NetballPlayerStats::goals`.
+    /// Goals scored, a two-point goal counting once.
     pub goals: u64,
 }
 
@@ -826,34 +804,5 @@ mod tests {
                 crate::mapping::score_from_record(&crate::mapping::score_to_record(&score));
             assert_eq!(original_json, round_tripped.to_json());
         }
-    }
-
-    /// `UserStats.netball` carries the common counters flattened in next to
-    /// `goals` (the same shape as cricket's/football's stats), so a client
-    /// reading only `matches_played`/`wins`/... keeps working unchanged.
-    #[test]
-    fn netball_stats_serialize_flat_with_goals() {
-        use agon_services_core::dao::records::{GenericSportStatsRecord, UserStatsRecord};
-
-        let stats = crate::mapping::user_stats_from_record(&UserStatsRecord {
-            netball: Some(NetballStatsRecord {
-                common: GenericSportStatsRecord {
-                    matches_played: 4,
-                    wins: 3,
-                    draws: 0,
-                    losses: 1,
-                },
-                goals: 17,
-            }),
-            ..Default::default()
-        });
-        let json = stats.to_json().expect("serializes");
-        let netball = json["netball"].as_object().expect("netball stats present");
-        assert_eq!(netball["matches_played"], 4);
-        assert_eq!(netball["wins"], 3);
-        assert_eq!(netball["losses"], 1);
-        assert_eq!(netball["win_percentage"], 75.0);
-        assert_eq!(netball["goals"], 17);
-        assert!(json["football"].is_null(), "no stats for an unplayed sport");
     }
 }

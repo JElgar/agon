@@ -9,11 +9,10 @@ use poem_openapi::Object;
 use agon_services_core::sports::tennis::{
     Tennis, TennisBestsRecord, TennisFaultEventRecord, TennisFormatRecord, TennisLiveEventRecord,
     TennisMatchStatsRecord, TennisPointEventRecord, TennisPointKindRecord, TennisScoreRecord,
-    TennisSideResultRecord, TennisStatsRecord,
+    TennisSideResultRecord,
 };
 
-use crate::mapping::{generic_stats_from_record, parse_ts_opt};
-use crate::models::GenericPlayerStats;
+use crate::mapping::parse_ts_opt;
 use crate::sports::Sport;
 use agon_core::sport::Sport as CoreSport;
 use agon_core::tennis as scoring;
@@ -26,7 +25,6 @@ impl Sport for Tennis {
     type Score = TennisScore;
     type Format = TennisFormat;
     type LiveEvent = TennisLiveEvent;
-    type PlayerStats = TennisPlayerStats;
     type MatchStats = TennisMatchStats;
     type Bests = TennisBests;
     type SideResult = TennisSideResult;
@@ -197,16 +195,6 @@ impl Sport for Tennis {
         }
     }
 
-    fn stats_from_record(rec: &TennisStatsRecord) -> TennisPlayerStats {
-        TennisPlayerStats {
-            common: generic_stats_from_record(&rec.common),
-            aces: rec.aces as i32,
-            double_faults: rec.double_faults as i32,
-            winners: rec.winners as i32,
-            unforced_errors: rec.unforced_errors as i32,
-        }
-    }
-
     fn bests_from_record(_: &TennisBestsRecord) -> TennisBests {
         TennisBests {}
     }
@@ -254,19 +242,6 @@ impl std::ops::DerefMut for TennisScore {
     fn deref_mut(&mut self) -> &mut scoring::TennisScore {
         &mut self.inner
     }
-}
-
-/// Lifetime tennis stats: the common counters plus the shots a scorer
-/// attributed to the player. A hand-entered result has no point log, so it
-/// counts towards matches played/won/drawn/lost but adds no shot counters.
-#[derive(Object)]
-pub struct TennisPlayerStats {
-    #[oai(flatten)]
-    pub common: GenericPlayerStats,
-    pub aces: i32,
-    pub double_faults: i32,
-    pub winners: i32,
-    pub unforced_errors: i32,
 }
 
 /// Tennis keeps no personal bests.

@@ -19,12 +19,7 @@ pub struct GenericPlayerStats {
     // TODO Elo
 }
 
-/// A personal-best single-match value for one counter, plus the match it
-/// happened in — e.g. "5 wickets" and the match id of that bowling
-/// performance. `None` on the containing stats until the counter's ever
-/// been above zero in a single match. Only ever increases — see
-/// `agon_services_core::dao::stats::Dao::update_best_figures` for why a downward
-/// re-score or a cancelled match doesn't retroactively revise it.
+/// A single-match personal best and the match it happened in, e.g. "3 goals".
 #[derive(Object)]
 pub struct BestFigure {
     pub value: i32,

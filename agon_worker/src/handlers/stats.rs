@@ -3,10 +3,7 @@
 //! On any write to a match's `#META`, we recompute what the match *currently*
 //! contributes to each participant's stats and reconcile it (see
 //! [`Dao::reconcile_match_contribution`]): a match with a **confirmed** score
-//! contributes an outcome (won/drawn/lost) for everyone who actually played,
-//! plus any sport-specific counters (cricket runs/wickets/fours/sixes/
-//! catches/balls faced/balls bowled/runs conceded/dismissals, football
-//! goals/assists) derived from the confirmed score's per-player box score;
+//! contributes an outcome (won/drawn/lost) for everyone who actually played;
 //! anything else (scheduled, cancelled, pending/disputed score, roster
 //! change) is reconciled to its new value, backing out stale contributions.
 //!
@@ -68,10 +65,9 @@ pub async fn reconcile_match_stats(dao: &Dao, match_id: &str) -> WorkerResult<()
     // spot (`MatchPlayerRecord::occupies_slot` — the same rule the roster
     // counts use). Pending/declined invitees are on the roster but didn't play.
     let mut desired: BTreeMap<String, MatchContribution> = Default::default();
-    if let Some(cs) = confirmed_score {
-        // Each user's roster entries in this match (almost always one) and
-        // their best outcome across them (won > drawn > lost).
-        let mut played: BTreeMap<&str, (MatchOutcome, Vec<&str>)> = Default::default();
+    if confirmed_score.is_some() {
+        // A user with more than one roster entry (almost never) gets their
+        // best outcome across them (won > drawn > lost).
         for player in &agg.players {
             let Some(user_id) = &player.user_id else {
                 continue;
@@ -80,8 +76,8 @@ pub async fn reconcile_match_stats(dao: &Dao, match_id: &str) -> WorkerResult<()
                 continue;
             }
             // A player with no side yet (still waiting to be assigned one)
-            // didn't play for either side, so they get no outcome and no
-            // box-score contribution for this match at all — not a loss.
+            // didn't play for either side, so they get no outcome for this
+            // match at all — not a loss.
             let Some(side_id) = &player.side_id else {
                 continue;
             };
@@ -95,33 +91,17 @@ pub async fn reconcile_match_stats(dao: &Dao, match_id: &str) -> WorkerResult<()
             } else {
                 MatchOutcome::Lost
             };
-            let (best, player_ids) = played
-                .entry(user_id.as_str())
-                .or_insert((outcome, Vec::new()));
-            *best = match (*best, outcome) {
-                (MatchOutcome::Won, _) | (_, MatchOutcome::Won) => MatchOutcome::Won,
-                (MatchOutcome::Drawn, _) | (_, MatchOutcome::Drawn) => MatchOutcome::Drawn,
-                _ => MatchOutcome::Lost,
-            };
-            player_ids.push(&player.player_id);
-        }
-
-        for (user_id, (outcome, player_ids)) in played {
-            let contribution = agon_services_core::sports::contribution(
-                &sport,
-                &cs.score,
-                &player_ids,
-                agg.match_.format.as_ref(),
-                match_id,
-            );
-            desired.insert(
-                user_id.to_string(),
-                MatchContribution {
+            let best = &mut desired
+                .entry(user_id.clone())
+                .or_insert(MatchContribution {
                     outcome: Some(outcome),
-                    counters: contribution.counters,
-                    bests: contribution.bests,
-                },
-            );
+                })
+                .outcome;
+            *best = Some(match (*best, outcome) {
+                (Some(MatchOutcome::Won), _) | (_, MatchOutcome::Won) => MatchOutcome::Won,
+                (Some(MatchOutcome::Drawn), _) | (_, MatchOutcome::Drawn) => MatchOutcome::Drawn,
+                _ => MatchOutcome::Lost,
+            });
         }
     }
 

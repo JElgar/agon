@@ -46,12 +46,11 @@ macro_rules! define_score_and_match_type {
             Other,
         }
 
-        /// A user's lifetime stats, one field per sport — `None` for a sport
-        /// they've never played a confirmed match in. Each modeled sport
-        /// carries its own typed detail; generic sports use the common shape.
+        /// A user's lifetime record, one field per sport — `None` for a sport
+        /// they've never played a confirmed match in.
         #[derive(Object)]
         pub struct UserStats {
-            $( pub(crate) $key: Option<<agon_services_core::sports::$key::$variant as crate::sports::Sport>::PlayerStats>, )+
+            $( pub $key: Option<GenericPlayerStats>, )+
             $( pub $gkey: Option<GenericPlayerStats>, )*
             pub other: Option<GenericPlayerStats>,
         }

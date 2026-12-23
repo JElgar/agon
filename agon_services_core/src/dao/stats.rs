@@ -7,11 +7,9 @@ use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem, Up
 
 use super::client::Dao;
 use super::error::{DaoError, DaoResult};
-use super::is_update_conditional_failure;
 use super::item::{ATTR_PK, ATTR_SK, from_item, item_sk, s, to_item};
 use super::keys::{Pk, Sk};
 use super::records::StatContributionRecord;
-use crate::sports::PersonalBestUpdate;
 
 /// Type tag for the per-match stat-contribution item.
 pub const TYPE_STAT_CONTRIBUTION: &str = "stat_contribution";
@@ -27,31 +25,19 @@ pub enum MatchOutcome {
 }
 
 /// What a match currently contributes to one participant's stats: whether —
-/// and how — they played, plus any sport-specific counters (e.g. cricket
-/// runs/wickets, football goals/assists) they racked up in it.
+/// and how — they played.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MatchContribution {
     /// `None` if the user didn't play this match (or it doesn't currently
     /// count — not completed, no confirmed score, dropped from the roster).
     pub outcome: Option<MatchOutcome>,
-    /// Every sport-specific counter earned in this match, summed into the
-    /// player's lifetime totals. Only meaningful (and only ever populated by
-    /// callers) when `outcome` is `Some`.
-    pub counters: HashMap<String, u64>,
-    /// This match's personal-best figures (the sport's `best_*` stats
-    /// fields), each kept if it beats the stored one. See
-    /// `Dao::update_best_figures`.
-    pub bests: Vec<PersonalBestUpdate>,
 }
 
 impl StatContributionRecord {
-    /// This contribution's fields flattened to a `{name: value}` map — the
-    /// typed played/won/drawn/lost counters alongside whatever sport-specific
-    /// counters it carries — so the reconciler can diff and apply an
-    /// arbitrary set of named counters uniformly instead of hand-listing each
-    /// one.
+    /// This contribution as a `{name: value}` map, named as the counters on
+    /// the user's profile are.
     fn as_counter_map(&self) -> HashMap<String, u64> {
-        let mut m = self.counters.clone();
+        let mut m = HashMap::new();
         m.insert("matches_played".to_string(), self.played);
         m.insert("wins".to_string(), self.won);
         m.insert("draws".to_string(), self.drawn);
@@ -97,8 +83,7 @@ impl Dao {
     /// - **idempotent**: unchanged state → zero delta → no write (safe under
     ///   at-least-once delivery and the match-meta events fired by every
     ///   like/comment);
-    /// - **self-correcting**: a re-score moves `wins`/`draws`/`losses` and any
-    ///   sport-specific counters, a late roster add counts the new player, and
+    /// - **self-correcting**: a re-score moves `wins`/`draws`/`losses`, a late roster add counts the new player, and
     ///   cancelling a completed match (`outcome=None`) backs the counts out —
     ///   including moving counts between sports if the match's sport changed.
     ///
@@ -144,7 +129,6 @@ impl Dao {
             won: matches!(desired.outcome, Some(MatchOutcome::Won)) as u64,
             drawn: matches!(desired.outcome, Some(MatchOutcome::Drawn)) as u64,
             lost: matches!(desired.outcome, Some(MatchOutcome::Lost)) as u64,
-            counters: desired.counters.clone(),
             heart_rate: stored_heart_rate,
             distance_m: stored_distance_m,
             gps: stored_gps,
@@ -254,17 +238,7 @@ impl Dao {
             .send()
             .await
         {
-            Ok(_) => {
-                // Best-effort personal-best updates — deliberately outside
-                // the transaction above (see `update_best_figures`), and
-                // only when the user actually played: a contribution being
-                // withdrawn (outcome -> None) can't set a new best.
-                if desired.outcome.is_some() {
-                    self.update_best_figures(user_id, sport, &desired.bests)
-                        .await?;
-                }
-                Ok(())
-            }
+            Ok(_) => Ok(()),
             // Lost an optimistic-lock race: another reconcile moved the stored
             // contribution between our read and write. Surface it so the message
             // is retried and re-reads the fresh state.
@@ -273,68 +247,6 @@ impl Dao {
             )),
             Err(e) => Err(DaoError::Dynamo(super::describe_transact_error(&e))),
         }
-    }
-
-    /// Ratchet up `stats.<sport>.<field>` for every best in `bests` whose
-    /// rank in *this* match exceeds the stored one's: a personal-best
-    /// single-match figure ("most goals in a game", "best bowling") alongside
-    /// the match it happened in. Ranks of `0` are skipped (nothing to
-    /// record).
-    ///
-    /// Deliberately one-directional: if the match that set a record is later
-    /// rescored downward, cancelled, or the player is removed from its
-    /// roster, the recorded best is NOT revisited — reproducing the true max
-    /// would mean scanning every match the user has ever played, which no
-    /// existing access pattern supports. An *upward* re-score IS picked up
-    /// correctly, since this recomputes fresh from the match's current
-    /// contribution on every reconcile.
-    ///
-    /// Independent of the guarded transaction in
-    /// `reconcile_match_contribution`: each best's update is conditioned on
-    /// its own current value, so bundling it into that all-or-nothing
-    /// transaction would let one figure with "no improvement here" (an
-    /// expected, common case) cancel the legitimate counter-delta update
-    /// alongside it. A `ConditionalCheckFailedException` here just means
-    /// this match didn't beat the record — not an error.
-    async fn update_best_figures(
-        &self,
-        user_id: &str,
-        sport: &str,
-        bests: &[PersonalBestUpdate],
-    ) -> DaoResult<()> {
-        let pk = s(Pk::User(user_id.into()).to_string());
-        let sk = s(Sk::Profile.to_string());
-
-        // `stats.#sport` is guaranteed to already exist by this point (the
-        // transaction just above always touches at least `matches_played`
-        // for a played contribution), so each `best_<name>` field can be set
-        // directly on it.
-        for best in bests.iter().filter(|b| b.rank > 0) {
-            let new_best: AttributeValue = serde_dynamo::to_attribute_value(&best.record)?;
-            let result = self
-                .client
-                .update_item()
-                .table_name(self.table())
-                .key(ATTR_PK, pk.clone())
-                .key(ATTR_SK, sk.clone())
-                .update_expression("SET stats.#sport.#field = :new")
-                .condition_expression(
-                    "attribute_not_exists(stats.#sport.#field) OR stats.#sport.#field.#rank < :rank",
-                )
-                .expression_attribute_names("#sport", sport)
-                .expression_attribute_names("#field", best.field)
-                .expression_attribute_names("#rank", best.rank_field)
-                .expression_attribute_values(":new", new_best)
-                .expression_attribute_values(":rank", AttributeValue::N(best.rank.to_string()))
-                .send()
-                .await;
-            match result {
-                Ok(_) => {}
-                Err(e) if is_update_conditional_failure(&e) => {}
-                Err(e) => return Err(DaoError::Dynamo(e.to_string())),
-            }
-        }
-        Ok(())
     }
 
     /// One `ADD stats.#sport.#counter :d, ...` update on the user's profile
@@ -451,24 +363,18 @@ fn counter_deltas(old: &HashMap<String, u64>, new: &HashMap<String, u64>) -> Has
 }
 
 /// Constrain a contribution `Put`/`Delete` to the value we read (optimistic
-/// lock) — every field, including the sport-specific `counters` map compared
-/// as a whole (DynamoDB supports equality on map-typed attributes directly).
+/// lock). An item created by a wearable metric batch has none of these
+/// attributes until the first reconcile writes them.
 fn guard<B: GuardBuilder>(b: B, c: &StatContributionRecord) -> B {
-    let counters = AttributeValue::M(
-        c.counters
-            .iter()
-            .map(|(k, v)| (k.clone(), AttributeValue::N(v.to_string())))
-            .collect(),
-    );
     b.condition_expression(
-        "played = :op AND won = :ow AND drawn = :od AND lost = :ol AND match_type = :omt AND counters = :oc",
+        "attribute_not_exists(played) OR \
+         (played = :op AND won = :ow AND drawn = :od AND lost = :ol AND match_type = :omt)",
     )
     .expression_attribute_values(":op", AttributeValue::N(c.played.to_string()))
     .expression_attribute_values(":ow", AttributeValue::N(c.won.to_string()))
     .expression_attribute_values(":od", AttributeValue::N(c.drawn.to_string()))
     .expression_attribute_values(":ol", AttributeValue::N(c.lost.to_string()))
     .expression_attribute_values(":omt", s(&c.match_type))
-    .expression_attribute_values(":oc", counters)
 }
 
 /// The subset of `Put`/`Delete` builder methods `guard` needs — lets one

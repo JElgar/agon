@@ -9,7 +9,7 @@ import { isSetsSport, sportIcon, type MatchType } from '@/lib/sports'
 import { canBeRanked, placementFor, ratingFor } from '@/lib/rating'
 import { colourFromName, defaultSideColour, nameFromColour } from '@/lib/sideColours'
 import { suggestMatchName } from '@/lib/matchName'
-import { cricketFormatLabel, type MatchFormat } from '@/lib/matchFormat'
+import { cricketFormatLabel, rallyFormatSummary, type MatchFormat } from '@/lib/matchFormat'
 import { Button } from '@/components/ui/button'
 import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { SportPicker } from '@/components/agon/SportPicker'
@@ -138,6 +138,7 @@ function formatSummary(format: MatchFormat | null): string | undefined {
   if (format.sport === 'Football') return `${format.num_halves} × ${format.half_length_minutes} min`
   if (format.sport === 'Cricket') return cricketFormatLabel(format)
   if (format.sport === 'Tennis') return `Best of ${format.sets_to_win * 2 - 1} sets`
+  if (format.sport !== 'Netball') return rallyFormatSummary(format)
   return `${format.num_quarters} × ${format.quarter_length_minutes} min`
 }
 

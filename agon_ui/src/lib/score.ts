@@ -63,6 +63,7 @@ export function headlineBySide(score: Score): Record<string, number> {
   if (score.type === 'Netball') return { ...score.score }
   if (score.type === 'Cricket') return {}
   if (score.type === 'Tennis') return { ...score.sets_won }
+  if (score.type !== 'Sets') return { ...score.games_won }
   // Sets: a side wins a set at index i if its games exceed every other side's.
   const out: Record<string, number> = {}
   const entries = Object.entries(score.entries)
@@ -87,9 +88,28 @@ export function headlineBySide(score: Score): Record<string, number> {
   return out
 }
 
+/** A racket sport's per-set numbers by side id, index-aligned across sides,
+ *  whether the result was typed in or scored live: games per set for tennis,
+ *  points per game for badminton, squash and table tennis. `null` for any
+ *  other score. */
+export function setsBySide(score: Score | null | undefined): Record<string, number[]> | null {
+  switch (score?.type) {
+    case 'Sets':
+      return score.entries
+    case 'Tennis':
+      return score.sets
+    case 'Badminton':
+    case 'Squash':
+    case 'TableTennis':
+      return score.games
+    default:
+      return null
+  }
+}
+
 /** Per-set game scores in side order, e.g. "6–3 · 6–2". Empty for Simple scores. */
 export function setLine(score: Score, sides: MatchSide[]): string[] {
-  const games = score.type === 'Sets' ? score.entries : score.type === 'Tennis' ? score.sets : null
+  const games = setsBySide(score)
   if (!games) return []
   const ordered = sides
     .map((s) => games[s.id])
@@ -106,7 +126,7 @@ export function setLine(score: Score, sides: MatchSide[]): string[] {
 /** Short label for the headline unit, e.g. "sets" for racket sports, "full time" otherwise.
  *  Unused for a `Cricket` score — see `headlineBySide`. */
 export function headlineLabel(score: Score): string {
-  return score.type === 'Sets' || score.type === 'Tennis' ? 'sets' : 'full time'
+  return setsBySide(score) ? 'sets' : 'full time'
 }
 
 /** A racket-sport `Score` — tennis/badminton/squash/table_tennis, whichever

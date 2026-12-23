@@ -58,9 +58,7 @@ export function TeamTopPerformers({
   return (
     <section
       aria-label="Top performers"
-      // Follows the theme rather than inverting it: a plain light card in light
-      // mode, a dark card with a gold wash in dark mode.
-      className="flex flex-col gap-3 rounded-[20px] border bg-card p-4 text-card-foreground dark:border-gold/28 dark:bg-[radial-gradient(110%_80%_at_0%_0%,color-mix(in_oklab,var(--gold)_14%,var(--card)),var(--card)_70%)]"
+      className="gold-wash-card flex flex-col gap-3 p-4"
     >
       <div className="flex items-center gap-2">
         <Trophy className="size-4 text-warning" />

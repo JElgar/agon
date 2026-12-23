@@ -269,6 +269,20 @@
   --avatar-ink: #16171A;
 }
 
+/* The highlight tiles on the team pages (Top performers, league Position):
+ * a plain light card in light mode, a dark card with a gold wash in dark. */
+@utility gold-wash-card {
+  @apply rounded-[20px] border bg-card text-card-foreground;
+  @variant dark {
+    border-color: color-mix(in oklab, var(--gold) 28%, transparent);
+    background-image: radial-gradient(
+      110% 80% at 0% 0%,
+      color-mix(in oklab, var(--gold) 14%, var(--card)),
+      var(--card) 70%
+    );
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

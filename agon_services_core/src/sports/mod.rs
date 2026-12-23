@@ -10,12 +10,19 @@
 //! 2. Add `agon_service::sports::<sport>`: the API types and `impl Sport`
 //!    (`agon_service::sports::Sport`) for the same marker type.
 //! 3. Add one line to `modeled` in [`for_each_sport!`] below.
+//! 4. Bump the `version` of `MATCHES` and `MATCH_STATS` in
+//!    `crate::opensearch::schema`. Their strict mappings are built from this
+//!    registry, so an index created before the sport existed rejects its
+//!    documents. The deploy then needs a backfill (see `docs/opensearch.md`).
+//!
+//! A sport scored by the rally can call `rally_sport_record!`
+//! ([`rally`]) and `agon_service`'s `rally_sport!` for steps 1 and 2.
 //!
 //! Every sport-shaped enum, struct field and dispatcher in both crates
 //! (`ScoreRecord`, `MatchFormatRecord`, `LiveEventPayloadRecord`,
 //! `UserStatsRecord`, the rating `Sport`, the API's `MatchType`, `Score`,
 //! `MatchFormat`, `LiveEventInput`, `UserStats` and the mapping between them)
-//! is generated from that list, so nothing else needs editing.
+//! is generated from that list.
 
 use std::collections::HashMap;
 use std::fmt::Debug;
@@ -25,10 +32,14 @@ use serde::{Deserialize, Serialize};
 
 use crate::dao::records::{MatchFormatRecord, ScoreRecord};
 
+pub mod badminton;
 pub mod bests;
 pub mod cricket;
 pub mod football;
 pub mod netball;
+pub mod rally;
+pub mod squash;
+pub mod table_tennis;
 pub mod tennis;
 
 /// The sport registry. Calls `$callback!` with every sport, in two groups:
@@ -54,12 +65,11 @@ macro_rules! for_each_sport {
                 Cricket { tag: "cricket", key: cricket },
                 Netball { tag: "netball", key: netball },
                 Tennis { tag: "tennis", key: tennis },
+                Badminton { tag: "badminton", key: badminton },
+                Squash { tag: "squash", key: squash },
+                TableTennis { tag: "table_tennis", key: table_tennis },
             ],
-            generic: [
-                Badminton { tag: "badminton", key: badminton, label: "Badminton" },
-                Squash { tag: "squash", key: squash, label: "Squash" },
-                TableTennis { tag: "table_tennis", key: table_tennis, label: "Table Tennis" },
-            ],
+            generic: [],
         }
     };
 }
@@ -537,17 +547,17 @@ mod tests {
 
     #[test]
     fn a_generic_sport_has_no_match_stats() {
-        assert!(MatchStatsRecord::fields("tennis").is_empty());
-        assert!(SideResultRecord::fields("tennis").is_empty());
+        assert!(MatchStatsRecord::fields("other").is_empty());
+        assert!(SideResultRecord::fields("other").is_empty());
         let sets = ScoreRecord::Sets {
             entries: [("a".to_string(), vec![6, 6])].into_iter().collect(),
         };
         assert_eq!(
-            MatchStatsRecord::for_side("tennis", &sets, "a", MatchStatsRecord::default()),
+            MatchStatsRecord::for_side("other", &sets, "a", MatchStatsRecord::default()),
             MatchStatsRecord::default()
         );
         assert_eq!(
-            SideResultRecord::for_side("tennis", &sets, "a"),
+            SideResultRecord::for_side("other", &sets, "a"),
             SideResultRecord::default()
         );
     }

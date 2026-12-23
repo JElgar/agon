@@ -15,9 +15,13 @@ use poem_openapi::types::{ParseFromJSON, ToJSON, Type};
 
 use crate::models::RosterPreviewPlayer;
 
+pub mod badminton;
 pub mod cricket;
 pub mod football;
 pub mod netball;
+pub mod rally;
+pub mod squash;
+pub mod table_tennis;
 pub mod tennis;
 
 /// Bounds every API type of a sport shares, so it can sit in the generated

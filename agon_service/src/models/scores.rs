@@ -29,7 +29,7 @@ macro_rules! define_score_and_match_type {
             /// Single number per side: basketball, rugby, and any other sport with no
             /// richer native shape.
             Simple(SimpleScore),
-            /// Set-based: tennis, volleyball, badminton.
+            /// Set-based: a racket sport result entered by hand.
             Sets(SetsScore),
             $( $variant(<agon_services_core::sports::$key::$variant as crate::sports::Sport>::Score), )+
         }
@@ -59,7 +59,7 @@ macro_rules! define_score_and_match_type {
         /// A sport's own counters summed over a set of matches, for a team
         /// or a player: one field per modeled sport, only the sport asked
         /// about set. Every field is absent for a sport without its own
-        /// counters (tennis, badminton, squash, table tennis).
+        /// counters (other).
         #[derive(Object, Debug, Clone, PartialEq, Eq, Default)]
         pub struct SportMatchStats {
             $( pub(crate) $key: Option<<agon_services_core::sports::$key::$variant as crate::sports::Sport>::MatchStats>, )+
@@ -76,7 +76,7 @@ macro_rules! define_score_and_match_type {
         /// A team's scoreline summed over a set of matches, in its sport's
         /// own terms: one field per modeled sport, only the sport asked
         /// about set. Every field is absent for a sport without its own
-        /// scoreline yet (tennis, badminton, squash, table tennis).
+        /// scoreline (other).
         #[derive(Object, Debug, Clone, PartialEq, Eq, Default)]
         pub struct SportSideResult {
             $( pub(crate) $key: Option<<agon_services_core::sports::$key::$variant as crate::sports::Sport>::SideResult>, )+

@@ -1416,6 +1416,11 @@ export function SquashFeedCardBody({
   const setsA = sets?.[sideA?.id ?? ''] ?? []
   const setsB = sets?.[sideB?.id ?? ''] ?? []
   const gameCount = Math.max(setsA.length, setsB.length)
+  // A filled pill means the game was won, so a live match's current game gets
+  // none, however far ahead one side is.
+  const decidedGames = isLive
+    ? (headline[sideA?.id ?? ''] ?? 0) + (headline[sideB?.id ?? ''] ?? 0)
+    : gameCount
   const subtitle = `${sportLabel(sport)} · ${isLive ? (gameCount > 0 ? `Game ${gameCount}` : 'Live') : shortDate(startsAt)}`
 
   const gameRow = (
@@ -1446,7 +1451,7 @@ export function SquashFeedCardBody({
                 key={i}
                 className={cn(
                   'flex h-[26px] min-w-[30px] shrink-0 items-center justify-center rounded-lg px-1 text-[13px] font-bold',
-                  setLeader(setsA, setsB, i) === mine
+                  i < decidedGames && setLeader(setsA, setsB, i) === mine
                     ? 'bg-foreground text-background'
                     : 'bg-muted text-muted-foreground',
                 )}

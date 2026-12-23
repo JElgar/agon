@@ -53,7 +53,7 @@ fn settings() -> Value {
 /// One document per match. See [`crate::opensearch::docs::MatchDoc`].
 pub const MATCHES: IndexDef = IndexDef {
     name: "matches",
-    version: 4,
+    version: 5,
     body: matches_body,
 };
 
@@ -115,9 +115,12 @@ fn matches_body() -> Value {
 /// index's mapping, so skipping the bump would repeat the exact
 /// `strict_dynamic_mapping_exception` that `matches` hit before it got its
 /// own bump.
+///
+/// v4 (and `matches` v5): adds tennis, badminton, squash and table tennis to
+/// the per-sport objects.
 pub const MATCH_STATS: IndexDef = IndexDef {
     name: "match_stats",
-    version: 3,
+    version: 4,
     body: match_stats_body,
 };
 
@@ -226,9 +229,9 @@ mod tests {
 
     #[test]
     fn physical_and_alias_names_include_prefix_and_version() {
-        assert_eq!(MATCHES.physical(""), "matches_v4");
+        assert_eq!(MATCHES.physical(""), "matches_v5");
         assert_eq!(MATCHES.alias("staging_"), "staging_matches");
-        assert_eq!(MATCH_STATS.physical("x_"), "x_match_stats_v3");
+        assert_eq!(MATCH_STATS.physical("x_"), "x_match_stats_v4");
         assert_eq!(TEAMS.physical(""), "teams_v1");
     }
 

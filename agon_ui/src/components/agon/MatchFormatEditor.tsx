@@ -283,12 +283,12 @@ export function MatchFormatEditor({
               value={value}
               onChange={(v) => onChange({ sport: 'Netball', ...v })}
             />
-          ) : value.sport === 'Tennis' ? null : (
+          ) : value.sport === 'Football' ? (
             <FootballFields
               value={value}
               onChange={(v) => onChange({ sport: 'Football', ...v })}
             />
-          )}
+          ) : null}
         </div>
       )}
     </div>

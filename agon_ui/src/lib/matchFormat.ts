@@ -5,6 +5,8 @@ export type FootballFormat = components['schemas']['FootballFormat']
 export type CricketFormat = components['schemas']['CricketFormat']
 export type NetballFormat = components['schemas']['NetballFormat']
 export type TennisFormat = components['schemas']['TennisFormat']
+/** A format of a sport where every rally scores a point. */
+export type RallyFormat = Extract<MatchFormat, { sport: 'Badminton' | 'Squash' | 'TableTennis' }>
 
 /**
  * App-side defaults for an unconfigured match — the backend stores `format`
@@ -48,6 +50,24 @@ export const DEFAULT_TENNIS_FORMAT: TennisFormat = {
   tiebreak_points: 7,
   final_set_match_tiebreak: false,
   match_tiebreak_points: 10,
+}
+
+/** Best of three to 21 (30 caps a long game). */
+const DEFAULT_BADMINTON_FORMAT: RallyFormat = {
+  sport: 'Badminton',
+  games_to_win: 2,
+  points_per_game: 21,
+  point_cap: 30,
+}
+
+/** Best of five to 11. */
+const DEFAULT_SQUASH_FORMAT: RallyFormat = { sport: 'Squash', games_to_win: 3, points_per_game: 11 }
+
+/** Best of five to 11. */
+const DEFAULT_TABLE_TENNIS_FORMAT: RallyFormat = {
+  sport: 'TableTennis',
+  games_to_win: 3,
+  points_per_game: 11,
 }
 
 // `Match.format`'s generated type erases the union discriminant (same quirk
@@ -111,4 +131,23 @@ export function tennisFormat(format: unknown): TennisFormat {
   const fmt = format as MatchFormat | null | undefined
   if (fmt && fmt.sport === 'Tennis') return fmt
   return DEFAULT_TENNIS_FORMAT
+}
+
+/** The format of a badminton, squash or table tennis match: its own if set
+ *  for that sport, else the app default. */
+export function rallyFormat(sport: RallyFormat['sport'], format: unknown): RallyFormat {
+  const fmt = format as MatchFormat | null | undefined
+  switch (sport) {
+    case 'Badminton':
+      return fmt?.sport === 'Badminton' ? fmt : DEFAULT_BADMINTON_FORMAT
+    case 'Squash':
+      return fmt?.sport === 'Squash' ? fmt : DEFAULT_SQUASH_FORMAT
+    case 'TableTennis':
+      return fmt?.sport === 'TableTennis' ? fmt : DEFAULT_TABLE_TENNIS_FORMAT
+  }
+}
+
+/** "Best of 3 games to 21". */
+export function rallyFormatSummary(format: RallyFormat): string {
+  return `Best of ${format.games_to_win * 2 - 1} games to ${format.points_per_game}`
 }

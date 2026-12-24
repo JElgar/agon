@@ -87,6 +87,8 @@ pub struct GenerateSeriesOccurrence {
     pub name: String,
     pub description: String,
     pub location: Option<agon_services_core::dao::records::LocationRecord>,
+    #[serde(default)]
+    pub header_photos: Vec<agon_services_core::dao::records::HeaderPhotoRecord>,
     pub sides: Vec<agon_services_core::dao::records::SeriesSideRecord>,
     /// `SeriesRecord::ranked` — the whole series' answer, inherited
     /// unchanged by every occurrence generated from it.
@@ -235,7 +237,7 @@ impl AgonActivities {
             series_id: Some(input.series_id.clone()),
             tournament_id: None,
             tournament_round: None,
-            header_photos: Vec::new(),
+            header_photos: input.header_photos,
             sides,
             authority,
             side_authority: std::collections::HashMap::new(),

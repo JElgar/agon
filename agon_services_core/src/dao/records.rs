@@ -598,7 +598,8 @@ fn default_series_timezone() -> String {
 /// generation state. Every occurrence is generated as its own independent
 /// `MatchRecord` (own id, own roster, own score), linked back only by
 /// `MatchRecord::series_id` — this record is never read by, nor joined
-/// against, the matches it produced.
+/// against, the matches it produced, so changing the template only affects
+/// occurrences generated afterwards.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SeriesRecord {
     pub id: String,
@@ -614,6 +615,9 @@ pub struct SeriesRecord {
     /// Template value each generated occurrence starts from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRecord>,
+    /// Template value each generated occurrence starts from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_photos: Vec<HeaderPhotoRecord>,
     /// How often an occurrence recurs: "weekly" | "fortnightly" | "monthly" |
     /// "yearly".
     pub frequency: String,

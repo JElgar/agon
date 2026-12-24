@@ -273,6 +273,7 @@ fn squash_series() -> SeriesRecord {
         name: "Tuesday squash".to_string(),
         description: String::new(),
         location: None,
+        header_photos: Vec::new(),
         frequency: "weekly".to_string(),
         weekday: 2,
         first_occurrence_starts_at: "2026-06-02T18:00:00.000Z".to_string(),

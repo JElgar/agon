@@ -4,6 +4,8 @@ import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
 import { MatchDetailsEditor } from '@/components/agon/MatchDetailsEditor'
 import { MatchSeriesDetailsEditor } from '@/components/agon/MatchSeriesDetailsEditor'
+import { useCurrentUserId } from '@/hooks/useCurrentUserId'
+import { canManageSeries, useMatchSeries } from '@/hooks/useMatchSeries'
 
 type Match = components['schemas']['Match']
 
@@ -19,6 +21,10 @@ type Match = components['schemas']['Match']
  */
 export function EditMatchDetailsFlow({ match, onDone }: { match: Match; onDone: () => void }) {
   const [scope, setScope] = useState<'single' | 'series' | null>(match.series_id ? null : 'single')
+  const currentUserId = useCurrentUserId()
+  const { data: series } = useMatchSeries(match.series_id)
+  // Managing a match doesn't imply managing its series.
+  const canEditSeries = canManageSeries(series, currentUserId)
 
   // Switching scope (e.g. the "‹ Just this match, or the whole series?" back
   // link) doesn't remount this component or reset scroll — if the viewer had
@@ -50,13 +56,15 @@ export function EditMatchDetailsFlow({ match, onDone }: { match: Match; onDone: 
         <button
           type="button"
           onClick={() => setScope('series')}
-          className="flex items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/50"
+          disabled={!canEditSeries}
+          className="flex items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/50 disabled:pointer-events-none disabled:opacity-50"
         >
           <span className="flex-1">
             <span className="block text-sm font-semibold">The whole series</span>
             <span className="block text-xs text-muted-foreground">
-              Name, description, location, photos and kickoff time — applied to this and every future
-              match in the series.
+              {series && !canEditSeries
+                ? "Only the series' organisers can edit the whole series."
+                : 'Name, description, location, photos and kickoff time — applied to this and every future match in the series.'}
             </span>
           </span>
           <ChevronRight className="size-4 shrink-0 text-muted-foreground" />

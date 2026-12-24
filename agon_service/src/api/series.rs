@@ -6,10 +6,11 @@ use crate::mapping::{
     series_end_record_from_input, unrankable_sport_reason,
 };
 use crate::match_rules::tournament_team_side_refusal;
+use crate::media::resolve_asset_urls;
 use crate::membership::MatchPlayerRole;
 use crate::models::{
-    CreateMatchSeriesEndInput, CreateMatchSeriesInput, CreateMatchSeriesResult, MatchSeries,
-    MatchSeriesOccurrencePage, MatchSeriesStatus,
+    CreateMatchSeriesEndInput, CreateMatchSeriesInput, CreateMatchSeriesResult, Location,
+    MatchSeries, MatchSeriesOccurrencePage, MatchSeriesStatus,
 };
 use crate::pagination::{MAX_PAGE_LIMIT, page_limit};
 use crate::permissions::caller_is_series_admin;
@@ -53,12 +54,25 @@ enum ListMatchSeriesOccurrencesResponse {
     NotFound(PlainText<String>),
 }
 
-/// `PATCH /match-series/:id`'s input: moves a series between `Active`,
-/// `Paused`, and `Ended`. `Generating` can't be set here — it's an internal
-/// transient state `materialize_series` owns.
+/// `PATCH /match-series/:id`'s input. Every field is optional; an absent one
+/// is left unchanged.
 #[derive(Object)]
 struct UpdateMatchSeriesInput {
-    status: MatchSeriesStatus,
+    /// Moves the series between `Active`, `Paused`, and `Ended`. `Generating`
+    /// can't be set here — it's an internal transient state
+    /// `materialize_series` owns.
+    status: Option<MatchSeriesStatus>,
+    /// The fields below are the template later occurrences are generated
+    /// from. Matches the series has already generated are not changed; update
+    /// those through `PATCH /matches/:id`.
+    name: Option<String>,
+    description: Option<String>,
+    location: Option<Location>,
+    /// A new kickoff time: later occurrences take this instant's wall-clock
+    /// time in the series' timezone, on their own dates.
+    starts_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The complete set of header photos, replacing the current one.
+    header_photo_asset_ids: Option<Vec<String>>,
 }
 
 #[derive(ApiResponse)]
@@ -69,7 +83,7 @@ enum UpdateMatchSeriesResponse {
     #[oai(status = 400)]
     ValidationError(PlainText<String>),
 
-    /// Only the series' owner or an admin may pause/resume/end it.
+    /// Only the series' owner or an admin may change it.
     #[oai(status = 403)]
     Forbidden(PlainText<String>),
 
@@ -307,6 +321,7 @@ impl SeriesApi {
             name: input.name.clone(),
             description: input.description.clone(),
             location: input.location.as_ref().map(location_to_record),
+            header_photos: Vec::new(),
             frequency: input.frequency.clone(),
             weekday: input.weekday,
             first_occurrence_starts_at: input
@@ -549,9 +564,9 @@ impl SeriesApi {
         )))
     }
 
-    /// Pause, resume, or end a recurring series early. Creator-only (same
-    /// authority as the series itself — there's no separate series
-    /// organizer/admin concept yet).
+    /// Change a recurring series: the template its later occurrences are
+    /// generated from, and/or its status (pause, resume, or end it early).
+    /// Series-admin only (see `caller_is_series_admin`).
     ///
     /// `Paused` stops the series from generating any further occurrences —
     /// `materialize_series` checks a series' status every cycle and skips
@@ -583,27 +598,78 @@ impl SeriesApi {
         };
         if !caller_is_series_admin(&series, &uid) {
             return Ok(UpdateMatchSeriesResponse::Forbidden(PlainText(
-                "only the series' owner or an admin can pause, resume, or end it".into(),
+                "only the series' owner or an admin can change it".into(),
             )));
         }
 
+        // Everything is validated before anything is written.
+        let input = input.0;
         let current = series.status.as_str();
-        let target = match_series_status_str(&input.0.status);
-        if !agon_services_core::series::series_status_transition_allowed(current, target) {
+        let target = input.status.as_ref().map(match_series_status_str);
+        if let Some(target) = target
+            && !agon_services_core::series::series_status_transition_allowed(current, target)
+        {
             return Ok(UpdateMatchSeriesResponse::ValidationError(PlainText(
                 format!("a series cannot move from `{current}` to `{target}`"),
             )));
         }
 
-        dao.update_series_status(&series_id, current, target)
-            .await
-            .map_err(dao_internal)?;
+        let first_occurrence_starts_at = match input.starts_at {
+            Some(time_of) => {
+                let first = series
+                    .first_occurrence_starts_at
+                    .parse::<chrono::DateTime<chrono::Utc>>()
+                    .map_err(|e| Error::new(e, StatusCode::INTERNAL_SERVER_ERROR))?;
+                let timezone = series
+                    .timezone
+                    .parse::<chrono_tz::Tz>()
+                    .map_err(|e| Error::new(e, StatusCode::INTERNAL_SERVER_ERROR))?;
+                Some(
+                    agon_services_core::series::with_time_of_day(first, time_of, timezone)
+                        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                )
+            }
+            None => None,
+        };
+        let header_photos = match &input.header_photo_asset_ids {
+            Some(ids) => match resolve_asset_urls(dao, &uid, "match_header", ids).await? {
+                Ok(resolved) => Some(
+                    resolved
+                        .into_iter()
+                        .map(|(asset_id, url)| dao::records::HeaderPhotoRecord { asset_id, url })
+                        .collect(),
+                ),
+                Err(msg) => {
+                    return Ok(UpdateMatchSeriesResponse::ValidationError(PlainText(msg)));
+                }
+            },
+            None => None,
+        };
+
+        dao.update_series_template(
+            &series_id,
+            dao::series_ops::SeriesTemplateUpdate {
+                name: input.name,
+                description: input.description,
+                location: input.location.as_ref().map(location_to_record),
+                first_occurrence_starts_at,
+                header_photos,
+            },
+        )
+        .await
+        .map_err(dao_internal)?;
+
+        if let Some(target) = target {
+            dao.update_series_status(&series_id, current, target)
+                .await
+                .map_err(dao_internal)?;
+        }
 
         // Ending a series cancels its already-generated future occurrences —
         // matches that haven't started yet, and are still `scheduled`
         // (never touches one that's in progress, completed, or already
         // cancelled).
-        if target == "ended" {
+        if target == Some("ended") {
             let now = chrono::Utc::now();
             let mut cursor: Option<String> = None;
             loop {

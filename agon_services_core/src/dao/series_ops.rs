@@ -33,10 +33,20 @@ use super::is_update_conditional_failure;
 use super::item::{ATTR_PK, ATTR_SK, from_item, s, to_item};
 use super::keys::{Pk, Sk};
 use super::page::Page;
-use super::records::{SeriesOccurrenceRecord, SeriesRecord};
+use super::records::{HeaderPhotoRecord, LocationRecord, SeriesOccurrenceRecord, SeriesRecord};
 
 pub const TYPE_SERIES: &str = "series";
 pub const TYPE_SERIES_OCCURRENCE: &str = "series_occurrence";
+
+/// The series template fields to overwrite; `None` leaves one unchanged.
+#[derive(Debug, Default)]
+pub struct SeriesTemplateUpdate {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub location: Option<LocationRecord>,
+    pub first_occurrence_starts_at: Option<String>,
+    pub header_photos: Option<Vec<HeaderPhotoRecord>>,
+}
 
 impl Dao {
     /// Create a series meta item. `Conflict` if the series id already exists.
@@ -84,6 +94,62 @@ impl Dao {
         match out.item {
             Some(item) => Ok(Some(from_item(item)?)),
             None => Ok(None),
+        }
+    }
+
+    /// Change the template that later occurrences are generated from.
+    /// Already-generated matches are untouched. `NotFound` if the series
+    /// doesn't exist.
+    #[tracing::instrument(skip(self, update))]
+    pub async fn update_series_template(
+        &self,
+        series_id: &str,
+        update: SeriesTemplateUpdate,
+    ) -> DaoResult<()> {
+        let mut fields: Vec<(&str, AttributeValue)> = Vec::new();
+        if let Some(name) = update.name {
+            fields.push(("name", s(name)));
+        }
+        if let Some(description) = update.description {
+            fields.push(("description", s(description)));
+        }
+        if let Some(location) = update.location {
+            fields.push(("location", to_attr(&location)?));
+        }
+        if let Some(starts_at) = update.first_occurrence_starts_at {
+            fields.push(("first_occurrence_starts_at", s(starts_at)));
+        }
+        if let Some(photos) = update.header_photos {
+            fields.push(("header_photos", to_attr(&photos)?));
+        }
+        if fields.is_empty() {
+            return Ok(());
+        }
+
+        let expression = (0..fields.len())
+            .map(|i| format!("#f{i} = :f{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut request = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Series(series_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .update_expression(format!("SET {expression}"))
+            .condition_expression("attribute_exists(#pk)")
+            .expression_attribute_names("#pk", ATTR_PK);
+        for (i, (field, value)) in fields.into_iter().enumerate() {
+            request = request
+                .expression_attribute_names(format!("#f{i}"), field)
+                .expression_attribute_values(format!(":f{i}"), value);
+        }
+        match request.send().await {
+            Ok(_) => Ok(()),
+            Err(e) if is_update_conditional_failure(&e) => {
+                Err(DaoError::NotFound(format!("series {series_id} not found")))
+            }
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
         }
     }
 

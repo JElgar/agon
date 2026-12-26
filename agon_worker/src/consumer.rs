@@ -1,12 +1,19 @@
-//! The SQS consumer loop.
+//! The main SQS consumer loop.
 //!
-//! Long-polls the events queue, parses each message into a [`ChangeEvent`], runs
-//! the inline handlers, and **deletes the message only after the work succeeds**
-//! — this is the ACK discipline that gives at-least-once processing (see
-//! docs/async-design.md §3). On a transient failure the message is left on the
-//! queue and redelivered after its visibility timeout; on a permanent failure
-//! (unparseable body / bad keys) the message is deleted so it can't loop, with
-//! the DLQ redrive policy as the ultimate backstop.
+//! Long-polls the events queue, parses each message into a [`ChangeEvent`],
+//! and fans it out once per [`crate::action::Action`] onto the shared
+//! `agon-actions` queue (`action_consumer::ActionProducer`) — including
+//! OpenSearch syncing, which is just another action now (see
+//! `opensearch_sync`). It no longer runs any handler itself.
+//!
+//! **Deletes the message only after every send succeeds** — this is the ACK
+//! discipline that gives at-least-once processing. On a transient failure the
+//! message is left on the queue and redelivered after its visibility timeout;
+//! on a permanent failure (unparseable body / bad keys) the message is
+//! deleted so it can't loop, with the DLQ redrive policy as the ultimate
+//! backstop. Re-sending every action on a redelivery is harmless: every
+//! handler is idempotent, and a duplicate fan-out just means some action
+//! messages are processed twice.
 //!
 //! Messages within a single receive batch are processed concurrently and each
 //! is independently ACKed, so one poison message never blocks its neighbours.
@@ -18,27 +25,20 @@
 
 use std::sync::Arc;
 
-use agon_services_core::dao::Dao;
 use aws_sdk_sqs::Client as SqsClient;
 use aws_sdk_sqs::types::Message;
-use chrono::Utc;
 use futures::future::join_all;
 
+use crate::action_consumer::ActionProducer;
 use crate::config::Config;
 use crate::error::{WorkerError, WorkerResult};
 use crate::event::{ChangeEvent, ChangeKind, Envelope};
-use crate::handlers;
-use agon_services_core::push::PushClient;
 
 /// Shared, cheaply-cloneable dependencies for message processing.
 #[derive(Clone)]
 pub struct Consumer {
     sqs: SqsClient,
-    dao: Dao,
-    /// `None` when push isn't configured (e.g. local dev) — handled the same
-    /// way as the Temporal client's absence in tests: handlers no-op.
-    push: Option<PushClient>,
-    opensearch: agon_services_core::opensearch::OpenSearchClient,
+    actions: ActionProducer,
     config: Arc<Config>,
     /// Client for starting multi-step workflows. Attached in `main` after the
     /// Temporal connection succeeds; when absent (e.g. in unit tests), multi-step
@@ -47,18 +47,10 @@ pub struct Consumer {
 }
 
 impl Consumer {
-    pub fn new(
-        sqs: SqsClient,
-        dao: Dao,
-        push: Option<PushClient>,
-        opensearch: agon_services_core::opensearch::OpenSearchClient,
-        config: Config,
-    ) -> Self {
+    pub fn new(sqs: SqsClient, actions: ActionProducer, config: Config) -> Self {
         Self {
             sqs,
-            dao,
-            push,
-            opensearch,
+            actions,
             config: Arc::new(config),
             temporal: None,
         }
@@ -150,8 +142,8 @@ impl Consumer {
         }
     }
 
-    /// Parse and handle one message. Errors classify as permanent (bad data) or
-    /// transient (retryable) via [`WorkerError::is_permanent`].
+    /// Parse and fan out one message. Errors classify as permanent (bad data)
+    /// or transient (retryable) via [`WorkerError::is_permanent`].
     async fn process(&self, msg: &Message) -> WorkerResult<()> {
         let body = msg
             .body()
@@ -161,16 +153,7 @@ impl Consumer {
             .map_err(|e| WorkerError::Malformed(format!("bad envelope: {e}")))?;
         let event = ChangeEvent::from_envelope(&envelope)?;
 
-        let now = Utc::now().to_rfc3339();
-        handlers::route(
-            &self.dao,
-            self.push.as_ref(),
-            &self.opensearch,
-            self.config.ui_base_url.as_deref(),
-            &event,
-            &now,
-        )
-        .await?;
+        self.actions.fan_out(&envelope, &event).await?;
 
         // Multi-step work: start the relevant Temporal workflow (idempotent via
         // deterministic ids). A start failure is transient, so the message is left

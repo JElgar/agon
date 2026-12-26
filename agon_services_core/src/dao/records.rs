@@ -1649,12 +1649,12 @@ pub struct InvitationRecord {
 pub struct JoinLinkRecord {
     pub id: String,
     pub token: String,
-    /// What this link joins (currently always `Match`; `Team` is free for a
-    /// later team-join-link feature).
+    /// What this link joins: a match or a tournament.
     pub context: InvitationContextRecord,
-    /// Which side(s)/unassigned this link may join. Match-join-specific
-    /// today — a team join-link would carry its own, simpler scope type.
-    pub scope: JoinLinkScopeRecord,
+    /// Which side(s)/unassigned a match link may join. `None` for any other
+    /// context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<JoinLinkScopeRecord>,
     pub created_by_user_id: String,
     pub created_at: String,
     /// Soft-revoke, not delete: keeps past joiners' provenance
@@ -1662,6 +1662,17 @@ pub struct JoinLinkRecord {
     /// lookup-to-join; its row otherwise remains as-is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<String>,
+}
+
+impl JoinLinkRecord {
+    /// A match link's scope. A link with none may join any side, or
+    /// unassigned where the match allows it.
+    pub fn match_scope(&self) -> JoinLinkScopeRecord {
+        self.scope.clone().unwrap_or(JoinLinkScopeRecord {
+            side_ids: None,
+            allow_unassigned: true,
+        })
+    }
 }
 
 /// See `JoinLinkRecord::scope` — this link's own join rule, independent of

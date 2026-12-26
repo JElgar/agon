@@ -44,9 +44,10 @@ pub(crate) fn join_scope_from_link(
     link: &dao::records::JoinLinkRecord,
     match_allow_unassigned: bool,
 ) -> JoinScope {
+    let scope = link.match_scope();
     JoinScope {
-        allowed_side_ids: link.scope.side_ids.clone(),
-        allow_unassigned: link.scope.allow_unassigned && match_allow_unassigned,
+        allowed_side_ids: scope.side_ids,
+        allow_unassigned: scope.allow_unassigned && match_allow_unassigned,
     }
 }
 

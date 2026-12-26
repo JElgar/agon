@@ -234,19 +234,6 @@ pub(crate) struct JoinTournamentInput {
     pub(crate) token: Option<String>,
 }
 
-/// A shareable, many-use link that enters whoever opens it into a players
-/// tournament, while it's open. `POST /tournaments/{id}/join-links`.
-#[derive(Object)]
-pub(crate) struct TournamentJoinLink {
-    pub(crate) id: String,
-    pub(crate) tournament_id: String,
-    pub(crate) token: String,
-    pub(crate) created_by_user_id: String,
-    pub(crate) created_at: chrono::DateTime<chrono::Utc>,
-    /// Set once revoked: the link no longer lets anyone join.
-    pub(crate) revoked_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
 /// Public preview of a tournament join link, readable before sign-in:
 /// `GET /tournament-join-links/by-token/{token}`.
 #[derive(Object)]

@@ -10,20 +10,19 @@ use chrono::{DateTime, Utc};
 
 use poem_openapi::Object;
 
+use agon_services_core::sports::cricket::{Cricket, CricketBestsRecord, CricketSideResultRecord};
 use agon_services_core::sports::cricket::{
-    BestBowlingFiguresRecord, CricketBattingEntryRecord, CricketBowlingEntryRecord,
-    CricketDeliveryExtraRecord, CricketDeliveryRecord, CricketDeliveryWicketRecord,
-    CricketDismissalKindRecord, CricketDismissalRecord, CricketExtraKindRecord,
-    CricketExtrasRecord, CricketFallOfWicketRecord, CricketFormatRecord,
-    CricketInningsEndEventRecord, CricketInningsStartEventRecord, CricketLiveEventRecord,
-    CricketMatchStatsRecord, CricketRetireEventRecord, CricketScoreInningsRecord,
-    CricketScoreRecord, CricketStatsRecord, InningsEndReasonRecord, NextBallContextRecord,
+    CricketBattingEntryRecord, CricketBowlingEntryRecord, CricketDeliveryExtraRecord,
+    CricketDeliveryRecord, CricketDeliveryWicketRecord, CricketDismissalKindRecord,
+    CricketDismissalRecord, CricketExtraKindRecord, CricketExtrasRecord, CricketFallOfWicketRecord,
+    CricketFormatRecord, CricketInningsEndEventRecord, CricketInningsStartEventRecord,
+    CricketLiveEventRecord, CricketMatchStatsRecord, CricketRetireEventRecord,
+    CricketScoreInningsRecord, CricketScoreRecord, InningsEndReasonRecord, NextBallContextRecord,
     OversRecord,
 };
-use agon_services_core::sports::cricket::{Cricket, CricketBestsRecord, CricketSideResultRecord};
 
-use crate::mapping::{best_figure_from_record, generic_stats_from_record, parse_ts_opt};
-use crate::models::{BestFigure, GenericPlayerStats};
+use crate::mapping::parse_ts_opt;
+use crate::models::BestFigure;
 use crate::sports::Sport;
 use agon_core::cricket as scoring;
 use agon_core::sport::Sport as CoreSport;
@@ -32,7 +31,6 @@ impl Sport for Cricket {
     type Score = CricketScore;
     type Format = CricketFormat;
     type LiveEvent = CricketLiveEvent;
-    type PlayerStats = CricketPlayerStats;
     type MatchStats = CricketMatchStats;
     type Bests = CricketBests;
     type SideResult = CricketSideResult;
@@ -397,31 +395,6 @@ impl Sport for Cricket {
             balls_bowled: rec.balls_bowled,
         }
     }
-
-    fn stats_from_record(rec: &CricketStatsRecord) -> CricketPlayerStats {
-        let strike_rate =
-            (rec.balls_faced > 0).then(|| (rec.runs as f32 / rec.balls_faced as f32) * 100.0);
-        let batting_average = (rec.dismissals > 0).then(|| rec.runs as f32 / rec.dismissals as f32);
-        let economy = (rec.balls_bowled > 0)
-            .then(|| rec.runs_conceded as f32 / (rec.balls_bowled as f32 / 6.0));
-        CricketPlayerStats {
-            common: generic_stats_from_record(&rec.common),
-            runs: rec.runs as i32,
-            wickets: rec.wickets as i32,
-            fours: rec.fours as i32,
-            sixes: rec.sixes as i32,
-            balls_faced: rec.balls_faced as i32,
-            dismissals: rec.dismissals as i32,
-            catches: rec.catches as i32,
-            runs_conceded: rec.runs_conceded as i32,
-            overs_bowled: balls_to_overs(rec.balls_bowled as u32, 6),
-            strike_rate,
-            batting_average,
-            economy,
-            best_runs: rec.best_runs.as_ref().map(best_figure_from_record),
-            best_bowling: rec.best_bowling.as_ref().map(best_bowling_from_record),
-        }
-    }
 }
 
 // ---- API types ----------------------------------------------------------
@@ -490,9 +463,8 @@ pub struct CricketSideResult {
 }
 
 /// Cricket counters summed over a set of matches, for a team or a player.
-/// Same meaning as the `CricketPlayerStats` counters of the same name;
 /// `balls_bowled` is legal balls, each match's counted in its own over
-/// length.
+/// length. `dismissals` is times out as a batter.
 #[derive(Object, Debug, Clone, PartialEq, Eq)]
 pub struct CricketMatchStats {
     pub runs: u64,
@@ -513,61 +485,6 @@ pub struct CricketBests {
     pub best_runs: Option<BestFigure>,
     /// Best single-match bowling spell: most wickets, fewest runs on a tie.
     pub best_bowling: Option<BestBowlingFigures>,
-}
-
-/// Lifetime cricket stats: the common counters plus a batting/bowling summary
-/// derived from every confirmed match's box score. `strike_rate`/
-/// `batting_average`/`economy` are derived server-side (`None` when their
-/// divisor is zero), the same convention as `GenericPlayerStats::
-/// win_percentage`.
-#[derive(Object)]
-pub struct CricketPlayerStats {
-    #[oai(flatten)]
-    pub common: GenericPlayerStats,
-    pub runs: i32,
-    pub wickets: i32,
-    pub fours: i32,
-    pub sixes: i32,
-    /// Legal balls faced while batting (career total).
-    pub balls_faced: i32,
-    /// Times out as a batter — divisor for `batting_average`.
-    pub dismissals: i32,
-    /// Catches taken.
-    pub catches: i32,
-    /// Runs conceded while bowling (career total) — divisor for `economy`.
-    pub runs_conceded: i32,
-    /// Overs bowled (career total). Each contributing match's legal-ball
-    /// count is exact (computed from that match's own `balls_per_over`, 5 or
-    /// 6 or otherwise, not assumed) — only turning the resulting cross-match
-    /// ball total back into an "X overs Y balls" figure uses a fixed
-    /// standard 6-ball over, the same convention real-world career bowling
-    /// figures are always reported in regardless of which formats
-    /// contributed to them.
-    pub overs_bowled: Overs,
-    /// Runs scored per 100 balls faced. `None` with zero balls faced.
-    pub strike_rate: Option<f32>,
-    /// Runs scored per dismissal — an undismissed batter has no average to
-    /// show. `None` with zero dismissals.
-    pub batting_average: Option<f32>,
-    /// Runs conceded per over bowled. `None` with zero overs bowled.
-    pub economy: Option<f32>,
-    /// Highest score in a single match.
-    pub best_runs: Option<BestFigure>,
-    /// Best single-match bowling spell — `overs` is the exact figure from
-    /// that one match (no cross-format approximation needed, unlike
-    /// `overs_bowled` above).
-    pub best_bowling: Option<BestBowlingFigures>,
-}
-
-fn best_bowling_from_record(b: &BestBowlingFiguresRecord) -> BestBowlingFigures {
-    BestBowlingFigures {
-        wickets: b.wickets as i32,
-        runs_conceded: b.runs_conceded as i32,
-        // The exact figure from that one match — no conversion/assumption
-        // needed, unlike `overs_bowled` (a cross-match total).
-        overs: overs_from_record(&b.overs),
-        match_id: b.match_id.clone(),
-    }
 }
 
 // ---- Record mapping helpers ---------------------------------------------

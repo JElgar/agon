@@ -301,7 +301,6 @@ pub fn build_match_docs(
                         side_id,
                         &player_ids,
                         m.format.as_ref(),
-                        &m.id,
                     );
                     PlayerStatDoc {
                         match_id: m.id.clone(),

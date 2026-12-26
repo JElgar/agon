@@ -4,9 +4,8 @@
 //! # Adding a sport
 //!
 //! 1. Add `agon_services_core::sports::<sport>`: the sport's record types (score,
-//!    format, live event, lifetime stats), a unit marker type named after the
-//!    sport, and `impl SportRecord` for it. List the stats record's personal
-//!    bests with [`personal_bests!`].
+//!    format, live event, match stats), a unit marker type named after the
+//!    sport, and `impl SportRecord` for it.
 //! 2. Add `agon_service::sports::<sport>`: the API types and `impl Sport`
 //!    (`agon_service::sports::Sport`) for the same marker type.
 //! 3. Add one line to `modeled` in [`for_each_sport!`] below.
@@ -17,7 +16,6 @@
 //! `MatchFormat`, `LiveEventInput`, `UserStats` and the mapping between them)
 //! is generated from that list, so nothing else needs editing.
 
-use std::collections::HashMap;
 use std::fmt::Debug;
 
 use serde::de::DeserializeOwned;
@@ -64,97 +62,6 @@ macro_rules! for_each_sport {
     };
 }
 
-/// What one user contributed to a single match, flattened from the sport's
-/// per-match stats record (see [`SportRecord::contribution`]) into the shape
-/// the stats write path applies.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct SportContribution {
-    /// Every nonzero counter, added to `stats.<tag>.<name>`.
-    pub counters: HashMap<String, u64>,
-    /// This match's personal-best figures, each stored at
-    /// `stats.<tag>.<field>` when it beats the stored one.
-    pub bests: Vec<PersonalBestUpdate>,
-}
-
-/// One `best_*` field of a per-match stats record, ready for the stats write
-/// path: the stored record and what it's ranked by.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PersonalBestUpdate {
-    /// The stats record field, e.g. `best_bowling`.
-    pub field: &'static str,
-    /// The record field the stored best is compared on.
-    pub rank_field: &'static str,
-    pub rank: u64,
-    pub record: serde_json::Value,
-}
-
-impl PersonalBestUpdate {
-    pub fn new<B: PersonalBest>(field: &'static str, best: &B) -> Self {
-        Self {
-            field,
-            rank_field: B::RANK_FIELD,
-            rank: best.rank(),
-            record: serde_json::to_value(best).expect("a personal-best record serializes to JSON"),
-        }
-    }
-}
-
-/// A personal-best record type, stored in a `best_*` field of a sport's
-/// stats record. A new best replaces the stored one when its rank is higher.
-pub trait PersonalBest: Serialize {
-    /// The serialized field holding [`PersonalBest::rank`].
-    const RANK_FIELD: &'static str;
-    fn rank(&self) -> u64;
-}
-
-/// Lists the personal-best fields of a sport's stats record.
-pub trait SportStats: Serialize {
-    fn personal_bests(&self) -> Vec<PersonalBestUpdate>;
-}
-
-/// Implements [`SportStats`] for a stats record from its `best_*` fields,
-/// each an `Option` of a [`PersonalBest`] type:
-/// `personal_bests!(CricketStatsRecord { best_runs, best_bowling });`
-#[macro_export]
-macro_rules! personal_bests {
-    ($record:ty { $($field:ident),* $(,)? }) => {
-        impl $crate::sports::SportStats for $record {
-            fn personal_bests(&self) -> Vec<$crate::sports::PersonalBestUpdate> {
-                #[allow(unused_mut)]
-                let mut bests = Vec::new();
-                $(
-                    if let Some(best) = &self.$field {
-                        bests.push($crate::sports::PersonalBestUpdate::new(
-                            stringify!($field),
-                            best,
-                        ));
-                    }
-                )*
-                bests
-            }
-        }
-    };
-}
-
-impl SportContribution {
-    /// Flattens one match's stats record: every nonzero integer field is a
-    /// counter, and its personal bests come from [`SportStats`].
-    pub fn from_stats<S: SportStats>(stats: &S) -> Self {
-        let counters = match serde_json::to_value(stats) {
-            Ok(serde_json::Value::Object(fields)) => fields
-                .into_iter()
-                .filter_map(|(name, value)| Some((name, value.as_u64()?)))
-                .filter(|(_, value)| *value > 0)
-                .collect(),
-            _ => HashMap::new(),
-        };
-        Self {
-            counters,
-            bests: stats.personal_bests(),
-        }
-    }
-}
-
 /// Bounds every stored sport type shares.
 pub trait RecordType: Debug + Clone + PartialEq + Serialize + DeserializeOwned {}
 impl<T: Debug + Clone + PartialEq + Serialize + DeserializeOwned> RecordType for T {}
@@ -171,39 +78,23 @@ pub trait SportRecord {
     type FormatRecord: RecordType;
     /// One stored live-scoring event: the `LiveEventPayloadRecord` variant.
     type LiveEventRecord: RecordType;
-    /// The user's lifetime stats, stored at `stats.<tag>` on their profile:
-    /// integer counters plus `best_*` personal bests (listed with
-    /// [`personal_bests!`]). Every field defaults when missing, since the
-    /// stored map only holds what has been written.
-    type StatsRecord: RecordType + Default + SportStats;
-
-    /// This match's stats for one user, from its confirmed score: the
-    /// counters they earned here (added to their lifetime totals) and this
-    /// match's figures in each `best_*` field (kept if they beat the stored
-    /// best). Leave the common played/won/drawn/lost counters at zero, since
-    /// they come from the match outcome. `player_ids` is every roster entry
-    /// that user holds in the match (almost always one).
-    fn contribution(
-        score: &Self::ScoreRecord,
-        player_ids: &[&str],
-        format: Option<&Self::FormatRecord>,
-        match_id: &str,
-    ) -> Self::StatsRecord;
-
     /// One match's counters in this sport, for one player or summed for a
     /// side: what the stats store (OpenSearch) keeps so team and player
     /// totals can be summed. Counters only: played/won/drawn/lost come from
-    /// the outcome, and personal bests aren't summable.
+    /// the outcome.
     type MatchStatsRecord: RecordType + Default + Eq;
 
     /// Every field of [`SportRecord::MatchStatsRecord`], as serialized. The
     /// stats store maps and sums exactly these.
     const MATCH_STATS_FIELDS: &'static [&'static str];
 
-    /// One player's counters, from their [`SportRecord::contribution`].
-    /// `side` is their side's result in the match.
+    /// One player's counters from a match's confirmed score. `side` is their
+    /// side's result, and `player_ids` every roster entry that user holds in
+    /// the match (almost always one).
     fn match_stats(
-        contribution: &Self::StatsRecord,
+        score: &Self::ScoreRecord,
+        player_ids: &[&str],
+        format: Option<&Self::FormatRecord>,
         side: &Self::SideResultRecord,
     ) -> Self::MatchStatsRecord;
 
@@ -270,34 +161,6 @@ macro_rules! define_contribution {
         modeled: [$( $variant:ident { tag: $tag:literal, key: $key:ident } ),+ $(,)?],
         generic: [$( $gvariant:ident { tag: $gtag:literal, key: $gkey:ident, label: $glabel:literal } ),* $(,)?] $(,)?
     ) => {
-        /// What a confirmed `score` contributes to the lifetime stats of the
-        /// user holding `player_ids`, in `sport` (the stored sport tag). Empty
-        /// for a generic sport, which only gets played/won/drawn/lost from the
-        /// match outcome.
-        pub fn contribution(
-            sport: &str,
-            score: &ScoreRecord,
-            player_ids: &[&str],
-            format: Option<&MatchFormatRecord>,
-            match_id: &str,
-        ) -> SportContribution {
-            match (sport, score) {
-                $(
-                    ($tag, ScoreRecord::$variant(score)) => {
-                        #[allow(unreachable_patterns)]
-                        let format = match format {
-                            Some(MatchFormatRecord::$variant(f)) => Some(f),
-                            _ => None,
-                        };
-                        SportContribution::from_stats(&<$key::$variant as SportRecord>::contribution(
-                            score, player_ids, format, match_id,
-                        ))
-                    }
-                )+
-                _ => SportContribution::default(),
-            }
-        }
-
         /// A player's single-match personal bests in their sport, as the stats
         /// store finds them: one field per modeled sport, only the asked-for
         /// sport set. Empty for a generic sport.
@@ -334,7 +197,7 @@ macro_rules! define_contribution {
 
         /// One match's counters in its sport, as the stats store keeps them:
         /// one field per modeled sport, only the match's own sport set
-        /// (the same layout as `UserStatsRecord`). Empty for a generic sport.
+        /// (the same layout as `UserStatsRecord`'s fields). Empty for a generic sport.
         #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
         pub struct MatchStatsRecord {
             $(
@@ -352,7 +215,6 @@ macro_rules! define_contribution {
                 side_id: &str,
                 player_ids: &[&str],
                 format: Option<&MatchFormatRecord>,
-                match_id: &str,
             ) -> Self {
                 let mut out = Self::default();
                 match (sport, score) {
@@ -363,11 +225,10 @@ macro_rules! define_contribution {
                                 Some(MatchFormatRecord::$variant(f)) => Some(f),
                                 _ => None,
                             };
-                            let c = <$key::$variant as SportRecord>::contribution(
-                                score, player_ids, format, match_id,
-                            );
                             let side = <$key::$variant as SportRecord>::side_result(score, side_id);
-                            out.$key = Some(<$key::$variant as SportRecord>::match_stats(&c, &side));
+                            out.$key = Some(<$key::$variant as SportRecord>::match_stats(
+                                score, player_ids, format, &side,
+                            ));
                         }
                     )+
                     _ => {}

@@ -82,9 +82,7 @@ impl Dao {
     /// the stored max) and a `TransactWriteItems` member failing its
     /// condition cancels the *whole* transaction, which would wrongly also
     /// drop the raw batch and the sum/count update whenever a batch simply
-    /// doesn't contain a new max. Same reasoning as `update_best_figures`'s
-    /// own best-effort update outside `reconcile_match_contribution`'s
-    /// transaction.
+    /// doesn't contain a new max.
     #[tracing::instrument(skip(self, samples))]
     pub async fn append_metric_batch(
         &self,
@@ -149,8 +147,7 @@ impl Dao {
     /// (always correct, never fails), plus a best-effort conditional `SET`
     /// on `max_bpm` that only applies when the batch's own max beats the
     /// stored one — a `ConditionalCheckFailedException` there just means
-    /// this batch didn't set a new high, not an error (same pattern as
-    /// `update_best_figures`).
+    /// this batch didn't set a new high, not an error.
     ///
     /// Both updates create the `StatContributionRecord` item (and its
     /// `heart_rate` map) if it doesn't exist yet — routine the first time a

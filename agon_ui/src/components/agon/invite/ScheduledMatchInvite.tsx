@@ -37,6 +37,7 @@ import {
   MatchTabBar,
   PersonAvatar,
   PlayerRoleMenuItems,
+  SideDisc,
   SideSwatch,
   CommentsPreviewCard,
   ViewProfileMenuItem,
@@ -416,7 +417,7 @@ export function ScheduledMatchInvite({
           <div className="flex flex-col gap-3.5 px-1">
             {metaTeamSide && (
               <div className="flex items-center gap-2.5">
-                <SideSwatch side={metaTeamSide} index={match.sides.indexOf(metaTeamSide)} size={32} />
+                <SideDisc side={metaTeamSide} index={match.sides.indexOf(metaTeamSide)} size={32} />
                 <span className="text-sm font-semibold text-muted-foreground">{metaTeamSide.team_name}</span>
               </div>
             )}

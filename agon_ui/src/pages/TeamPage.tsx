@@ -10,6 +10,7 @@ import { LeaderboardTable } from '@/components/agon/team/LeaderboardTable'
 import { TeamCompetitions } from '@/components/agon/team/TeamCompetitions'
 import { TeamForm } from '@/components/agon/team/TeamForm'
 import { TeamInviteBanner } from '@/components/agon/team/TeamInviteBanner'
+import { TeamInvitesBanner } from '@/components/agon/TeamInvites'
 import { TeamNextUp } from '@/components/agon/team/TeamNextUp'
 import { TeamRecordCard } from '@/components/agon/team/TeamRecordCard'
 import { TeamTopPerformers } from '@/components/agon/team/TeamTopPerformers'
@@ -96,6 +97,8 @@ export function TeamPage() {
         members={ctx.members}
         currentUserId={ctx.currentUserId}
       />
+
+      {ctx.canManage && <TeamInvitesBanner teamId={team.id} />}
 
       {summaryQuery.isLoading ? (
         <div className="h-56 animate-pulse rounded-[20px] bg-card" aria-hidden />

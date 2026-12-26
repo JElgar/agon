@@ -118,6 +118,7 @@ fn mock_match(id: String) -> Match {
             MatchSide {
                 id: String::from("side_red"),
                 team_id: Some(String::from("team_red")),
+                invited_team_id: None,
                 name: Some(String::from("Red Team")),
                 colour: None,
                 team_logo: None,
@@ -135,6 +136,7 @@ fn mock_match(id: String) -> Match {
             MatchSide {
                 id: String::from("side_blue"),
                 team_id: Some(String::from("team_blue")),
+                invited_team_id: None,
                 name: Some(String::from("Blue Team")),
                 colour: None,
                 team_logo: None,

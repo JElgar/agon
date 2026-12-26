@@ -208,6 +208,11 @@ function TeamRosterCard({
         <span className="font-display flex-grow text-[18px] font-extrabold">{sideLabel(side, fallback)}</span>
         <span className="text-[13px] text-muted-foreground">{players.length} players</span>
       </div>
+      {side?.invited_team_id && (
+        <p className="mb-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[13px] text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          Team invite sent. Waiting for {sideLabel(side, fallback)} to accept.
+        </p>
+      )}
       {players.length === 0 ? (
         <p className="py-2 text-sm text-muted-foreground">
           No one assigned yet — teams get picked on the night.

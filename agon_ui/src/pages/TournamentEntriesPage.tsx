@@ -29,6 +29,7 @@ import {
 import { Avatar } from '@/components/agon/Avatar'
 import { AutoAssignSheet } from '@/components/agon/AutoAssignSheet'
 import { TeamPicker } from '@/components/agon/TeamPicker'
+import { PendingTeamInviteRow } from '@/components/agon/TeamInvites'
 import { CARD, ColourSwatches, FormSection } from '@/components/agon/logmatch/parts'
 import { tournamentEntryAudienceLabel } from '@/lib/tournaments'
 import {
@@ -179,6 +180,44 @@ export function TournamentEntriesPage() {
     onSuccess: invalidate,
   })
 
+  // A team the caller admins is entered straight away; any other gets an
+  // invite its admins answer.
+  const addTeamMutation = useMutation({
+    mutationFn: async ({ team, seed }: { team: TeamListItem; seed?: number }) => {
+      const { data, error } = await fetchClient.POST('/tournaments/{tournament_id}/teams', {
+        params: { path: { tournament_id: tournamentId! } },
+        body: { team_id: team.id, seed },
+      })
+      if (error || !data) {
+        throw new Error(typeof error === 'string' ? error : 'Could not add that team')
+      }
+      return { outcome: data.outcome, teamName: team.name }
+    },
+    onSuccess: invalidate,
+  })
+
+  const teamInvitesQuery = useQuery({
+    queryKey: ['tournament', tournamentId, 'team-invites'],
+    enabled: !!tournamentId && tournamentQuery.data?.entry_audience === 'teams' && tournamentQuery.data?.viewer_role != null,
+    queryFn: async () => {
+      const { data, error } = await fetchClient.GET('/tournaments/{tournament_id}/team-invites', {
+        params: { path: { tournament_id: tournamentId! } },
+      })
+      if (error || !data) throw new Error('Could not load the team invites')
+      return data
+    },
+  })
+
+  const cancelTeamInviteMutation = useMutation({
+    mutationFn: async (inviteId: string) => {
+      const { error } = await fetchClient.POST('/team-invites/{invite_id}/cancel', {
+        params: { path: { invite_id: inviteId } },
+      })
+      if (error) throw new Error('Could not cancel that invite')
+    },
+    onSuccess: invalidate,
+  })
+
   const removeEntryMutation = useMutation({
     mutationFn: async (entrantId: string) => {
       const { error } = await fetchClient.DELETE(
@@ -232,8 +271,12 @@ export function TournamentEntriesPage() {
   const isRotating = tournament?.format === 'rotating'
   const isPlayers = tournament?.entry_audience === 'players'
   const isAdmin = tournament?.viewer_role != null
+  const pendingTeamInvites = (teamInvitesQuery.data ?? []).filter((i) => i.status === 'pending')
   const entrantDisplays = useEntrantDisplays(
-    allEntries.filter((e) => !e.display_name).map((e) => e.entrant_id),
+    [
+      ...allEntries.filter((e) => !e.display_name).map((e) => e.entrant_id),
+      ...pendingTeamInvites.map((i) => i.team_id),
+    ],
     tournament?.entry_audience,
   )
 
@@ -276,10 +319,21 @@ export function TournamentEntriesPage() {
             title={`Add ${tournamentEntryAudienceLabel(tournament.entry_audience).toLowerCase()}`}
           >
             {tournament.entry_audience === 'teams' ? (
-              <AddTeamEntryRow
-                manualSeeding={tournament.seeding === 'manual'}
-                onAdd={(entrant_id, seed) => addEntryMutation.mutate({ entrant_id, seed })}
-              />
+              <>
+                <AddTeamEntryRow
+                  manualSeeding={tournament.seeding === 'manual'}
+                  onAdd={(team, seed) => addTeamMutation.mutate({ team, seed })}
+                />
+                {addTeamMutation.isSuccess && addTeamMutation.data.outcome === 'invited' && (
+                  <p className="text-sm text-muted-foreground">
+                    You don't run {addTeamMutation.data.teamName}, so its admins have been sent
+                    an invite. It enters once one of them accepts.
+                  </p>
+                )}
+                {addTeamMutation.isError && (
+                  <p className="text-sm text-destructive">{addTeamMutation.error.message}</p>
+                )}
+              </>
             ) : (
               <>
                 <UserSearchRow
@@ -295,6 +349,22 @@ export function TournamentEntriesPage() {
               <p className="text-sm text-destructive">{addEntryMutation.error.message}</p>
             )}
           </FormSection>
+
+          {pendingTeamInvites.length > 0 && (
+            <FormSection title={`Invited (${pendingTeamInvites.length})`}>
+              <div className={CARD}>
+                {pendingTeamInvites.map((invite) => (
+                  <PendingTeamInviteRow
+                    key={invite.id}
+                    invite={invite}
+                    logoUrl={entrantDisplays.get(invite.team_id)?.imageUrl}
+                    busy={cancelTeamInviteMutation.isPending}
+                    onCancel={() => cancelTeamInviteMutation.mutate(invite.id)}
+                  />
+                ))}
+              </div>
+            </FormSection>
+          )}
 
           {tournament.entry_audience === 'players' && !isRotating ? (
             <SquadBoard
@@ -347,7 +417,7 @@ function AddTeamEntryRow({
   onAdd,
 }: {
   manualSeeding: boolean
-  onAdd: (entrantId: string, seed?: number) => void
+  onAdd: (team: TeamListItem, seed?: number) => void
 }) {
   const [team, setTeam] = useState<TeamListItem | null>(null)
   const [seed, setSeed] = useState('')
@@ -374,7 +444,7 @@ function AddTeamEntryRow({
         disabled={!canAdd}
         onClick={() => {
           if (!team) return
-          onAdd(team.id, manualSeeding ? Number(seed) : undefined)
+          onAdd(team, manualSeeding ? Number(seed) : undefined)
           setTeam(null)
           setSeed('')
         }}

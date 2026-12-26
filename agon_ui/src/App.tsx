@@ -50,6 +50,7 @@ import { MatchRecordingPage } from '@/pages/MatchRecordingPage'
 import { YoutubeConnectionPage } from '@/pages/YoutubeConnectionPage'
 import { TeamsPage } from '@/pages/TeamsPage'
 import { TeamPage } from '@/pages/TeamPage'
+import { TeamInvitesPage } from '@/pages/TeamInvitesPage'
 import { TeamMatchesPage } from '@/pages/TeamMatchesPage'
 import { TeamLeaderboardPage } from '@/pages/TeamLeaderboardPage'
 import { TeamLeaguePage } from '@/pages/TeamLeaguePage'
@@ -213,6 +214,7 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/teams/new" element={<CreateTeamPage />} />
           <Route path="/teams/find" element={<FindTeamPage />} />
           <Route path="/teams/:teamId" element={<TeamPage />} />
+          <Route path="/teams/:teamId/invites" element={<TeamInvitesPage />} />
           <Route path="/teams/:teamId/squad" element={<TeamSquadPage />} />
           <Route path="/teams/:teamId/settings" element={<TeamSettingsPage />} />
           <Route path="/teams/:teamId/matches" element={<TeamMatchesPage />} />

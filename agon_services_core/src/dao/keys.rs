@@ -129,6 +129,8 @@ pub enum Pk {
     Series(String),
     /// A tournament and its entries/bracket edges. `TOURNAMENT#<tid>`
     Tournament(String),
+    /// A team's invite to a match side or tournament. `TEAMINVITE#<id>`
+    TeamInvite(String),
 }
 
 impl Pk {
@@ -152,6 +154,7 @@ impl Pk {
             Pk::DevicePairing(_) => "DEVPAIR",
             Pk::Series(_) => "SERIES",
             Pk::Tournament(_) => "TOURNAMENT",
+            Pk::TeamInvite(_) => "TEAMINVITE",
         }
     }
 
@@ -176,7 +179,8 @@ impl fmt::Display for Pk {
             | Pk::Asset(v)
             | Pk::DevicePairing(v)
             | Pk::Series(v)
-            | Pk::Tournament(v) => v,
+            | Pk::Tournament(v)
+            | Pk::TeamInvite(v) => v,
         };
         write!(f, "{}{}{}", self.prefix(), DELIMITER, value)
     }
@@ -205,6 +209,7 @@ impl FromStr for Pk {
             "DEVPAIR" => Ok(Pk::DevicePairing(value.into())),
             "SERIES" => Ok(Pk::Series(value.into())),
             "TOURNAMENT" => Ok(Pk::Tournament(value.into())),
+            "TEAMINVITE" => Ok(Pk::TeamInvite(value.into())),
             other => Err(KeyError::UnknownPrefix(other.into())),
         }
     }
@@ -842,6 +847,7 @@ mod tests {
         pk_roundtrip(Pk::UserFeed("u1".into()), "UFEED#u1");
         pk_roundtrip(Pk::Invitation("i1".into()), "INVITATION#i1");
         pk_roundtrip(Pk::JoinLink("jl1".into()), "JOINLINK#jl1");
+        pk_roundtrip(Pk::TeamInvite("ti1".into()), "TEAMINVITE#ti1");
         pk_roundtrip(Pk::Asset("a1".into()), "ASSET#a1");
         pk_roundtrip(Pk::DevicePairing("ABC123".into()), "DEVPAIR#ABC123");
         pk_roundtrip(Pk::Series("sr1".into()), "SERIES#sr1");

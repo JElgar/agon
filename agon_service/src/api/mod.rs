@@ -20,6 +20,7 @@ mod open_join;
 mod scores;
 mod series;
 mod start_tournament;
+mod team_invites;
 mod teams;
 mod tournament_entries;
 mod tournament_joining;
@@ -50,6 +51,7 @@ pub(crate) fn routes() -> impl OpenApi {
             scores::ScoresApi,
             comments::CommentsApi,
             teams::TeamsApi,
+            team_invites::TeamInvitesApi,
         ),
         (
             invitations::InvitationsApi,

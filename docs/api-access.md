@@ -97,6 +97,19 @@ uses Supabase. Import the users first (the script below).
 - Watch: not an Authorizer client. Paired devices keep using Agon's own device
   tokens (`AGON_DEVICE_JWKS`).
 
+### Google sign-in and email on Authorizer
+
+Google is off until configured on the stack (`agon_infra/index.ts`, Authorizer
+section): `authorizerGoogleClientId` and the secret
+`authorizerGoogleClientSecret`, with `<authorizer url>/oauth_callback/google`
+added as an authorized redirect URI on that Google OAuth client.
+
+Email (password reset) goes through Amazon SES, sending as
+`noreply@<stack domain>`. The stack creates the domain identity, its DKIM
+records in Cloudflare and an SMTP user for Authorizer. SES accounts start in
+the sandbox, which only delivers to verified addresses: request production
+access in the AWS console before relying on it.
+
 ### Dynamic client registration
 
 MCP clients such as Claude register themselves with `token_endpoint_auth_method`

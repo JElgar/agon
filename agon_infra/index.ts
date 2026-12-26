@@ -2294,6 +2294,55 @@ if (authorizerEnabled) {
 		special: false,
 	});
 
+	// Google sign-in is optional and turns on once its config is set:
+	// `authorizerGoogleClientId` and the secret `authorizerGoogleClientSecret`,
+	// with `${authorizerUrl}/oauth_callback/google` as an authorized redirect
+	// URI on that OAuth client.
+	const authorizerGoogleClientId = config.get("authorizerGoogleClientId");
+	const authorizerGoogleClientSecret = config.getSecret("authorizerGoogleClientSecret");
+	const googleEnabled = !!authorizerGoogleClientId && !!authorizerGoogleClientSecret;
+
+	// Email (password reset) goes through Amazon SES, sending as the stack's
+	// domain. Easy DKIM's three CNAMEs are created in Cloudflare, so the
+	// identity verifies itself. SES starts in its sandbox, where it only
+	// delivers to verified addresses until production access is requested in
+	// the AWS console.
+	const sesIdentity = new aws.sesv2.EmailIdentity("authorizer-ses-domain", {
+		emailIdentity: baseDomain,
+	});
+	[0, 1, 2].forEach((i) => {
+		const token = sesIdentity.dkimSigningAttributes.tokens.apply((tokens) => tokens![i]);
+		new cloudflare.DnsRecord(`authorizer-ses-dkim-${i}`, {
+			zoneId: cloudflareZoneId,
+			name: pulumi.interpolate`${token}._domainkey.${baseDomain}`,
+			type: "CNAME",
+			content: pulumi.interpolate`${token}.dkim.amazonses.com`,
+			ttl: 300,
+			proxied: false,
+		});
+	});
+	const sesSmtpUser = new aws.iam.User("authorizer-ses", {
+		name: `authorizer-ses-${pulumi.getStack()}`,
+	});
+	new aws.iam.UserPolicy("authorizer-ses-send", {
+		user: sesSmtpUser.name,
+		policy: sesIdentity.arn.apply((arn) => JSON.stringify({
+			Version: "2012-10-17",
+			Statement: [{
+				Effect: "Allow",
+				Action: ["ses:SendRawEmail"],
+				Resource: [arn],
+			}],
+		})),
+	});
+	const sesSmtpAccessKey = new aws.iam.AccessKey("authorizer-ses", {
+		user: sesSmtpUser.name,
+	});
+	const authorizerSmtpHost = `email-smtp.${awsRegion}.amazonaws.com`;
+	const authorizerSmtpUsername = sesSmtpAccessKey.id;
+	const authorizerSmtpPassword = sesSmtpAccessKey.sesSmtpPasswordV4;
+	const authorizerSmtpSender = `noreply@${baseDomain}`;
+
 	const authorizerSecret = new k8s.core.v1.Secret("authorizer-config", {
 		metadata: { name: "authorizer-config", namespace: "default" },
 		type: "Opaque",
@@ -2306,6 +2355,9 @@ if (authorizerEnabled) {
 			CLIENT_SECRET: authorizerClientSecret.result,
 			JWT_PRIVATE_KEY: authorizerJwtKey.privateKeyPem,
 			JWT_PUBLIC_KEY: authorizerJwtKey.publicKeyPem,
+			...(googleEnabled ? { GOOGLE_CLIENT_SECRET: authorizerGoogleClientSecret! } : {}),
+			SMTP_USERNAME: authorizerSmtpUsername,
+			SMTP_PASSWORD: authorizerSmtpPassword,
 		},
 	}, { provider: k8sProvider });
 
@@ -2364,6 +2416,16 @@ if (authorizerEnabled) {
 							// cluster CIDR), so rate limits and audit logs see real
 							// client IPs.
 							"--trusted-proxies=10.42.0.0/16",
+							...(googleEnabled ? [
+								`--google-client-id=${authorizerGoogleClientId}`,
+								"--google-client-secret=$(GOOGLE_CLIENT_SECRET)",
+							] : []),
+							`--smtp-host=${authorizerSmtpHost}`,
+							"--smtp-port=587",
+							"--smtp-username=$(SMTP_USERNAME)",
+							"--smtp-password=$(SMTP_PASSWORD)",
+							`--smtp-sender-email=${authorizerSmtpSender}`,
+							"--smtp-sender-name=Agon",
 						],
 						env: [
 							secretEnv("AWS_ACCESS_KEY_ID"),
@@ -2374,6 +2436,9 @@ if (authorizerEnabled) {
 							secretEnv("CLIENT_SECRET"),
 							secretEnv("JWT_PRIVATE_KEY"),
 							secretEnv("JWT_PUBLIC_KEY"),
+							...(googleEnabled ? [secretEnv("GOOGLE_CLIENT_SECRET")] : []),
+							secretEnv("SMTP_USERNAME"),
+							secretEnv("SMTP_PASSWORD"),
 						],
 						ports: [{ containerPort: 8080 }],
 						readinessProbe: {

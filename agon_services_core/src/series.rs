@@ -116,6 +116,19 @@ pub fn occurrence_starts_at(
     Some(local_naive_to_utc(naive, timezone))
 }
 
+/// A series' anchor (`first`, its first occurrence's `starts_at`) moved to the
+/// wall-clock time of `time_of`, both read in `timezone`. The anchor's local
+/// date is kept, so the series recurs on the same days.
+pub fn with_time_of_day(
+    first: chrono::DateTime<chrono::Utc>,
+    time_of: chrono::DateTime<chrono::Utc>,
+    timezone: chrono_tz::Tz,
+) -> chrono::DateTime<chrono::Utc> {
+    let date = first.with_timezone(&timezone).date_naive();
+    let time = time_of.with_timezone(&timezone).time();
+    local_naive_to_utc(date.and_time(time), timezone)
+}
+
 /// Resolve a local wall-clock `naive` time in `timezone` to its UTC instant,
 /// handling the two ways a DST transition can make that ambiguous:
 /// - **Fall back** (clocks go back, e.g. 01:30 BST -> 00:30 GMT): `naive`
@@ -394,6 +407,25 @@ mod tests {
             "2027-03-15T23:00:00Z"
                 .parse::<chrono::DateTime<chrono::Utc>>()
                 .unwrap()
+        );
+    }
+
+    #[test]
+    fn with_time_of_day_keeps_the_anchor_date_and_takes_the_local_time() {
+        let london: chrono_tz::Tz = "Europe/London".parse().unwrap();
+        let utc = |s: &str| s.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        // Anchored at 19:00 BST; a later, GMT occurrence moved to 20:30.
+        let moved = with_time_of_day(
+            utc("2026-10-19T18:00:00Z"),
+            utc("2026-11-02T20:30:00Z"),
+            london,
+        );
+        assert_eq!(moved, utc("2026-10-19T19:30:00Z"));
+        // Later occurrences follow the new wall-clock time on both sides of
+        // the DST change.
+        assert_eq!(
+            occurrence_starts_at(moved, london, "weekly", Weekday::Mon, 3),
+            Some(utc("2026-11-09T20:30:00Z"))
         );
     }
 

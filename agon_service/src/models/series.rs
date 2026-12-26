@@ -131,8 +131,8 @@ pub(crate) struct CreateMatchSeriesInput {
     /// adding someone by hand to a generated occurrence is still checked
     /// there, by `ranked_added_players_reason`.
     ///
-    /// There is no series equivalent of `UpdateMatchInput.ranked`, because
-    /// there is no `PATCH /match-series` at all. A series created friendly
+    /// There is no series equivalent of `UpdateMatchInput.ranked`:
+    /// `PATCH /match-series/:id` doesn't take it. A series created friendly
     /// stays friendly; the occurrences it has already generated can each be
     /// switched individually, under the ordinary per-match ranked lock.
     pub(crate) ranked: Option<bool>,

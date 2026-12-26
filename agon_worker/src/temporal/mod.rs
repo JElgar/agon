@@ -26,6 +26,11 @@ pub fn fanout_workflow_id(match_id: &str) -> String {
     format!("fanout-{match_id}")
 }
 
+/// Deterministic workflow id for a tournament's feed fan-out.
+pub fn tournament_fanout_workflow_id(tournament_id: &str) -> String {
+    format!("fanout-tournament-{tournament_id}")
+}
+
 /// Deterministic workflow id for an invitation acceptance saga.
 pub fn accept_workflow_id(invitation_id: &str) -> String {
     format!("accept-{invitation_id}")

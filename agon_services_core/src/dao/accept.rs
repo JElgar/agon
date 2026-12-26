@@ -127,6 +127,7 @@ impl Dao {
 
                 let feed_item = self.feed_item(
                     accepting_user_id,
+                    super::feed::REF_MATCH,
                     match_id,
                     &starts_at,
                     now,

@@ -5,6 +5,7 @@
 //! passed as structs.
 
 use agon_services_core::dao::Dao;
+use agon_services_core::dao::feed::{REF_MATCH, REF_TOURNAMENT};
 use serde::{Deserialize, Serialize};
 use temporalio_macros::activities;
 use temporalio_sdk::activities::{ActivityContext, ActivityError};
@@ -37,6 +38,45 @@ pub struct FanoutAudience {
     pub starts_at: String,
     /// False if the match no longer exists (workflow should stop).
     pub match_exists: bool,
+    /// What the feed entries point at: `"match"`, or `"tournament"` for a
+    /// tournament's own fan-out and for a match folded into its tournament's
+    /// tile. Empty (from workflow history written before this existed) means
+    /// the match.
+    #[serde(default)]
+    pub ref_type: String,
+    /// The id the feed entries point at. Empty means the match's own id.
+    #[serde(default)]
+    pub ref_id: String,
+}
+
+impl FanoutAudience {
+    /// An audience for something that doesn't exist.
+    fn missing() -> Self {
+        Self {
+            viewers: Vec::new(),
+            starts_at: String::new(),
+            match_exists: false,
+            ref_type: String::new(),
+            ref_id: String::new(),
+        }
+    }
+}
+
+fn feed_viewers(
+    audience: std::collections::HashMap<String, agon_services_core::dao::audience::AudienceMember>,
+) -> Vec<FeedViewer> {
+    audience
+        .into_iter()
+        .map(|(viewer_id, member)| FeedViewer {
+            viewer_id,
+            known_player_ids: member.known_player_ids,
+            known_player_count: member.known_player_count,
+            viewer_side_id: member.viewer_side_id,
+            viewer_is_going: member.viewer_is_going,
+            viewer_invitation_pending: member.viewer_invitation_pending,
+            viewer_can_join_side_ids: member.viewer_can_join_side_ids,
+        })
+        .collect()
 }
 
 /// One chunk of feed writes: the viewers in this batch for a given match.
@@ -47,6 +87,12 @@ pub struct WriteFeedChunk {
     pub starts_at: String,
     /// Processing timestamp, stamped by the workflow (deterministic per run).
     pub now: String,
+    /// See `FanoutAudience::ref_type`. Empty means a match.
+    #[serde(default)]
+    pub ref_type: String,
+    /// See `FanoutAudience::ref_id`. Empty means `match_id`.
+    #[serde(default)]
+    pub ref_id: String,
 }
 
 /// One chunk of stale feed-row deletes: a reschedule's old `starts_at` plus
@@ -321,37 +367,67 @@ impl AgonActivities {
         _ctx: ActivityContext,
         match_id: String,
     ) -> Result<FanoutAudience, ActivityError> {
-        let starts_at = match self.dao.get_match(&match_id).await.map_err(activity_err)? {
-            Some(agg) => agg.match_.starts_at,
-            None => {
-                return Ok(FanoutAudience {
-                    viewers: Vec::new(),
-                    starts_at: String::new(),
-                    match_exists: false,
-                });
-            }
+        let Some(agg) = self.dao.get_match(&match_id).await.map_err(activity_err)? else {
+            return Ok(FanoutAudience::missing());
         };
         let audience = self
             .dao
             .resolve_fanout_audience(&match_id)
             .await
             .map_err(activity_err)?;
-        let viewers = audience
-            .into_iter()
-            .map(|(viewer_id, member)| FeedViewer {
-                viewer_id,
-                known_player_ids: member.known_player_ids,
-                known_player_count: member.known_player_count,
-                viewer_side_id: member.viewer_side_id,
-                viewer_is_going: member.viewer_is_going,
-                viewer_invitation_pending: member.viewer_invitation_pending,
-                viewer_can_join_side_ids: member.viewer_can_join_side_ids,
-            })
-            .collect();
+        let mut starts_at = agg.match_.starts_at.clone();
+        let mut ref_type = REF_MATCH.to_string();
+        let mut ref_id = match_id.clone();
+        // A match inside its tournament's tile is shown there, not as a tile of
+        // its own: point its viewers' entries at the tournament instead.
+        if let Some(tournament_id) = &agg.match_.tournament_id
+            && let Some(tournament) = self
+                .dao
+                .get_tournament(tournament_id)
+                .await
+                .map_err(activity_err)?
+            && tournament.folds_match_into_feed(&agg.match_.starts_at)
+        {
+            starts_at = tournament.feed_starts_at().to_string();
+            ref_type = REF_TOURNAMENT.to_string();
+            ref_id = tournament_id.clone();
+        }
         Ok(FanoutAudience {
-            viewers,
+            viewers: feed_viewers(audience),
             starts_at,
             match_exists: true,
+            ref_type,
+            ref_id,
+        })
+    }
+
+    /// Resolve a tournament's fan-out audience and its feed sort time.
+    /// Returns `match_exists = false` if the tournament is gone.
+    #[activity]
+    pub async fn resolve_tournament_fanout_audience(
+        self: std::sync::Arc<Self>,
+        _ctx: ActivityContext,
+        tournament_id: String,
+    ) -> Result<FanoutAudience, ActivityError> {
+        let Some(tournament) = self
+            .dao
+            .get_tournament(&tournament_id)
+            .await
+            .map_err(activity_err)?
+        else {
+            return Ok(FanoutAudience::missing());
+        };
+        let audience = self
+            .dao
+            .resolve_tournament_audience(&tournament_id)
+            .await
+            .map_err(activity_err)?;
+        Ok(FanoutAudience {
+            viewers: feed_viewers(audience),
+            starts_at: tournament.feed_starts_at().to_string(),
+            match_exists: true,
+            ref_type: REF_TOURNAMENT.to_string(),
+            ref_id: tournament_id,
         })
     }
 
@@ -379,7 +455,21 @@ impl AgonActivities {
             })
             .collect();
         self.dao
-            .write_feed_items(&viewers, &chunk.match_id, &chunk.starts_at, &chunk.now)
+            .write_feed_items(
+                &viewers,
+                if chunk.ref_type.is_empty() {
+                    REF_MATCH
+                } else {
+                    &chunk.ref_type
+                },
+                if chunk.ref_id.is_empty() {
+                    &chunk.match_id
+                } else {
+                    &chunk.ref_id
+                },
+                &chunk.starts_at,
+                &chunk.now,
+            )
             .await
             .map_err(activity_err)
     }

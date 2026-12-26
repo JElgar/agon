@@ -943,6 +943,32 @@ pub struct TournamentRecord {
 }
 
 impl TournamentRecord {
+    /// Sort-key time of the tournament's own feed entry: when its first
+    /// round is due to start.
+    pub fn feed_starts_at(&self) -> &str {
+        &self.first_round_starts_at
+    }
+
+    /// Whether one of this tournament's matches is shown inside the
+    /// tournament's own feed tile rather than getting a tile of its own:
+    /// every round of a rotating tournament, and any other match that starts
+    /// on the same (UTC) day as the first round. A match on a later day is
+    /// its own feed entry, carrying a tournament strip.
+    pub fn folds_match_into_feed(&self, match_starts_at: &str) -> bool {
+        if matches!(self.format, TournamentFormatRecord::Rotating) {
+            return true;
+        }
+        let day = |t: &str| {
+            chrono::DateTime::parse_from_rfc3339(t)
+                .map(|d| d.with_timezone(&chrono::Utc).date_naive())
+                .ok()
+        };
+        match (day(&self.first_round_starts_at), day(match_starts_at)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
     /// One squad's stored name/colour (see `squad_labels`), by its squad
     /// index — the one lookup every path that turns a squad into a match
     /// side goes through (`start_tournament` and a manually added
@@ -2300,6 +2326,29 @@ impl RatingContributionRecord {
 mod tests {
     use super::*;
     use aws_sdk_dynamodb::types::AttributeValue;
+
+    fn tournament_for_fold_tests(format: TournamentFormatRecord) -> TournamentRecord {
+        serde_json::from_value(serde_json::json!({
+            "id": "t", "created_by_user_id": "u", "name": "Cup", "match_type": "football",
+            "format": serde_json::to_value(format).unwrap(), "status": "in_progress",
+            "entry_audience": "teams", "min_teams": 2, "frequency": "weekly", "weekday": 6,
+            "first_round_starts_at": "2026-11-14T10:00:00+00:00", "seeding": "random",
+            "created_at": "2026-11-01T00:00:00+00:00"
+        }))
+        .unwrap()
+    }
+
+    /// A tournament's tile covers its first day; a later day's match gets its
+    /// own entry, and every round of a rotating tournament folds in.
+    #[test]
+    fn tournament_folds_first_day_matches_only() {
+        let knockout = tournament_for_fold_tests(TournamentFormatRecord::Knockout);
+        assert!(knockout.folds_match_into_feed("2026-11-14T16:30:00+00:00"));
+        assert!(!knockout.folds_match_into_feed("2026-11-15T14:00:00+00:00"));
+        assert!(!knockout.folds_match_into_feed("not a date"));
+        let rotating = tournament_for_fold_tests(TournamentFormatRecord::Rotating);
+        assert!(rotating.folds_match_into_feed("2026-12-30T14:00:00+00:00"));
+    }
 
     /// `occupies_slot` is the one rule for who takes a spot: in with no
     /// invitation, an accepted invitee, or a pending invitee whose invite

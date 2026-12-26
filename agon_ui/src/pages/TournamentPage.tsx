@@ -38,11 +38,9 @@ import { CARD, FormSection } from "@/components/agon/logmatch/parts";
 import {
   MAX_START_HOURS_IN_PAST,
   isTooFarInPast,
-  shortDate,
 } from "@/lib/datetime";
 import { shareLink, sideDisplayName } from "@/lib/members";
 import { cn } from "@/lib/utils";
-import { headlineBySide } from "@/lib/score";
 import {
   defaultSquadLabel,
   resolveSideColour,
@@ -55,8 +53,10 @@ import {
   type GoalContributionEntry,
 } from "@/lib/liveScore";
 import { sportLabel } from "@/lib/sports";
+import { TournamentMatchRow } from "@/components/agon/TournamentFixtures";
 import {
   groupMatchesByRound,
+  roundLabel,
   listAllTournamentEntries,
   listAllTournamentMatches,
   tournamentEntryAudienceLabel,
@@ -77,7 +77,6 @@ type TournamentMatchSummary = components["schemas"]["TournamentMatchSummary"];
 type TournamentStandingsRow = components["schemas"]["TournamentStandingsRow"];
 type CreateMatchInput = components["schemas"]["CreateMatchInput"];
 type Match = components["schemas"]["Match"];
-type Score = components["schemas"]["Score"];
 type Team = components["schemas"]["Team"];
 type TeamMember = components["schemas"]["TeamMember"];
 type TournamentTab = "players" | "rounds" | "teams" | "matches" | "table";
@@ -734,7 +733,7 @@ function FixturesList({
         <div key={round} className="flex flex-col gap-2">
           <h3 className="px-1 text-xs font-bold uppercase text-muted-foreground">
             {tournament.format === "knockout"
-              ? roundLabel(round, matches.length)
+              ? roundLabel(round, new Set(matches.map((m) => m.round)).size)
               : tournament.format === "rotating"
                 ? `Round ${round + 1}`
                 : `Matchday ${round + 1}`}
@@ -1074,131 +1073,6 @@ function AddTournamentMatchSection({
       )}
     </FormSection>
   );
-}
-
-function roundLabel(round: number, totalRounds: number): string {
-  const roundsFromEnd = totalRounds - round;
-  if (roundsFromEnd === 1) return "Final";
-  if (roundsFromEnd === 2) return "Semi-final";
-  if (roundsFromEnd === 3) return "Quarter-final";
-  return `Round ${round + 1}`;
-}
-
-/** One fixture as a card: its date, a status chip (full time, live, or the
- *  kick-off time while it's still to come), both sides with their score and
- *  the winner in bold. A finished football match also lists who scored. */
-function TournamentMatchRow({ match }: { match: TournamentMatchSummary }) {
-  const winnerId = match.confirmed_score?.winner_side_id;
-  const score = match.confirmed_score?.score;
-  const totals = score ? headlineBySide(score) : {};
-  const hasScore = match.status !== "scheduled" && score !== undefined;
-  const scorers = score ? scorersLine(score) : null;
-  const chip =
-    match.status === "completed"
-      ? "FT"
-      : match.status === "in_progress"
-        ? "Live"
-        : match.status === "cancelled"
-          ? "Cancelled"
-          : kickOffTime(match.starts_at);
-  const chipClass =
-    match.status === "in_progress"
-      ? "bg-red-100 text-red-700"
-      : match.status === "scheduled"
-        ? "bg-primary/10 text-primary"
-        : "bg-border text-ink-mid";
-
-  return (
-    <Link
-      to={`/matches/${match.id}`}
-      className="flex flex-col gap-1 rounded-[20px] border bg-card px-4 py-3"
-    >
-      <div className="flex items-center justify-between gap-2 pb-1">
-        <span className="text-xs font-semibold text-muted-foreground">
-          {shortDate(match.starts_at)}
-        </span>
-        <span
-          className={cn(
-            "inline-flex h-[22px] items-center rounded-full px-2.5 text-[11px] font-bold",
-            chipClass,
-          )}
-        >
-          {chip}
-        </span>
-      </div>
-      {match.sides.slice(0, 2).map((side) => {
-        const name = sideDisplayName(side) ?? "Side";
-        const decided = winnerId !== undefined;
-        const won = winnerId === side.id;
-        return (
-          <div key={side.id} className="flex min-h-9 items-center gap-2.5">
-            {side.team_id ? (
-              <Avatar
-                name={name}
-                imageUrl={side.team_logo?.image_url}
-                size="md"
-              />
-            ) : (
-              <span
-                className="m-2 size-3 shrink-0 rounded-full"
-                style={{ background: resolveSideColour(side) }}
-                aria-hidden
-              />
-            )}
-            <span
-              className={cn(
-                "flex-1 truncate text-[15px]",
-                won || !decided ? "font-bold" : "font-semibold text-muted-foreground",
-              )}
-            >
-              {name}
-            </span>
-            {hasScore && (
-              <span
-                className={cn(
-                  "min-w-6 text-right font-display text-xl font-extrabold",
-                  match.status === "in_progress" && "text-red-700",
-                  decided && !won && "text-muted-foreground",
-                )}
-              >
-                {totals[side.id] ?? 0}
-              </span>
-            )}
-          </div>
-        );
-      })}
-      {scorers && (
-        <p className="mt-1 border-t pt-2 text-xs text-muted-foreground">
-          {scorers}
-        </p>
-      )}
-    </Link>
-  );
-}
-
-/** "Jamie Turner 2, Ravi Patel": a finished football match's scorers, most
- *  goals first. Null for another sport or a score with no goal detail. */
-function scorersLine(score: Score): string | null {
-  if (score.type !== "Football" || !score.goals) return null;
-  const counts = new Map<string, number>();
-  for (const goal of score.goals) {
-    if (goal.own_goal || !goal.scorer_player_id) continue;
-    const name = score.players?.[goal.scorer_player_id]?.name;
-    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
-  }
-  if (counts.size === 0) return null;
-  return [...counts]
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, n]) => (n > 1 ? `${name} ${n}` : name))
-    .join(", ");
-}
-
-/** "7:30 PM": when a fixture that hasn't started kicks off. */
-function kickOffTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString(undefined, {
-    hour: "numeric",
-    minute: "2-digit",
-  });
 }
 
 /** A standings row's `entrant_id` is the `team_id` its match sides carry —

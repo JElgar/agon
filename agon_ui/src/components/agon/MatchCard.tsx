@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, Flame, MailOpen, MessageCircle, Share2 } from 'lucide-react'
+import { Check, ChevronRight, Flame, MailOpen, MessageCircle, Share2, Trophy } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { useToggleLike } from '@/hooks/useToggleLike'
@@ -203,6 +204,39 @@ function ShareMatchButton({ match }: { match: Match | FeedMatch | SearchMatch })
   )
 }
 
+/** "Riverside Cup · Round 2": the tournament a match belongs to, linking to
+ *  it, with the tournament's state underneath. */
+function TournamentStrip({
+  tournament,
+}: {
+  tournament: NonNullable<Match['tournament']>
+}) {
+  const stage =
+    tournament.format === 'league' ? `Matchday ${tournament.round + 1}` : `Round ${tournament.round + 1}`
+  const state =
+    tournament.status === 'completed'
+      ? 'Tournament complete'
+      : tournament.status === 'open'
+        ? 'Tournament not started'
+        : 'Tournament in progress'
+  return (
+    <Link
+      to={`/tournaments/${tournament.tournament_id}`}
+      onClick={(e) => e.stopPropagation()}
+      className="mx-3.5 mt-3.5 flex items-center gap-2 rounded-xl bg-primary/10 px-3 py-2.5 text-primary"
+    >
+      <Trophy className="size-4 shrink-0" aria-hidden />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-sm font-bold">
+          {tournament.tournament_name} · {stage}
+        </span>
+        <span className="text-xs font-semibold opacity-80">{state}</span>
+      </span>
+      <ChevronRight className="size-4 shrink-0" aria-hidden />
+    </Link>
+  )
+}
+
 /**
  * A match card for the feed: the two sides, the score, sport, confirmation
  * state, and social actions. Presentational — data comes from a `Match`
@@ -348,6 +382,7 @@ export function MatchCard({
       }
       {...props}
     >
+      {match.tournament && <TournamentStrip tournament={match.tournament} />}
       {isRedesignedSport ? (
         match.match_type === 'football' ? (
           <FootballFeedCardBody

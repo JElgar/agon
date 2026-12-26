@@ -97,6 +97,13 @@ uses Supabase. Import the users first (the script below).
 - Watch: not an Authorizer client. Paired devices keep using Agon's own device
   tokens (`AGON_DEVICE_JWKS`).
 
+### Moving users from Supabase
+
+`scripts/import_supabase_users_to_authorizer.py` copies Supabase users into
+Authorizer's users table with their Supabase id and password hash, so their
+token `sub` stays the same and no Agon data needs rewriting. See the script's
+header for the export query and how to run it.
+
 ### Dynamic client registration
 
 MCP clients such as Claude register themselves with `token_endpoint_auth_method`

@@ -398,17 +398,17 @@ mod tests {
 
     #[test]
     fn a_generic_sport_has_no_match_stats() {
-        assert!(MatchStatsRecord::fields("tennis").is_empty());
-        assert!(SideResultRecord::fields("tennis").is_empty());
+        assert!(MatchStatsRecord::fields("other").is_empty());
+        assert!(SideResultRecord::fields("other").is_empty());
         let sets = ScoreRecord::Sets {
             entries: [("a".to_string(), vec![6, 6])].into_iter().collect(),
         };
         assert_eq!(
-            MatchStatsRecord::for_side("tennis", &sets, "a", MatchStatsRecord::default()),
+            MatchStatsRecord::for_side("other", &sets, "a", MatchStatsRecord::default()),
             MatchStatsRecord::default()
         );
         assert_eq!(
-            SideResultRecord::for_side("tennis", &sets, "a"),
+            SideResultRecord::for_side("other", &sets, "a"),
             SideResultRecord::default()
         );
     }

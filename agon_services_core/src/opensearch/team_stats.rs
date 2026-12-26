@@ -847,7 +847,7 @@ mod tests {
 
     #[test]
     fn a_generic_sport_has_no_counters_to_read() {
-        let q = team_records_query("t1", "tennis", None, None, "2026-11-15T00:00:00Z");
+        let q = team_records_query("t1", "other", None, None, "2026-11-15T00:00:00Z");
         let ours = q["aggs"]["scoped"]["aggs"]["by_kind"]["aggs"]["sides"]["aggs"]["ours"]["aggs"]
             .as_object()
             .unwrap();

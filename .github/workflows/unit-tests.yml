@@ -1,0 +1,14 @@
+on:
+  workflow_call:
+
+jobs:
+  # Nothing here needs a database or a running service.
+  unit-tests:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: cargo test -p agon_core -p agon_services_core -p agon_service -p agon_worker --lib --bins

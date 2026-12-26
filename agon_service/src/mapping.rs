@@ -975,13 +975,20 @@ pub fn tournament_match_summary_from_record(rec: &MatchRecord) -> TournamentMatc
     let round_info = rec
         .tournament_round
         .unwrap_or(TournamentRoundInfo { round: 0, slot: 0 });
+    // A map has no read-back order; sort by `side_id` like every other
+    // match read so the sides don't swap between requests.
+    let mut side_records: Vec<&MatchSideRecord> = rec.sides.values().collect();
+    side_records.sort_by(|a, b| a.side_id.cmp(&b.side_id));
     TournamentMatchSummary {
         id: rec.id.clone(),
         round: round_info.round,
         slot: round_info.slot,
         starts_at: parse_ts(&rec.starts_at),
         status: match_status_from_str(&rec.status),
-        sides: rec.sides.values().map(match_side_from_record).collect(),
+        sides: side_records
+            .into_iter()
+            .map(match_side_from_record)
+            .collect(),
         confirmed_score: rec
             .confirmed_score
             .as_ref()

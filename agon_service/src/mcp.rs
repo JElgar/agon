@@ -234,10 +234,11 @@ fn origin(headers: &HeaderMap) -> String {
 
 fn protected_resource_metadata(req: &Request) -> Response {
     let origin = origin(req.headers());
+    let scopes = [Scope::MatchesRead, Scope::MatchesWrite].map(Scope::as_str);
     let body = json!({
         "resource": format!("{origin}/mcp"),
         "authorization_servers": oauth_issuer().into_iter().collect::<Vec<_>>(),
-        "scopes_supported": Scope::all().map(Scope::as_str).collect::<Vec<_>>(),
+        "scopes_supported": scopes,
         "bearer_methods_supported": ["header"],
     });
     PoemJson(body).into_response()

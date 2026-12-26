@@ -33,7 +33,7 @@ enum GetUserResponse {
 }
 
 #[derive(ApiResponse)]
-enum GetUserProfileResponse {
+pub(crate) enum GetUserProfileResponse {
     #[oai(status = 200)]
     User(Json<UserProfile>),
 
@@ -60,7 +60,7 @@ enum UpdateUserResponse {
 }
 
 #[derive(ApiResponse)]
-enum SearchUsersResponse {
+pub(crate) enum SearchUsersResponse {
     #[oai(status = 200)]
     Users(Json<Vec<UserProfile>>),
 
@@ -86,6 +86,61 @@ enum GetRatingHistoryResponse {
     /// `other` deliberately has none (see `rating::ladder_for`).
     #[oai(status = 400)]
     ValidationError(PlainText<String>),
+}
+
+/// A player's public profile, with whether `caller_uid` follows them.
+pub(crate) async fn get_user_profile(
+    dao: &dao::Dao,
+    caller_uid: &str,
+    user_id: String,
+) -> Result<GetUserProfileResponse> {
+    info!("Getting user {user_id}");
+    let record = match dao.get_user(&user_id).await.map_err(dao_internal)? {
+        Some(r) => r,
+        None => {
+            return Ok(GetUserProfileResponse::NotFound(PlainText(
+                "user not found".into(),
+            )));
+        }
+    };
+    let is_followed = if caller_uid == user_id {
+        false
+    } else {
+        dao.is_following_user(caller_uid, &user_id)
+            .await
+            .map_err(dao_internal)?
+    };
+    Ok(GetUserProfileResponse::User(Json(
+        user_profile_from_record(&record, is_followed),
+    )))
+}
+
+/// Players whose name matches `query`, with profiles as `viewer_uid` sees them.
+pub(crate) async fn search_users(
+    dao: &dao::Dao,
+    stats: &crate::team_stats::StatsStore,
+    viewer_uid: &str,
+    query: String,
+) -> Result<SearchUsersResponse> {
+    info!("Searching users with query: {}", query);
+
+    // Search the OpenSearch users index by name for matching ids, then
+    // hydrate full profiles from DynamoDB (the index stores only a few
+    // fields). This response is a plain list (no cursor), so we return one
+    // page at the default limit. Never matches on email.
+    let os = crate::team_stats::store(stats);
+    let (ids, _total) = agon_services_core::opensearch::search_users(
+        os,
+        Some(&query),
+        agon_services_core::opensearch::UserSearchFields::Name,
+        0,
+        page_limit(None),
+    )
+    .await
+    .map_err(opensearch_internal)?;
+
+    let profiles = hydrate_user_profiles(dao, &ids, Some(viewer_uid)).await?;
+    Ok(SearchUsersResponse::Users(Json(profiles)))
 }
 
 pub(super) struct UsersApi;
@@ -202,26 +257,8 @@ impl UsersApi {
         AuthSchema(jwt_data): AuthSchema,
         Path(user_id): Path<String>,
     ) -> Result<GetUserProfileResponse> {
-        info!("Getting user {user_id}");
-        let record = match dao.get_user(&user_id).await.map_err(dao_internal)? {
-            Some(r) => r,
-            None => {
-                return Ok(GetUserProfileResponse::NotFound(PlainText(
-                    "user not found".into(),
-                )));
-            }
-        };
         let caller_uid = require_uid(dao, &jwt_data).await?;
-        let is_followed = if caller_uid == user_id {
-            false
-        } else {
-            dao.is_following_user(&caller_uid, &user_id)
-                .await
-                .map_err(dao_internal)?
-        };
-        Ok(GetUserProfileResponse::User(Json(
-            user_profile_from_record(&record, is_followed),
-        )))
+        get_user_profile(dao, &caller_uid, user_id).await
     }
 
     /// A player's rating over time on one ladder, oldest first.
@@ -382,24 +419,6 @@ impl UsersApi {
         #[oai(name = "q")] Query(query): Query<String>,
     ) -> Result<SearchUsersResponse> {
         let uid = require_uid(dao, &jwt_data).await?;
-        info!("Searching users with query: {}", query);
-
-        // Search the OpenSearch users index by name for matching ids, then
-        // hydrate full profiles from DynamoDB (the index stores only a few
-        // fields). This response is a plain list (no cursor), so we return one
-        // page at the default limit. Never matches on email.
-        let os = crate::team_stats::store(stats);
-        let (ids, _total) = agon_services_core::opensearch::search_users(
-            os,
-            Some(&query),
-            agon_services_core::opensearch::UserSearchFields::Name,
-            0,
-            page_limit(None),
-        )
-        .await
-        .map_err(opensearch_internal)?;
-
-        let profiles = hydrate_user_profiles(dao, &ids, Some(&uid)).await?;
-        Ok(SearchUsersResponse::Users(Json(profiles)))
+        search_users(dao, stats, &uid, query).await
     }
 }

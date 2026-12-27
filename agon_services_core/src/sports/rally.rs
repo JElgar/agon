@@ -16,7 +16,7 @@ pub struct RallyScoreRecord {
     #[serde(default)]
     pub games: HashMap<String, Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_serve: Option<ServeRecord>,
+    pub server_side_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winner_side_id: Option<String>,
 }
@@ -24,16 +24,9 @@ pub struct RallyScoreRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RallyPointEventRecord {
     pub side_id: String,
-    pub serve: ServeRecord,
+    pub server_side_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player_id: Option<String>,
-}
-
-/// Stored form of `agon_core::rally::Serve`.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ServeRecord {
-    pub serving_side_id: String,
-    pub receiving_side_id: String,
 }
 
 /// Stored form of a rally sport's live event.

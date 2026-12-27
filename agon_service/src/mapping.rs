@@ -221,6 +221,7 @@ macro_rules! define_sport_dispatch {
             match_type: &str,
             records: &[LiveEventRecord],
             format: Option<&MatchFormatRecord>,
+            side_ids: &[String],
         ) -> Option<Score> {
             match match_type {
                 $(
@@ -242,7 +243,7 @@ macro_rules! define_sport_dispatch {
                             Some(MatchFormatRecord::$variant(f)) => Some(<S as Sport>::format_from_record(f)),
                             _ => None,
                         };
-                        Some(Score::$variant(<S as Sport>::from_events(&events, format.as_ref())))
+                        Some(Score::$variant(<S as Sport>::from_events(&events, format.as_ref(), side_ids)))
                     }
                 )+
                 _ => None,

@@ -29,9 +29,9 @@ impl Sport for Tennis {
     type Bests = TennisBests;
     type SideResult = TennisSideResult;
 
-    fn new_score() -> TennisScore {
+    fn new_score(side_ids: &[String]) -> TennisScore {
         TennisScore {
-            inner: <scoring::Tennis as CoreSport>::new_score(),
+            inner: <scoring::Tennis as CoreSport>::new_score(side_ids),
             players: HashMap::new(),
         }
     }
@@ -334,7 +334,7 @@ mod tests {
             (at, point("b", None, None)),
             (at, point("a", Some("p1"), Some(TennisPointKind::Winner))),
         ];
-        let score = Tennis::from_events(&events, None);
+        let score = Tennis::from_events(&events, None, &[]);
         let record = Tennis::score_to_record(&score);
         let back = Tennis::score_from_record(&record);
         assert_eq!(back.inner, score.inner);
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&record).unwrap()["kind"], "fault");
         assert_eq!(Tennis::live_event_from_record(&record), event);
 
-        let score = Tennis::from_events(&[(at, event)], None);
+        let score = Tennis::from_events(&[(at, event)], None, &[]);
         let back = Tennis::score_from_record(&Tennis::score_to_record(&score));
         assert!(back.second_serve);
         assert_eq!(back.server_side_id.as_deref(), Some("a"));
@@ -377,6 +377,7 @@ mod tests {
         let score = Tennis::from_events(
             &[(at, point("c1", Some("cp"), Some(TennisPointKind::Ace)))],
             None,
+            &[],
         );
         let sides = HashMap::from([("c1".to_string(), "s1".to_string())]);
         let players = HashMap::from([("cp".to_string(), "p1".to_string())]);

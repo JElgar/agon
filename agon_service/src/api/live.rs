@@ -186,7 +186,7 @@ async fn apply_live_events_incrementally(
 /// (removing the tip isn't a single incremental step the way appending
 /// is — see `apply_live_events_incrementally` for that fast path).
 /// Persists the result so subsequent reads and the next incremental
-/// append have a fresh checkpoint to build on. Returns `None` if `sport`
+/// append have a fresh checkpoint to build on. Returns `None` if the sport
 /// doesn't support live scoring.
 ///
 /// `live_seq` is the authoritative tip — the match's `live_seq` counter —
@@ -203,14 +203,13 @@ async fn apply_live_events_incrementally(
 /// `append_live_events`'s `live_seq = :expected` check).
 async fn derive_live_snapshot(
     dao: &dao::Dao,
-    match_id: &str,
-    sport: &str,
-    format: Option<&dao::records::MatchFormatRecord>,
+    agg: &dao::match_ops::MatchAggregate,
     live_seq: u32,
 ) -> Result<Option<LiveScoreSnapshot>> {
+    let match_id = agg.match_.id.as_str();
     let records = dao.list_live_events(match_id).await.map_err(dao_internal)?;
 
-    let Some(score) = derive_live_score(sport, &records, format) else {
+    let Some(score) = live_score_from_log(agg, &records) else {
         return Ok(None);
     };
 
@@ -220,6 +219,20 @@ async fn derive_live_snapshot(
         last_seq: live_seq,
         score,
     }))
+}
+
+/// The score the whole event log `records` adds up to.
+fn live_score_from_log(
+    agg: &dao::match_ops::MatchAggregate,
+    records: &[dao::records::LiveEventRecord],
+) -> Option<Score> {
+    let side_ids: Vec<_> = agg.sides.iter().map(|s| s.side_id.clone()).collect();
+    derive_live_score(
+        &agg.match_.match_type,
+        records,
+        agg.match_.format.as_ref(),
+        &side_ids,
+    )
 }
 
 /// Best-effort persisted-record write, shared by the incremental append
@@ -275,7 +288,7 @@ pub(crate) async fn get_match_score(
                     message: "match has no score".into(),
                 })));
             }
-            let Some(score) = derive_live_score(sport, &records, agg.match_.format.as_ref()) else {
+            let Some(score) = live_score_from_log(&agg, &records) else {
                 return Ok(GetMatchScoreResponse::NotFound(Json(ErrorMessage {
                     message: "match has no score".into(),
                 })));
@@ -492,16 +505,7 @@ impl LiveApi {
         .await?
         {
             Some(snapshot) => Some(snapshot),
-            None => {
-                derive_live_snapshot(
-                    dao,
-                    &match_id,
-                    &sport,
-                    agg.match_.format.as_ref(),
-                    new_last_seq,
-                )
-                .await?
-            }
+            None => derive_live_snapshot(dao, &agg, new_last_seq).await?,
         };
 
         match snapshot {
@@ -673,9 +677,7 @@ impl LiveApi {
 
         match derive_live_snapshot(
             dao,
-            &match_id,
-            &agg.match_.match_type,
-            agg.match_.format.as_ref(),
+            &agg,
             // The DAO's freshly-bumped counter, not `agg.match_.live_seq`
             // (fetched before the delete — now stale, since the delete
             // itself advances the counter).

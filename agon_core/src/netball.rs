@@ -302,7 +302,7 @@ impl Sport for Netball {
     type Format = NetballFormat;
     type LiveEvent = NetballLiveEvent;
 
-    fn new_score() -> NetballScore {
+    fn new_score(_side_ids: &[String]) -> NetballScore {
         NetballScore {
             score: HashMap::new(),
             goals: Some(Vec::new()),

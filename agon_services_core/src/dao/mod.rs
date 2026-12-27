@@ -107,8 +107,8 @@ pub(crate) fn is_transaction_conditional_failure(err: &SdkError<TransactWriteIte
 /// True if a plain (non-transactional) `UpdateItem` failed its
 /// `ConditionExpression`. Distinguishing that from a real error is what lets
 /// a guarded update mean "not found" (`attribute_exists(PK)`), "somebody else
-/// got there first" (an optimistic lock), or "this match didn't beat the
-/// record" (`update_best_figures`) rather than a 500.
+/// got there first" (an optimistic lock), or "this batch didn't set a new
+/// maximum" (`append_metric_batch`) rather than a 500.
 ///
 /// Lives here, beside [`is_transaction_conditional_failure`], because it is
 /// the same question asked of the other write API. It was previously a

@@ -9,11 +9,10 @@ use poem_openapi::Object;
 use agon_services_core::sports::tennis::{
     Tennis, TennisBestsRecord, TennisFaultEventRecord, TennisFormatRecord, TennisLiveEventRecord,
     TennisMatchStatsRecord, TennisPointEventRecord, TennisPointKindRecord, TennisScoreRecord,
-    TennisSideResultRecord, TennisStatsRecord,
+    TennisSideResultRecord,
 };
 
-use crate::mapping::{generic_stats_from_record, parse_ts_opt};
-use crate::models::GenericPlayerStats;
+use crate::mapping::parse_ts_opt;
 use crate::sports::Sport;
 use agon_core::sport::Sport as CoreSport;
 use agon_core::tennis as scoring;
@@ -26,14 +25,13 @@ impl Sport for Tennis {
     type Score = TennisScore;
     type Format = TennisFormat;
     type LiveEvent = TennisLiveEvent;
-    type PlayerStats = TennisPlayerStats;
     type MatchStats = TennisMatchStats;
     type Bests = TennisBests;
     type SideResult = TennisSideResult;
 
-    fn new_score() -> TennisScore {
+    fn new_score(side_ids: &[String]) -> TennisScore {
         TennisScore {
-            inner: <scoring::Tennis as CoreSport>::new_score(),
+            inner: <scoring::Tennis as CoreSport>::new_score(side_ids),
             players: HashMap::new(),
         }
     }
@@ -197,16 +195,6 @@ impl Sport for Tennis {
         }
     }
 
-    fn stats_from_record(rec: &TennisStatsRecord) -> TennisPlayerStats {
-        TennisPlayerStats {
-            common: generic_stats_from_record(&rec.common),
-            aces: rec.aces as i32,
-            double_faults: rec.double_faults as i32,
-            winners: rec.winners as i32,
-            unforced_errors: rec.unforced_errors as i32,
-        }
-    }
-
     fn bests_from_record(_: &TennisBestsRecord) -> TennisBests {
         TennisBests {}
     }
@@ -254,19 +242,6 @@ impl std::ops::DerefMut for TennisScore {
     fn deref_mut(&mut self) -> &mut scoring::TennisScore {
         &mut self.inner
     }
-}
-
-/// Lifetime tennis stats: the common counters plus the shots a scorer
-/// attributed to the player. A hand-entered result has no point log, so it
-/// counts towards matches played/won/drawn/lost but adds no shot counters.
-#[derive(Object)]
-pub struct TennisPlayerStats {
-    #[oai(flatten)]
-    pub common: GenericPlayerStats,
-    pub aces: i32,
-    pub double_faults: i32,
-    pub winners: i32,
-    pub unforced_errors: i32,
 }
 
 /// Tennis keeps no personal bests.
@@ -353,7 +328,7 @@ mod tests {
             (at, point("b", None, None)),
             (at, point("a", Some("p1"), Some(TennisPointKind::Winner))),
         ];
-        let score = Tennis::from_events(&events, None);
+        let score = Tennis::from_events(&events, None, &[]);
         let record = Tennis::score_to_record(&score);
         let back = Tennis::score_from_record(&record);
         assert_eq!(back.inner, score.inner);
@@ -372,7 +347,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&record).unwrap()["kind"], "fault");
         assert_eq!(Tennis::live_event_from_record(&record), event);
 
-        let score = Tennis::from_events(&[(at, event)], None);
+        let score = Tennis::from_events(&[(at, event)], None, &[]);
         let back = Tennis::score_from_record(&Tennis::score_to_record(&score));
         assert!(back.second_serve);
         assert_eq!(back.server_side_id.as_deref(), Some("a"));
@@ -394,7 +369,7 @@ mod tests {
     #[test]
     fn resolve_ids_maps_sides_and_players_and_rejects_unknowns() {
         let at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
-        let score = Tennis::from_events(&[(at, point("c1", Some("cp"), None))], None);
+        let score = Tennis::from_events(&[(at, point("c1", Some("cp"), None))], None, &[]);
         let sides = HashMap::from([("c1".to_string(), "s1".to_string())]);
         let players = HashMap::from([("cp".to_string(), "p1".to_string())]);
         let resolved = Tennis::resolve_ids(&score, &sides, &players).unwrap();

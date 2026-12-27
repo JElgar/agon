@@ -27,6 +27,8 @@ export function initPosthog(): void {
     api_host: env.VITE_POSTHOG_HOST,
     persistence: 'memory',
     person_profiles: 'identified_only',
+    // Uncaught errors and unhandled rejections, so a failure on open is visible.
+    capture_exceptions: true,
   })
 
   // One PostHog project is shared across staging/prod — tag every event

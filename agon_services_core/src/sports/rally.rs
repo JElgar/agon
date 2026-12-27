@@ -19,6 +19,8 @@ pub struct RallyScoreRecord {
     #[serde(default)]
     pub points: Vec<RallyPointEventRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening_serve: Option<OpeningServeRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_side_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winner_side_id: Option<String>,
@@ -34,7 +36,14 @@ pub struct RallyPointEventRecord {
     pub occurred_at: Option<String>,
 }
 
-/// Stored form of a rally sport's live event.
+/// Stored form of `agon_core::rally::OpeningServe`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OpeningServeRecord {
+    pub serving_side_id: String,
+    pub receiving_side_id: String,
+}
+
+/// Stored live event of a rally sport that records only its points.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RallyLiveEventRecord {
@@ -98,15 +107,15 @@ pub struct RallyBestsRecord {}
 crate::personal_bests!(crate::dao::records::GenericSportStatsRecord {});
 
 /// Implements `SportRecord` for a rally sport's marker type:
-/// `rally_sport_record!(Squash, "Squash", SquashFormatRecord);`
+/// `rally_sport_record!(Squash, "Squash", SquashFormatRecord, RallyLiveEventRecord);`
 macro_rules! rally_sport_record {
-    ($sport:ident, $label:literal, $format:ty) => {
+    ($sport:ident, $label:literal, $format:ty, $event:ty) => {
         impl $crate::sports::SportRecord for $sport {
             const LABEL: &'static str = $label;
 
             type ScoreRecord = $crate::sports::rally::RallyScoreRecord;
             type FormatRecord = $format;
-            type LiveEventRecord = $crate::sports::rally::RallyLiveEventRecord;
+            type LiveEventRecord = $event;
             type StatsRecord = $crate::dao::records::GenericSportStatsRecord;
             type MatchStatsRecord = $crate::sports::rally::RallyMatchStatsRecord;
             type BestsRecord = $crate::sports::rally::RallyBestsRecord;

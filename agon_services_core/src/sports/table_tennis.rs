@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::rally::rally_sport_record;
+use super::rally::{OpeningServeRecord, RallyPointEventRecord, rally_sport_record};
 
 /// Stored form of `agon_core::table_tennis::TableTennisFormat`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -12,7 +12,20 @@ pub struct TableTennisFormatRecord {
     pub points_per_game: u32,
 }
 
+/// Stored form of `agon_core::table_tennis::TableTennisLiveEvent`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TableTennisLiveEventRecord {
+    Point(RallyPointEventRecord),
+    OpeningServe(OpeningServeRecord),
+}
+
 /// Table Tennis: the marker type its sport traits are implemented for.
 pub struct TableTennis;
 
-rally_sport_record!(TableTennis, "Table Tennis", TableTennisFormatRecord);
+rally_sport_record!(
+    TableTennis,
+    "Table Tennis",
+    TableTennisFormatRecord,
+    TableTennisLiveEventRecord
+);

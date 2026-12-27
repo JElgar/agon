@@ -22,8 +22,9 @@ type FootballLiveEvent = components['schemas']['FootballLiveEvent']
 type CricketLiveEvent = components['schemas']['CricketLiveEvent']
 type NetballLiveEvent = components['schemas']['NetballLiveEvent']
 type TennisLiveEvent = components['schemas']['TennisLiveEvent']
-/** Badminton, squash and table tennis record the same point event. */
-type RallyLiveEvent = components['schemas']['BadmintonLiveEvent']
+/** Badminton, squash and table tennis record the same point event. Only table
+ *  tennis takes an opening serve. */
+type RallyLiveEvent = components['schemas']['TableTennisLiveEvent']
 
 /**
  * A match's raw live-scoring event log, in append order. Unlike the derived

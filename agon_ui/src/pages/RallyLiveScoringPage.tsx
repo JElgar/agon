@@ -32,10 +32,9 @@ export function RallyLiveScoringPage({ match, sport }: { match: Match; sport: Ra
   const game = score ? finishedGames(score) : 0
   const gameStarted = sides.some(({ id }) => rallyRow(score, id).points > 0)
   const [picked, setPicked] = useState<{ game: number; index: number } | null>(null)
-  const nextIndex = score?.next_serve ? sides.findIndex(({ id }) => id === score.next_serve?.serving_side_id) : -1
+  const nextIndex = score?.server_side_id ? sides.findIndex(({ id }) => id === score.server_side_id) : -1
   const serverIndex = !gameStarted && picked?.game === game ? picked.index : nextIndex
   const server = sides[serverIndex]?.id
-  const receiver = sides[1 - serverIndex]?.id
 
   const row = (index: number): RacketScoreRow => {
     const { games, points } = rallyRow(score, sides[index].id)
@@ -56,14 +55,9 @@ export function RallyLiveScoringPage({ match, sport }: { match: Match; sport: Ra
       openEnded={!format.games_to_win}
       note={format.games_to_win ? undefined : `Games won: ${wonA}–${wonB}`}
       append={append}
-      canScore={!scoreQuery.isPending && !!server && !!receiver}
+      canScore={!scoreQuery.isPending && !!server}
       onPoint={(sideId) => {
-        if (!server || !receiver) return
-        append.mutate({
-          kind: 'Point',
-          side_id: sideId,
-          serve: { serving_side_id: server, receiving_side_id: receiver },
-        })
+        if (server) append.mutate({ kind: 'Point', side_id: sideId, server_side_id: server })
       }}
       beforePoints={
         !gameStarted &&

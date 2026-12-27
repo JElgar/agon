@@ -5,19 +5,16 @@
 
 use std::collections::HashMap;
 
+use agon_core::rally::games_won;
 use serde::{Deserialize, Serialize};
 
 /// Stored form of `agon_core::rally::RallyScore`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct RallyScoreRecord {
-    /// Points per game per side, including the game in progress.
+    /// Points per game per side, including the game in progress (see
+    /// `agon_core::rally::RallyScore`).
     #[serde(default)]
     pub games: HashMap<String, Vec<u32>>,
-    #[serde(default)]
-    pub games_won: HashMap<String, u32>,
-    /// Every point recorded, in order.
-    #[serde(default)]
-    pub points: Vec<RallyPointEventRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opening_serve: Option<OpeningServeRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,7 +64,7 @@ impl RallySideResultRecord {
     /// `side_id`'s scoreline in `score`.
     pub fn from_score(score: &RallyScoreRecord, side_id: &str) -> Self {
         let mut out = Self::default();
-        for (id, games) in &score.games_won {
+        for (id, games) in &games_won(&score.games, score.winner_side_id.is_some()) {
             if id == side_id {
                 out.games_for += u64::from(*games);
             } else {
@@ -159,12 +156,11 @@ mod tests {
     #[test]
     fn side_result_sums_games_and_points() {
         let score = RallyScoreRecord {
-            games: HashMap::from([("a".into(), vec![11, 7]), ("b".into(), vec![4, 11])]),
-            games_won: HashMap::from([("a".into(), 1), ("b".into(), 1)]),
+            games: HashMap::from([("a".into(), vec![11, 7, 3]), ("b".into(), vec![4, 11, 2])]),
             ..Default::default()
         };
         let r = RallySideResultRecord::from_score(&score, "a");
         assert_eq!((r.games_for, r.games_against), (1, 1));
-        assert_eq!((r.points_for, r.points_against), (18, 15));
+        assert_eq!((r.points_for, r.points_against), (21, 17));
     }
 }

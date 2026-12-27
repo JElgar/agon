@@ -15,9 +15,11 @@ pub trait RallySport: Sport<Score = RallyScore> {
     /// The targets `format` sets.
     fn rules(format: &Self::Format) -> RallyRules;
 
-    /// The side serving the next rally, given the score so far. `None` when
-    /// the score doesn't say. Not asked once the match is decided.
-    fn next_server(score: &RallyScore, format: &Self::Format) -> Option<String>;
+    /// The side serving next after `rally_winner` won a rally, with that
+    /// point already in `score`. `None` when the score doesn't say. Not asked
+    /// once the match is decided.
+    fn next_server(score: &RallyScore, rally_winner: &str, format: &Self::Format)
+    -> Option<String>;
 }
 
 /// The points and games a side needs.
@@ -70,7 +72,9 @@ pub struct OpeningServe {
 /// A rally-scored match's score, derived from its events.
 ///
 /// Every side's `games` list is index-aligned: the same index is the same
-/// game, the last one being the game in progress until it is won.
+/// game. The last one is the game in progress, at nil-nil as soon as the one
+/// before is won, until a side has won the match. So every game but the last
+/// is finished, and all of them once there is a winner.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
 #[cfg_attr(feature = "openapi", oai(rename = "RallyScoreFields"))]
@@ -79,10 +83,6 @@ pub struct OpeningServe {
 pub struct RallyScore {
     /// Points per game, per side.
     pub games: HashMap<String, Vec<u32>>,
-    /// Games won so far, per side.
-    pub games_won: HashMap<String, u32>,
-    /// Every point recorded, in order.
-    pub points: Vec<RallyPointEvent>,
     /// Who served the first rally, when the scorer has recorded it.
     #[cfg_attr(feature = "wasm", tsify(optional))]
     pub opening_serve: Option<OpeningServe>,
@@ -98,7 +98,12 @@ pub struct RallyScore {
 impl RallyScore {
     /// Games finished so far, which is also the index of the game in progress.
     pub fn games_finished(&self) -> usize {
-        self.games_won.values().sum::<u32>() as usize
+        games_finished(&self.games, self.winner_side_id.is_some())
+    }
+
+    /// Games won so far, per side. A game nobody has won yet doesn't count.
+    pub fn games_won(&self) -> HashMap<String, u32> {
+        games_won(&self.games, self.winner_side_id.is_some())
     }
 
     /// `side_id`'s points in the game in progress.
@@ -109,11 +114,28 @@ impl RallyScore {
             .copied()
             .unwrap_or(0)
     }
+}
 
-    /// The side that won the last rally.
-    pub fn last_rally_winner(&self) -> Option<&str> {
-        self.points.last().map(|point| point.side_id.as_str())
+fn games_finished(games: &HashMap<String, Vec<u32>>, decided: bool) -> usize {
+    let played = games.values().map(Vec::len).max().unwrap_or(0);
+    if decided {
+        played
+    } else {
+        played.saturating_sub(1)
     }
+}
+
+/// Games won per side, from a score's `games` and whether the match has been
+/// won. See [`RallyScore::games_won`].
+pub fn games_won(games: &HashMap<String, Vec<u32>>, decided: bool) -> HashMap<String, u32> {
+    let mut won: HashMap<String, u32> = games.keys().map(|id| (id.clone(), 0)).collect();
+    for game in 0..games_finished(games, decided) {
+        let points = |side: &Vec<u32>| side.get(game).copied().unwrap_or(0);
+        if let Some((side, _)) = games.iter().max_by_key(|(_, side)| points(side)) {
+            *won.entry(side.clone()).or_default() += 1;
+        }
+    }
+    won
 }
 
 /// Folds one point into `score`. Points after the match is decided are
@@ -128,11 +150,8 @@ pub fn apply_point<S: RallySport>(
     }
     let rules = S::rules(format);
     let side = point.side_id.as_str();
-    score.points.push(point.clone());
     score.games.entry(side.to_string()).or_default();
 
-    // The game in progress follows the games already won, so the next game
-    // starts with its first point.
     let game = score.games_finished();
     for points in score.games.values_mut() {
         points.resize(game + 1, 0);
@@ -149,32 +168,20 @@ pub fn apply_point<S: RallySport>(
     }
 
     if rules.game_won(mine, theirs) {
-        let games_won = score.games_won.entry(side.to_string()).or_insert(0);
-        *games_won += 1;
-        if rules
-            .games_to_win
-            .is_some_and(|target| *games_won >= target)
-        {
+        for points in score.games.values_mut() {
+            points.push(0);
+        }
+        let games_won = score.games_won()[side];
+        if rules.games_to_win.is_some_and(|target| games_won >= target) {
+            for points in score.games.values_mut() {
+                points.pop();
+            }
             score.winner_side_id = Some(side.to_string());
             score.server_side_id = None;
             return;
         }
     }
-    score.server_side_id = S::next_server(score, format);
-}
-
-/// Records who served first, which can be filled in after play has started.
-/// Ignored once the match is decided.
-pub fn apply_opening_serve<S: RallySport>(
-    score: &mut RallyScore,
-    serve: &OpeningServe,
-    format: &S::Format,
-) {
-    if score.winner_side_id.is_some() {
-        return;
-    }
-    score.opening_serve = Some(serve.clone());
-    score.server_side_id = S::next_server(score, format);
+    score.server_side_id = S::next_server(score, side, format);
 }
 
 /// The side that has won the match, or the one ahead on games when it ended
@@ -182,8 +189,9 @@ pub fn apply_opening_serve<S: RallySport>(
 /// nobody has won doesn't count.
 pub fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {
     score.winner_side_id.clone().or_else(|| {
+        let games_won = score.games_won();
         crate::sport::two_side_winner(side_ids, |id| {
-            i64::from(score.games_won.get(id).copied().unwrap_or(0))
+            i64::from(games_won.get(id).copied().unwrap_or(0))
         })
     })
 }
@@ -231,8 +239,8 @@ mod tests {
             *format
         }
 
-        fn next_server(score: &RallyScore, _: &RallyRules) -> Option<String> {
-            score.last_rally_winner().map(Into::into)
+        fn next_server(_: &RallyScore, rally_winner: &str, _: &RallyRules) -> Option<String> {
+            Some(rally_winner.into())
         }
     }
 
@@ -254,10 +262,10 @@ mod tests {
     #[test]
     fn a_game_needs_two_clear() {
         let s = play(RULES, &[("a", 10), ("b", 10), ("a", 1)]);
-        assert!(s.games_won.is_empty());
+        assert_eq!(s.games_finished(), 0);
         let s = play(RULES, &[("a", 10), ("b", 10), ("a", 2)]);
-        assert_eq!((&s.games["a"], &s.games["b"]), (&vec![12], &vec![10]));
-        assert_eq!(s.games_won["a"], 1);
+        assert_eq!((&s.games["a"], &s.games["b"]), (&vec![12, 0], &vec![10, 0]));
+        assert_eq!(s.games_won()["a"], 1);
     }
 
     #[test]
@@ -269,15 +277,15 @@ mod tests {
         let level = [("a", 10), ("b", 11), ("a", 2), ("b", 1)];
         let s = play(rules, &level);
         assert_eq!((s.games["a"][0], s.games["b"][0]), (12, 12));
-        assert!(s.games_won.is_empty());
+        assert_eq!(s.games_finished(), 0);
         let s = play(rules, &[&level[..], &[("b", 1)]].concat());
-        assert_eq!(s.games_won["b"], 1);
+        assert_eq!(s.games_won()["b"], 1);
     }
 
     #[test]
-    fn the_next_game_starts_with_its_first_point() {
+    fn winning_a_game_opens_the_next() {
         let s = play(RULES, &[("a", 11)]);
-        assert_eq!(s.games["a"], vec![11]);
+        assert_eq!(s.games["a"], vec![11, 0]);
         let s = play(RULES, &[("a", 11), ("b", 1)]);
         assert_eq!((&s.games["a"], &s.games["b"]), (&vec![11, 0], &vec![0, 1]));
     }
@@ -288,7 +296,7 @@ mod tests {
         let s = play(RULES, &[("a", 11), ("b", 11), ("a", 11), ("b", 3)]);
         assert_eq!(s.winner_side_id.as_deref(), Some("a"));
         assert_eq!(s.games["b"], vec![0, 11, 0]);
-        assert_eq!(s.points.len(), 33);
+        assert_eq!(s.games_won(), [("a".into(), 2), ("b".into(), 1)].into());
         assert_eq!(winner(&s, &sides).as_deref(), Some("a"));
     }
 
@@ -309,10 +317,11 @@ mod tests {
             ..RULES
         };
         let s = play(rules, &[("a", 44), ("b", 5)]);
-        assert_eq!((s.games_won["a"], &s.winner_side_id), (4, &None));
+        assert_eq!((s.games_won()["a"], &s.winner_side_id), (4, &None));
         assert_eq!(s.server_side_id.as_deref(), Some("b"));
         assert_eq!(winner(&s, &sides).as_deref(), Some("a"));
         let level = play(rules, &[("a", 11), ("b", 11), ("a", 9)]);
+        assert_eq!(level.games_won(), [("a".into(), 1), ("b".into(), 1)].into());
         assert_eq!(winner(&level, &sides), None);
     }
 

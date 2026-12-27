@@ -10,9 +10,8 @@ type FootballLiveEvent = components['schemas']['FootballLiveEvent']
 type CricketLiveEvent = components['schemas']['CricketLiveEvent']
 type NetballLiveEvent = components['schemas']['NetballLiveEvent']
 type TennisLiveEvent = components['schemas']['TennisLiveEvent']
-/** Badminton, squash and table tennis record the same point event. Only table
- *  tennis takes an opening serve. */
-type RallyLiveEvent = components['schemas']['TableTennisLiveEvent']
+/** Badminton, squash and table tennis record the same events. */
+type RallyLiveEvent = components['schemas']['BadmintonLiveEvent']
 
 /** Drains every page of a match's raw live event log, oldest first. */
 async function drainLiveEvents(matchId: string): Promise<LiveEvent[]> {

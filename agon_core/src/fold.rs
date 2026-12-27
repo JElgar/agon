@@ -117,8 +117,7 @@ pub enum FoldOutput {
     },
 }
 
-/// Folds `input`'s events into a score. `side_ids` are the match's own sides,
-/// used to decide the winner.
+/// Folds `input`'s events into a score. `side_ids` are the match's own sides.
 pub fn fold(input: FoldInput, side_ids: &[String]) -> FoldOutput {
     match input {
         FoldInput::Football { events, format } => {
@@ -161,7 +160,7 @@ fn fold_sport<S: Sport>(
         .into_iter()
         .map(|t| (t.occurred_at, t.event))
         .collect();
-    let score = S::from_events(&events, format.as_ref());
+    let score = S::from_events(&events, format.as_ref(), side_ids);
     let winner = S::winner(&score, side_ids);
     (score, winner)
 }
@@ -257,8 +256,7 @@ mod tests {
     fn folds_rally_sports_with_their_own_defaults() {
         for (sport, points) in [("badminton", 21), ("squash", 11), ("table_tennis", 11)] {
             let play = |n: usize| {
-                let point = r#"{"occurred_at":"2023-11-14T22:13:20Z","event":{"kind":"Point","side_id":"a",
-                    "serve":{"serving_side_id":"a","receiving_side_id":"b"}}}"#;
+                let point = r#"{"occurred_at":"2023-11-14T22:13:20Z","event":{"kind":"Point","side_id":"a","server_side_id":"a"}}"#;
                 let events = vec![point; n].join(",");
                 let input: FoldInput =
                     serde_json::from_str(&format!(r#"{{"sport":"{sport}","events":[{events}]}}"#))
@@ -273,7 +271,7 @@ mod tests {
             assert_eq!(play(points - 1).games_finished(), 0, "{sport}");
             let won = play(points);
             assert_eq!(won.games_won()["a"], 1, "{sport}");
-            assert!(won.next_serve.is_some(), "{sport}");
+            assert!(won.server_side_id.is_some(), "{sport}");
         }
     }
 
@@ -283,10 +281,7 @@ mod tests {
             occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
             event: badminton::BadmintonLiveEvent::Point(crate::rally::RallyPointEvent {
                 side_id: side.into(),
-                serve: crate::rally::Serve {
-                    serving_side_id: "a".into(),
-                    receiving_side_id: "b".into(),
-                },
+                server_side_id: "a".into(),
                 player_id: None,
             }),
         };

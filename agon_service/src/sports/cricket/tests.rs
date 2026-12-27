@@ -37,7 +37,7 @@ fn score(events: &[CricketLiveEvent]) -> CricketScore {
         .enumerate()
         .map(|(i, e)| (ts(i as i64), e.clone()))
         .collect();
-    Cricket::from_events(&timed, None)
+    Cricket::from_events(&timed, None, &[])
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn deliveries_are_stamped_with_occurred_at_from_the_envelope() {
         ),
     ];
 
-    let d = Cricket::from_events(&events, None);
+    let d = Cricket::from_events(&events, None, &[]);
 
     assert_eq!(
         d.recent_deliveries.as_ref().unwrap()[0].occurred_at,
@@ -399,11 +399,11 @@ fn incremental_and_full_fold_agree() {
         .map(|(i, e)| (ts(i as i64), e))
         .collect();
 
-    let full = Cricket::from_events(&events, None);
+    let full = Cricket::from_events(&events, None, &[]);
 
     // Apply the same events one at a time, incrementally, and check the
     // final state matches the full fold exactly.
-    let mut incremental = Cricket::new_score();
+    let mut incremental = Cricket::new_score(&[]);
     for (occurred_at, event) in &events {
         Cricket::apply_event(&mut incremental, *occurred_at, event, None);
     }

@@ -220,7 +220,7 @@ impl Sport for Tennis {
     type Format = TennisFormat;
     type LiveEvent = TennisLiveEvent;
 
-    fn new_score() -> TennisScore {
+    fn new_score(_side_ids: &[String]) -> TennisScore {
         TennisScore::new()
     }
 
@@ -383,11 +383,11 @@ mod tests {
     #[test]
     fn a_fault_puts_the_next_serve_on_second_and_a_point_clears_it() {
         let f = TennisFormat::default();
-        let s = Tennis::from_events(&[(at(), fault("a"))], Some(&f));
+        let s = Tennis::from_events(&[(at(), fault("a"))], Some(&f), &[]);
         assert!(s.second_serve);
         assert_eq!(s.server_side_id.as_deref(), Some("a"));
         assert!(s.points.is_empty());
-        let s = Tennis::from_events(&[(at(), fault("a")), (at(), point("a"))], Some(&f));
+        let s = Tennis::from_events(&[(at(), fault("a")), (at(), point("a"))], Some(&f), &[]);
         assert!(!s.second_serve);
         assert_eq!(s.server_side_id, None);
         assert_eq!(s.game_points["a"], 1);
@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn a_second_fault_is_ignored() {
         let f = TennisFormat::default();
-        let s = Tennis::from_events(&[(at(), fault("a")), (at(), fault("b"))], Some(&f));
+        let s = Tennis::from_events(&[(at(), fault("a")), (at(), fault("b"))], Some(&f), &[]);
         assert_eq!(s.server_side_id.as_deref(), Some("a"));
     }
 
@@ -409,14 +409,14 @@ mod tests {
         };
         let mut ev: Vec<_> = rep("a", 8).iter().map(|s| (at(), point(s))).collect();
         ev.push((at(), fault("b")));
-        let s = Tennis::from_events(&ev, Some(&f));
+        let s = Tennis::from_events(&ev, Some(&f), &[]);
         assert!(s.winner_side_id.is_some());
         assert!(!s.second_serve);
     }
 
     fn play(format: &TennisFormat, points: &[&str]) -> TennisScore {
         let events: Vec<_> = points.iter().map(|s| (at(), point(s))).collect();
-        Tennis::from_events(&events, Some(format))
+        Tennis::from_events(&events, Some(format), &[])
     }
 
     fn rep(side: &'static str, n: usize) -> Vec<&'static str> {
@@ -600,8 +600,8 @@ mod tests {
         let f = TennisFormat::default();
         let pts = ["a", "b", "a", "a", "b", "b", "a", "b", "a", "a"];
         let events: Vec<_> = pts.iter().map(|s| (at(), point(s))).collect();
-        let full = Tennis::from_events(&events, Some(&f));
-        let mut inc = Tennis::new_score();
+        let full = Tennis::from_events(&events, Some(&f), &[]);
+        let mut inc = Tennis::new_score(&[]);
         for (t, e) in &events {
             Tennis::apply_event(&mut inc, *t, e, Some(&f));
         }

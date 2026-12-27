@@ -35,9 +35,9 @@ impl Sport for Cricket {
     type Bests = CricketBests;
     type SideResult = CricketSideResult;
 
-    fn new_score() -> CricketScore {
+    fn new_score(side_ids: &[String]) -> CricketScore {
         CricketScore {
-            inner: <scoring::Cricket as CoreSport>::new_score(),
+            inner: <scoring::Cricket as CoreSport>::new_score(side_ids),
             players: HashMap::new(),
         }
     }

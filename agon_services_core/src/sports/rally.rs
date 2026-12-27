@@ -16,9 +16,7 @@ pub struct RallyScoreRecord {
     #[serde(default)]
     pub games: HashMap<String, Vec<u32>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opening_serve: Option<ServeRecord>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub server_side_id: Option<String>,
+    pub next_serve: Option<ServeRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winner_side_id: Option<String>,
 }
@@ -26,6 +24,7 @@ pub struct RallyScoreRecord {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RallyPointEventRecord {
     pub side_id: String,
+    pub serve: ServeRecord,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player_id: Option<String>,
 }
@@ -42,7 +41,6 @@ pub struct ServeRecord {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RallyLiveEventRecord {
     Point(RallyPointEventRecord),
-    Serve(ServeRecord),
 }
 
 /// One side's scoreline (see `SportRecord::SideResultRecord`).

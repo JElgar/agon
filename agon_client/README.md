@@ -3,7 +3,7 @@
 Install `protoc`. Run `make generate-api-spec` at the repository root before
 the first Cargo build and after API changes. This compiles the service and exports its
 OpenAPI document to the ignored `schema.json` without starting a server.
-Cargo generates the Rust client in its build directory.
+The native client uses `progenitor::generate_api!` directly on this document.
 
 [Client](src/lib.rs) owns pagination, undo selection and conflict recovery.
 The [native adapter](src/client.rs) uses Progenitor and typed models.
@@ -38,8 +38,7 @@ a 30-second timeout and reject redirects. Keep external uploads separate.
    unwraps the body and converts failures to `agon_client::Error`.
    Pass path parameters in URL order, query parameters in alphabetical
    order and the borrowed body last. Request and response types are in
-   `agon_client::models`. Use `client.pair_device(&input).await?` for pairing
-   so the caller sees both `Pairing::Pending` and `Pairing::Paired`.
+   `agon_client::models`.
 3. Put reusable request orchestration on `Client`. Keep pure rules in
    `agon_core` and user interface state in the host.
 4. Run `cargo test --locked -p agon_client` and
@@ -53,15 +52,19 @@ Use `#[oai(nullable)]` on optional collections that accept null. This keeps
 an omitted PATCH field distinct from an explicit empty array in Progenitor.
 The service test checks that every operation has a unique ID.
 
-Progenitor generates the tagged models. The one replacement is
-`LiveEventInput`. Its `Event` selects the sport and reuses the matching
-`agon_core` enum to decode `kind` on the same object. The native build
-also unwraps references with description-only `allOf` wrappers to avoid
-duplicate Rust types.
+Progenitor generates the tagged models. The single declarative replacement
+for `LiveEventInput` selects the sport and reuses the matching `agon_core`
+enum to decode `kind` on the same object. Document fields that refer to
+tagged unions on the containing object. Poem wraps documented references
+in `allOf`, which can give the union a second Rust definition.
 
-Progenitor 0.11 accepts one payload type per success or error group.
-The native generator omits the empty pairing 202 and JSON roster 409
-responses only from its private input. The client decodes them as
-`Pairing::Pending` and `Error::Conflict(RosterConflict)`. Poem still
-documents every status and body for all consumers. The generated UniFFI
-dispatcher accepts only known method and path templates.
+Progenitor 0.11 accepts one body type per success or error group on each
+operation. Pairing uses the tagged `PairDeviceOutput` for both 200 and 202.
+The roster and pairing operations return `ApiError` with a stable `kind`
+and a human-readable `message`. Native callers can match
+`Error::Service { status, error }` to inspect both.
+
+The build script only writes a method and path allowlist to Cargo's output
+directory. The JSON bindings validate the route and encode path and query
+values before sending the request via reqwest or Fetch. The server validates
+request bodies. Shared native workflows and Rust callers use typed methods.

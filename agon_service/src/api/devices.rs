@@ -1,7 +1,7 @@
 use crate::access::{AuthSchema, require_uid};
 use crate::auth::DeviceTokenSigner;
 use crate::mapping::{dao_internal, device_platform_to_record};
-use crate::models::DevicePlatform;
+use crate::models::{ApiError, ApiErrorKind, DevicePlatform};
 use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
 use poem::http::StatusCode;
@@ -9,7 +9,7 @@ use poem::web::Data;
 use poem::{Error, Result};
 use poem_openapi::param::Path;
 use poem_openapi::payload::{Json, PlainText};
-use poem_openapi::{ApiResponse, Object, OpenApi};
+use poem_openapi::{ApiResponse, Object, OpenApi, Union};
 use tracing::{error, info};
 
 #[derive(Object)]
@@ -84,11 +84,24 @@ struct PairDeviceInput {
 }
 
 #[derive(Object)]
-struct PairDeviceOutput {
+struct PairedDevice {
     /// A long-lived bearer credential this device should send as
     /// `Authorization: Bearer <access_token>` on every subsequent request —
     /// the same header, and the same `AuthSchema`, as a normal user session.
     access_token: String,
+}
+
+#[derive(Object)]
+struct PendingPairing {}
+
+/// The watch keeps polling on 202 (pending) and saves access_token on 200 (paired).
+#[derive(Union)]
+#[oai(one_of, discriminator_name = "status")]
+enum PairDeviceOutput {
+    #[oai(mapping = "pending")]
+    Pending(PendingPairing),
+    #[oai(mapping = "paired")]
+    Paired(PairedDevice),
 }
 
 #[derive(ApiResponse)]
@@ -102,19 +115,19 @@ enum PairDeviceResponse {
     /// should keep polling (with its own give-up timeout) rather than
     /// treat this as failure.
     #[oai(status = 202)]
-    Pending,
+    Pending(Json<PairDeviceOutput>),
 
     /// The code was confirmed and then already claimed by an earlier
     /// request, or has expired since being confirmed. Terminal, unlike
     /// `Pending` — the device should generate a fresh code and restart
     /// pairing rather than keep polling this one.
     #[oai(status = 400)]
-    InvalidCode(PlainText<String>),
+    InvalidCode(Json<ApiError>),
 
     /// Device pairing isn't configured on this deployment (no
     /// `AGON_DEVICE_JWT_PRIVATE_KEY` — see `DeviceTokenSigner::from_env`).
     #[oai(status = 503)]
-    NotConfigured(PlainText<String>),
+    NotConfigured(Json<ApiError>),
 }
 
 /// One device paired to the caller's account — see `dao::paired_device`.
@@ -272,9 +285,10 @@ impl DevicesApi {
         input: Json<PairDeviceInput>,
     ) -> Result<PairDeviceResponse> {
         let Some(signer) = device_signer else {
-            return Ok(PairDeviceResponse::NotConfigured(PlainText(
-                "device pairing is not configured on this deployment".into(),
-            )));
+            return Ok(PairDeviceResponse::NotConfigured(Json(ApiError::new(
+                ApiErrorKind::NotConfigured,
+                "device pairing is not configured on this deployment",
+            ))));
         };
 
         let code = input.code.trim().to_uppercase();
@@ -297,18 +311,23 @@ impl DevicesApi {
                         StatusCode::INTERNAL_SERVER_ERROR,
                     )
                 })?;
-                Ok(PairDeviceResponse::Paired(Json(PairDeviceOutput {
-                    access_token,
-                })))
+                Ok(PairDeviceResponse::Paired(Json(PairDeviceOutput::Paired(
+                    PairedDevice { access_token },
+                ))))
             }
             // No record exists yet — nobody's confirmed this code. Keep
             // polling; this is the expected steady state, not a failure.
-            Err(dao::DaoError::NotFound(_)) => Ok(PairDeviceResponse::Pending),
+            Err(dao::DaoError::NotFound(_)) => Ok(PairDeviceResponse::Pending(Json(
+                PairDeviceOutput::Pending(PendingPairing {}),
+            ))),
             // A record exists but is already claimed or has expired since
             // being confirmed — terminal, unlike the above.
-            Err(dao::DaoError::Conflict(_)) => Ok(PairDeviceResponse::InvalidCode(PlainText(
-                "pairing code already used or expired".into(),
-            ))),
+            Err(dao::DaoError::Conflict(_)) => {
+                Ok(PairDeviceResponse::InvalidCode(Json(ApiError::new(
+                    ApiErrorKind::InvalidCode,
+                    "pairing code already used or expired",
+                ))))
+            }
             Err(e) => Err(dao_internal(e)),
         }
     }
@@ -369,6 +388,52 @@ impl DevicesApi {
                 "device not paired to this account".into(),
             ))),
             Err(e) => Err(dao_internal(e)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use poem::IntoResponse;
+    use serde_json::{Value, json};
+
+    #[tokio::test]
+    async fn pairing_preserves_watch_status_and_top_level_token() {
+        for (reply, status, body) in [
+            (
+                PairDeviceResponse::Pending(Json(PairDeviceOutput::Pending(PendingPairing {}))),
+                StatusCode::ACCEPTED,
+                json!({"status":"pending"}),
+            ),
+            (
+                PairDeviceResponse::Paired(Json(PairDeviceOutput::Paired(PairedDevice {
+                    access_token: "token".into(),
+                }))),
+                StatusCode::OK,
+                json!({"status":"paired", "access_token":"token"}),
+            ),
+            (
+                PairDeviceResponse::InvalidCode(Json(ApiError::new(
+                    ApiErrorKind::InvalidCode,
+                    "expired",
+                ))),
+                StatusCode::BAD_REQUEST,
+                json!({"kind":"invalid_code", "message":"expired"}),
+            ),
+        ] {
+            let response = reply.into_response();
+            assert_eq!(response.status(), status);
+            assert!(
+                response
+                    .content_type()
+                    .unwrap()
+                    .starts_with("application/json")
+            );
+            assert_eq!(
+                response.into_body().into_json::<Value>().await.unwrap(),
+                body
+            );
         }
     }
 }

@@ -1,4 +1,35 @@
-use poem_openapi::Object;
+use poem_openapi::{Enum, Object};
+
+/// Stable error codes for clients that can recover from a failed request.
+/// Only side_full and match_full offer a waiting list.
+#[derive(Enum)]
+#[oai(rename_all = "snake_case")]
+pub(crate) enum ApiErrorKind {
+    ValidationError,
+    Forbidden,
+    NotFound,
+    AlreadyOnRoster,
+    SideFull,
+    MatchFull,
+    InvalidCode,
+    NotConfigured,
+}
+
+/// Clients should branch on the HTTP status and kind, and display the message.
+#[derive(Object)]
+pub(crate) struct ApiError {
+    pub(crate) kind: ApiErrorKind,
+    pub(crate) message: String,
+}
+
+impl ApiError {
+    pub(crate) fn new(kind: ApiErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+}
 
 /// JSON-wrapped error body, used instead of `PlainText<String>` on every
 /// non-2xx response of the endpoints a paired device (the Garmin watch

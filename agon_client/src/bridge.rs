@@ -1,7 +1,5 @@
 //! Single binding boundary. Only the cross-language arguments use JSON.
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::{ApiCall, Pairing};
 use crate::{Client, Error, backend};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,25 +11,7 @@ pub struct Reply {
     pub content_type: String,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl Pairing {
-    fn into_reply(self) -> Result<Reply, Error> {
-        match self {
-            Self::Pending => Ok(Reply::empty(202)),
-            Self::Paired(token) => Reply::json(200, &token),
-        }
-    }
-}
-
 impl Reply {
-    #[cfg(not(target_arch = "wasm32"))]
-    fn empty(status: u16) -> Self {
-        Self {
-            status,
-            body: None,
-            content_type: "".into(),
-        }
-    }
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn text(status: u16, body: String) -> Self {
         Self {
@@ -45,6 +25,63 @@ impl Reply {
             status,
             body: Some(serde_json::to_string(data).map_err(Error::Decode)?),
             content_type: "application/json".into(),
+        })
+    }
+}
+
+const ROUTES: &str = include_str!(concat!(env!("OUT_DIR"), "/routes.txt"));
+
+/// Both transports validate templates and expand the same JSON input.
+/// Each URL implementation handles escaping individual segments and query pairs.
+pub(crate) struct Request<'a> {
+    pub segments: Vec<String>,
+    pub query: Vec<(&'a str, String)>,
+    pub body: Option<&'a Value>,
+}
+
+fn scalar(value: &Value) -> Result<String, Error> {
+    match value {
+        Value::String(s) => Ok(s.clone()),
+        Value::Bool(_) | Value::Number(_) => Ok(value.to_string()),
+        _ => Err(Error::Request("missing or invalid parameter".into())),
+    }
+}
+
+impl<'a> Request<'a> {
+    pub fn new(method: &str, template: &str, input: &'a Value) -> Result<Self, Error> {
+        let route = format!("{method} {template}");
+        if !ROUTES.lines().any(|r| r == route) {
+            return Err(Error::Request("unknown Agon operation".into()));
+        }
+        let mut segments = Vec::new();
+        for segment in template.split('/').skip(1) {
+            let value = match segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
+                Some(key) => scalar(&input["path"][key])?,
+                None => segment.to_owned(),
+            };
+            if matches!(value.as_str(), "" | "." | "..") {
+                return Err(Error::Request("invalid path parameter".into()));
+            }
+            segments.push(value);
+        }
+        let mut query = Vec::new();
+        if let Some(params) = input["query"].as_object() {
+            for (key, value) in params {
+                match value {
+                    Value::Null => continue,
+                    Value::Array(items) => {
+                        for item in items {
+                            query.push((key.as_str(), scalar(item)?));
+                        }
+                    }
+                    _ => query.push((key.as_str(), scalar(value)?)),
+                }
+            }
+        }
+        Ok(Self {
+            segments,
+            query,
+            body: input.get("body"),
         })
     }
 }
@@ -72,10 +109,7 @@ async fn run(client: &Client, method: &str, path: &str, input: &Value) -> Result
             _ => Err(Error::Request("unknown live scoring operation".into())),
         };
     }
-    #[cfg(target_arch = "wasm32")]
-    return Ok(client.0.send(method, path, input).await?);
-    #[cfg(not(target_arch = "wasm32"))]
-    include!(concat!(env!("OUT_DIR"), "/dispatch.rs"))
+    client.0.send(method, path, input).await
 }
 
 impl Client {

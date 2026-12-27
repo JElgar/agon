@@ -59,8 +59,11 @@ async fn joining_a_full_side_returns_a_typed_side_full_conflict() {
         .result()
         .await;
     match rejected {
-        Err(agon_client::Error::Conflict(conflict)) => {
-            assert_eq!(conflict.kind, models::RosterConflictKind::SideFull);
+        Err(agon_client::Error::Service {
+            status: 409,
+            error: conflict,
+        }) => {
+            assert_eq!(conflict.kind, models::ApiErrorKind::SideFull);
         }
         other => panic!("expected a 409 response error, got: {other:?}"),
     }

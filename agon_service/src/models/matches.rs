@@ -196,6 +196,8 @@ pub(crate) struct MatchTournamentInfo {
     pub(crate) slot: u32,
 }
 
+/// The optional `format` describes sport-specific rules such as half length,
+/// overs limits and penalty runs. Clients supply their sport defaults when omitted.
 #[derive(Object)]
 pub(crate) struct Match {
     pub(crate) id: String,
@@ -224,9 +226,6 @@ pub(crate) struct Match {
     /// Like/comment counts and the viewer's own like state, so feed and detail
     /// cards render without extra requests.
     pub(crate) social: MatchSocial,
-    /// Sport-specific format/rules (half length, overs limit, penalty runs,
-    /// ...), if configured. `None` means the creator didn't set one — clients
-    /// should fall back to their own sensible per-sport defaults.
     pub(crate) format: Option<MatchFormat>,
     /// Whether a self-serve joiner (a join link, or a team member via
     /// `MatchSide.team_join_enabled`) may ever land unassigned rather than

@@ -11,13 +11,14 @@ use crate::models::UserProfile;
 /// invitation notification's own `status`, mirrored onto it in place when the
 /// invitee responds (`Dao::mark_invitation_notification_actioned`) so the
 /// client knows to stop offering Confirm/Decline once it's been actioned.
+///
+/// `kind` — The event. Person-triggered kinds carry an `actor`; system-generated
+/// kinds (e.g. a match completing because time passed) simply omit it.
 #[derive(Object)]
 pub struct Notification {
     pub id: String,
     pub is_read: bool,
     pub created_at: chrono::DateTime<chrono::Utc>,
-    /// The event. Person-triggered kinds carry an `actor`; system-generated
-    /// kinds (e.g. a match completing because time passed) simply omit it.
     pub kind: NotificationKind,
 }
 
@@ -87,13 +88,13 @@ pub struct TeamInvitationNotification {
     pub status: InvitationStatus,
 }
 
+/// `context` — What the accepted invitation was to (a match or a team).
 #[derive(Object)]
 pub struct InvitationAcceptedNotification {
     /// The user who accepted.
     pub accepted_by: UserProfile,
     /// The invitation that was accepted.
     pub invitation_id: String,
-    /// What the accepted invitation was to (a match or a team).
     pub context: InvitationContext,
 }
 

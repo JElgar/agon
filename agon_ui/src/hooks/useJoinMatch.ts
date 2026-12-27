@@ -19,7 +19,7 @@ export function useJoinMatch(matchId: string) {
         params: { path: { match_id: matchId } },
         body,
       })
-      if (response.status === 409) return error as RosterConflict
+      if (response.status === 409 && error) return error
       if (error) throw new Error('Failed to join')
       return 'joined'
     },

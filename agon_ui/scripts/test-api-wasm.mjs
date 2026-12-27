@@ -30,12 +30,12 @@ assert.equal(url.searchParams.get('open'), 'false')
 
 globalThis.fetch = async request => {
   calls.push(request)
-  return fetched(request, new Response(null, { status: 202 }))
+  return fetched(request, Response.json({ status: 'pending' }, { status: 202 }))
 }
 const body = { code: 'ABC123' }
 const paired = JSON.parse(await apiRequest(root, undefined, 'POST', '/devices/pair', JSON.stringify({ body })))
 assert.equal(paired.status, 202)
-assert.equal(paired.body, null)
+assert.deepEqual(JSON.parse(paired.body), { status: 'pending' })
 assert.equal(calls.length, 2)
 assert.equal(calls[1].headers.has('Authorization'), false)
 assert.equal(calls[1].method, 'POST')

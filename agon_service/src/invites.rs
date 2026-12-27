@@ -6,7 +6,7 @@ use crate::mapping::{
     invitation_from_record,
 };
 use crate::membership::{Invitation, InvitationDetail};
-use crate::models::RosterConflictKind;
+use crate::models::ApiErrorKind;
 use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
 use poem::Result;
@@ -58,7 +58,7 @@ pub(crate) async fn invite_to_team(
 async fn match_invite_full_reason(
     dao: &dao::Dao,
     rec: &dao::records::InvitationRecord,
-) -> Result<Option<(RosterConflictKind, &'static str)>> {
+) -> Result<Option<(ApiErrorKind, &'static str)>> {
     Ok(invited_match(dao, rec)
         .await?
         .and_then(|agg| invite_full_reason(&agg, rec)))
@@ -80,7 +80,7 @@ pub(crate) async fn invited_match(
 pub(crate) fn invite_full_reason(
     agg: &dao::match_ops::MatchAggregate,
     rec: &dao::records::InvitationRecord,
-) -> Option<(RosterConflictKind, &'static str)> {
+) -> Option<(ApiErrorKind, &'static str)> {
     let target = agg
         .players
         .iter()
@@ -100,7 +100,7 @@ pub(crate) fn invite_full_reason(
 /// from a slot taken between the capacity check and acceptance.
 pub(crate) enum AcceptConflictOutcome {
     NotFound,
-    Conflict(RosterConflictKind, &'static str),
+    Conflict(ApiErrorKind, &'static str),
 }
 
 pub(crate) async fn reclassify_accept_conflict(
@@ -116,7 +116,7 @@ pub(crate) async fn reclassify_accept_conflict(
     };
     let (kind, message) = match_invite_full_reason(dao, &rec)
         .await?
-        .unwrap_or((RosterConflictKind::MatchFull, "this match is full"));
+        .unwrap_or((ApiErrorKind::MatchFull, "this match is full"));
     Ok(AcceptConflictOutcome::Conflict(kind, message))
 }
 

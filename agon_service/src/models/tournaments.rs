@@ -61,15 +61,20 @@ pub(crate) enum TournamentGenerationInput {
 /// each round) is designed but not yet buildable (see `team_formation`'s doc
 /// comment on `TournamentTeamFormationRecord`); this input still accepts the
 /// fields so the schema doesn't need to change again once it is.
+///
+/// `match_format` — Sport-specific format/rules applied to every generated match, same
+/// shape as `CreateMatchInput.format`. Optional — omit for each match's
+/// own per-sport default; must match `match_type`'s sport if supplied.
+///
+/// `generation` — Only accepted when `format` is `"league"` — see
+/// `TournamentGenerationInput`'s doc comment. Defaults to a single
+/// round robin (`RoundRobin { times: 1 }`) when omitted.
 #[derive(Object)]
 pub(crate) struct CreateTournamentInput {
     pub(crate) match_type: MatchType,
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) format: TournamentFormat,
-    /// Sport-specific format/rules applied to every generated match, same
-    /// shape as `CreateMatchInput.format`. Optional — omit for each match's
-    /// own per-sport default; must match `match_type`'s sport if supplied.
     pub(crate) match_format: Option<MatchFormat>,
     /// Only `Teams` is supported by `start` today.
     pub(crate) entry_audience: TournamentEntryAudience,
@@ -104,9 +109,6 @@ pub(crate) struct CreateTournamentInput {
     pub(crate) points_draw: Option<u32>,
     pub(crate) points_loss: Option<u32>,
     pub(crate) seeding: TournamentSeeding,
-    /// Only accepted when `format` is `"league"` — see
-    /// `TournamentGenerationInput`'s doc comment. Defaults to a single
-    /// round robin (`RoundRobin { times: 1 }`) when omitted.
     pub(crate) generation: Option<TournamentGenerationInput>,
     /// Who may enter without an invite or a join link. Omit for a private
     /// tournament, the default. Players tournaments only, with `audience:
@@ -116,6 +118,9 @@ pub(crate) struct CreateTournamentInput {
 
 /// `TOURNAMENT#<id>` as the API sees it — see `TournamentRecord`'s doc
 /// comment for the full lifecycle.
+///
+/// `generation` — `None` for a knockout tournament — see
+/// `TournamentGenerationInput`'s doc comment.
 #[derive(Object)]
 pub(crate) struct Tournament {
     pub(crate) id: String,
@@ -144,8 +149,6 @@ pub(crate) struct Tournament {
     pub(crate) points_draw: u32,
     pub(crate) points_loss: u32,
     pub(crate) seeding: TournamentSeeding,
-    /// `None` for a knockout tournament — see
-    /// `TournamentGenerationInput`'s doc comment.
     pub(crate) generation: Option<TournamentGenerationInput>,
     pub(crate) entry_count: u64,
     /// A teamless tournament's squad name/colour, keyed by squad index

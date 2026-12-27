@@ -93,18 +93,21 @@ async fn undo_and_amend_use_selected_event_not_counter() {
 async fn pairing_distinguishes_pending_and_paired() {
     let server = MockServer::start().await;
     let client = Client::anonymous(&server.uri()).unwrap();
-    for (code, status) in [("A", 202), ("B", 200)] {
-        let mut response = ResponseTemplate::new(status);
-        if status == 200 {
-            response = response.set_body_json(json!({"access_token":"paired"}));
-        }
+    for (code, status, payload) in [
+        ("A", 202, json!({"status":"pending"})),
+        ("B", 200, json!({"status":"paired","access_token":"paired"})),
+    ] {
+        let response = ResponseTemplate::new(status).set_body_json(&payload);
         Mock::given(method("POST"))
             .and(path("/devices/pair"))
             .and(body_partial_json(json!({"code":code})))
             .respond_with(response)
-            .expect(1)
+            .expect(2)
             .mount(&server)
             .await;
+        let input = serde_json::from_value(json!({"code":code})).unwrap();
+        let output = client.api().pair_device(&input).result().await.unwrap();
+        assert_eq!(serde_json::to_value(output).unwrap(), payload);
         let reply = client
             .execute(
                 "POST",
@@ -115,14 +118,14 @@ async fn pairing_distinguishes_pending_and_paired() {
             .unwrap();
         assert_eq!(reply.status, status);
         assert_eq!(
-            reply.body,
-            (status == 200).then(|| json!({"access_token":"paired"}).to_string())
+            serde_json::from_str::<Value>(&reply.body.unwrap()).unwrap(),
+            payload
         );
     }
 }
 
 #[tokio::test]
-async fn preserves_mixed_errors() {
+async fn preserves_typed_roster_errors_and_unexpected_text() {
     let server = MockServer::start().await;
     let client = Client::anonymous(&server.uri()).unwrap();
     Mock::given(method("POST"))
@@ -136,7 +139,20 @@ async fn preserves_mixed_errors() {
     let input = serde_json::from_value(json!({})).unwrap();
     assert!(matches!(
         client.api().join_match("full", &input).result().await,
-        Err(Error::Conflict(c)) if matches!(c.kind, models::RosterConflictKind::SideFull)
+        Err(Error::Service {status: 409, error}) if matches!(error.kind, models::ApiErrorKind::SideFull)
+    ));
+    Mock::given(method("POST"))
+        .and(path("/matches/bad/join"))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .set_body_json(json!({"kind":"validation_error","message":"invalid link"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(matches!(
+        client.api().join_match("bad", &input).result().await,
+        Err(Error::Service {status: 400, error}) if matches!(error.kind, models::ApiErrorKind::ValidationError)
     ));
     Mock::given(method("POST"))
         .and(path("/matches/closed/join"))
@@ -259,4 +275,53 @@ fn limits_credential_scope() {
     ] {
         assert!(client.request(reqwest::Method::GET, destination).is_err());
     }
+}
+
+#[tokio::test]
+async fn binding_checks_routes_and_encodes_path_and_query_parameters() {
+    let server = MockServer::start().await;
+    let client = Client::new(&format!("{}/api", server.uri()), "test").unwrap();
+    for (method, path, input) in [
+        ("GET", "https://outside.example", "{}"),
+        ("GET", "/matches/{match_id}", "{}"),
+        (
+            "GET",
+            "/matches/{match_id}",
+            r#"{"path":{"match_id":".."}}"#,
+        ),
+        ("POST", "/matches/{match_id}/live/seq", "{}"),
+    ] {
+        assert!(matches!(
+            client.execute(method, path, input).await,
+            Err(Error::Request(_))
+        ));
+    }
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let reply = client
+        .execute(
+            "GET",
+            "/matches/{match_id}",
+            r#"{"path":{"match_id":"a/b?c#d"}}"#,
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 204);
+    assert_eq!(reply.body, None);
+    client
+        .execute(
+            "GET",
+            "/matches",
+            r#"{"query":{"team_id":["a","b & c"],"cursor":null}}"#,
+        )
+        .await
+        .unwrap();
+    let calls = server.received_requests().await.unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].url.path(), "/api/matches/a%2Fb%3Fc%23d");
+    assert_eq!(calls[0].headers["Authorization"], "Bearer test");
+    assert_eq!(calls[1].url.query(), Some("team_id=a&team_id=b+%26+c"));
 }

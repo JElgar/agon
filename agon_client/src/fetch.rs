@@ -13,21 +13,11 @@ extern "C" {
     fn encode(value: &str) -> String;
 }
 
-const ROUTES: &[&str] = include!(concat!(env!("OUT_DIR"), "/routes.rs"));
-
 #[derive(Clone)]
 pub(crate) struct Transport {
     root: String,
     token: Option<String>,
     signal: Option<AbortSignal>,
-}
-
-fn scalar(value: &Value) -> Result<String, JsValue> {
-    match value {
-        Value::String(s) => Ok(s.clone()),
-        Value::Bool(_) | Value::Number(_) => Ok(value.to_string()),
-        _ => Err("missing or invalid parameter".into()),
-    }
 }
 
 pub type LiveEvent = Value;
@@ -97,48 +87,26 @@ impl Transport {
         method: &str,
         template: &str,
         input: &Value,
-    ) -> Result<Reply, JsValue> {
-        let route = format!("{method} {template}");
-        if !ROUTES.contains(&route.as_str()) {
-            return Err("unknown Agon operation".into());
-        }
-        let mut path = String::new();
-        for segment in template.split('/').skip(1) {
+    ) -> Result<Reply, Error> {
+        let parts = crate::bridge::Request::new(method, template, input)?;
+        let mut path = self.root.clone();
+        for segment in parts.segments {
             path.push('/');
-            if let Some(name) = segment.strip_prefix('{').and_then(|s| s.strip_suffix('}')) {
-                let s = scalar(&input["path"][name])?;
-                if matches!(s.as_str(), "" | "." | "..") {
-                    return Err("invalid path parameter".into());
-                }
-                path.push_str(&encode(&s));
-            } else {
-                path.push_str(segment)
-            }
+            path.push_str(&encode(&segment));
         }
-        let url = Url::new(&format!("{}{path}", self.root))?;
+        let url = Url::new(&path)?;
         let params = url.search_params();
-        if let Some(query) = input["query"].as_object() {
-            for (key, value) in query {
-                if value.is_null() {
-                    continue;
-                }
-                if let Some(list) = value.as_array() {
-                    for v in list {
-                        params.append(key, &scalar(v)?)
-                    }
-                } else {
-                    params.append(key, &scalar(value)?)
-                }
-            }
+        for (key, value) in parts.query {
+            params.append(key, &value);
         }
         if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
-            return Err("aborted".into());
+            return Err(Error::Request("aborted".into()));
         }
         let init = RequestInit::new();
         init.set_signal(self.signal.as_ref());
         init.set_method(method);
         init.set_redirect(RequestRedirect::Error);
-        let body = input.get("body");
+        let body = parts.body;
         if let Some(body) = body {
             init.set_body(&JsValue::from_str(&body.to_string()))
         }

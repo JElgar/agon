@@ -1,6 +1,6 @@
 import type { components } from '@/types/api'
 
-export type RosterConflict = components['schemas']['RosterConflict']
+export type RosterConflict = components['schemas']['ApiError']
 export type WaitlistEntry = components['schemas']['WaitlistEntry']
 
 /** Thrown by a roster join/accept call that hit a full match/side — carries

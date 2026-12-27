@@ -78,9 +78,9 @@ The device (not an already-logged-in phone/web client) starts pairing:
   There's no separate "pending, no owner yet" state — nothing exists
   before confirmation.
 - The watch, meanwhile, has been polling `POST /devices/pair` with its
-  code the whole time. Before confirmation that comes back `202 Pending`
-  (expected — not an error, just "nobody's confirmed this yet"); once
-  confirmed, it succeeds and returns a long-lived `access_token`, which
+  code the whole time. Before confirmation it returns HTTP 202 with
+  `{"status":"pending"}`. After confirmation it returns HTTP 200 with
+  `status` set to `paired` and a long-lived top-level `access_token`, which
   the watch stores and sends as a normal `Authorization: Bearer` header on
   every request from then on — the exact same header every other client
   uses.

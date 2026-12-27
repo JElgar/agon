@@ -13,7 +13,7 @@ use crate::membership::{
     AddInvitationsInput, Invitation, InvitationDetail, InvitationStatus, RespondByTokenInput,
     RespondToInvitationInput,
 };
-use crate::models::RosterConflict;
+use crate::models::{ApiError, ApiErrorKind};
 use crate::pagination::page_limit;
 use crate::permissions::{
     caller_can_manage_team, caller_is_match_admin, caller_side_admin_side_id,
@@ -90,18 +90,18 @@ enum RespondToInvitationResponse {
 
     /// The invitation does not exist.
     #[oai(status = 404)]
-    NotFound(PlainText<String>),
+    NotFound(Json<ApiError>),
 
     /// The caller is not the user this invitation targets.
     #[oai(status = 403)]
-    Forbidden(PlainText<String>),
+    Forbidden(Json<ApiError>),
 
     /// Accepting a match invitation into a full match/side — the invitation
-    /// is left pending. See `RosterConflict::kind` (only ever `SideFull` or
+    /// is left pending. See `ApiError::kind` (only ever `SideFull` or
     /// `MatchFull` here); `POST /matches/:match_id/waitlist/join` accepts the
     /// invitation and queues for the spot in one step.
     #[oai(status = 409)]
-    Conflict(Json<RosterConflict>),
+    Conflict(Json<ApiError>),
 }
 
 #[derive(ApiResponse)]
@@ -111,11 +111,11 @@ enum RespondByTokenResponse {
 
     /// No invitation matches the supplied token.
     #[oai(status = 404)]
-    NotFound(PlainText<String>),
+    NotFound(Json<ApiError>),
 
     /// See `RespondToInvitationResponse::Conflict`.
     #[oai(status = 409)]
-    Conflict(Json<RosterConflict>),
+    Conflict(Json<ApiError>),
 }
 
 pub(super) struct InvitationsApi;
@@ -496,16 +496,18 @@ impl InvitationsApi {
         {
             Some(r) => r,
             None => {
-                return Ok(RespondToInvitationResponse::NotFound(PlainText(
-                    "invitation not found".into(),
-                )));
+                return Ok(RespondToInvitationResponse::NotFound(Json(ApiError::new(
+                    ApiErrorKind::NotFound,
+                    "invitation not found",
+                ))));
             }
         };
         // Only the targeted user may respond (user-kind invitation).
         if rec.invited_user_id.as_deref() != Some(uid.as_str()) {
-            return Ok(RespondToInvitationResponse::Forbidden(PlainText(
-                "this invitation is not addressed to you".into(),
-            )));
+            return Ok(RespondToInvitationResponse::Forbidden(Json(ApiError::new(
+                ApiErrorKind::Forbidden,
+                "this invitation is not addressed to you",
+            ))));
         }
 
         let responded_at = now_iso();
@@ -521,12 +523,9 @@ impl InvitationsApi {
                     .as_ref()
                     .and_then(|agg| invite_full_reason(agg, &rec))
                 {
-                    return Ok(RespondToInvitationResponse::Conflict(Json(
-                        RosterConflict {
-                            kind,
-                            message: message.into(),
-                        },
-                    )));
+                    return Ok(RespondToInvitationResponse::Conflict(Json(ApiError::new(
+                        kind, message,
+                    ))));
                 }
                 let match_id = match dao
                     .accept_invitation_tx(&invitation_id, &uid, &responded_at, &responded_at)
@@ -541,12 +540,11 @@ impl InvitationsApi {
                             AcceptConflictOutcome::NotFound => {
                                 Err(Error::from_string("not found", StatusCode::NOT_FOUND))
                             }
-                            AcceptConflictOutcome::Conflict(kind, message) => Ok(
-                                RespondToInvitationResponse::Conflict(Json(RosterConflict {
-                                    kind,
-                                    message: message.into(),
-                                })),
-                            ),
+                            AcceptConflictOutcome::Conflict(kind, message) => {
+                                Ok(RespondToInvitationResponse::Conflict(Json(ApiError::new(
+                                    kind, message,
+                                ))))
+                            }
                         };
                     }
                     Err(other) => return Err(dao_internal(other)),
@@ -641,9 +639,10 @@ impl InvitationsApi {
         {
             Some(r) => r,
             None => {
-                return Ok(RespondByTokenResponse::NotFound(PlainText(
-                    "no invitation matches that token".into(),
-                )));
+                return Ok(RespondByTokenResponse::NotFound(Json(ApiError::new(
+                    ApiErrorKind::NotFound,
+                    "no invitation matches that token",
+                ))));
             }
         };
 
@@ -663,10 +662,9 @@ impl InvitationsApi {
                     .as_ref()
                     .and_then(|agg| invite_full_reason(agg, &rec))
                 {
-                    return Ok(RespondByTokenResponse::Conflict(Json(RosterConflict {
-                        kind,
-                        message: message.into(),
-                    })));
+                    return Ok(RespondByTokenResponse::Conflict(Json(ApiError::new(
+                        kind, message,
+                    ))));
                 }
                 let match_id = match dao
                     .accept_invitation_tx(&rec.id, &uid, &responded_at, &responded_at)
@@ -682,10 +680,9 @@ impl InvitationsApi {
                                 Err(Error::from_string("not found", StatusCode::NOT_FOUND))
                             }
                             AcceptConflictOutcome::Conflict(kind, message) => {
-                                Ok(RespondByTokenResponse::Conflict(Json(RosterConflict {
-                                    kind,
-                                    message: message.into(),
-                                })))
+                                Ok(RespondByTokenResponse::Conflict(Json(ApiError::new(
+                                    kind, message,
+                                ))))
                             }
                         };
                     }

@@ -1,6 +1,6 @@
 import { fetchClient } from './api-client'
 import type { components } from '@/types/api'
-import { RosterConflictError, type RosterConflict } from './waitlist'
+import { RosterConflictError } from './waitlist'
 
 type InvitationResponse = components['schemas']['InvitationResponse']
 
@@ -22,7 +22,7 @@ export async function respondToInvitation(
   )
   if (!error) return
   if (httpResponse.status === 409) {
-    throw new RosterConflictError(error as RosterConflict)
+    throw new RosterConflictError(error)
   }
   throw new Error('Failed to respond to invitation')
 }
@@ -38,7 +38,7 @@ export async function respondToInvitationByToken(
   )
   if (!error) return
   if (httpResponse.status === 409) {
-    throw new RosterConflictError(error as RosterConflict)
+    throw new RosterConflictError(error)
   }
   throw new Error('Failed to respond to invitation')
 }

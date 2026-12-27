@@ -16,7 +16,6 @@ dependencies = [
  "chrono",
  "futures-util",
  "progenitor",
- "progenitor-client",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -3562,7 +3561,9 @@ version = "0.11.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2326f73d5326257514712436680ef8da4543ee47c0e9e0d501545c8909ee12e4"
 dependencies = [
+ "progenitor-client",
  "progenitor-impl",
+ "progenitor-macro",
 ]
 
 [[package]]
@@ -3600,6 +3601,24 @@ dependencies = [
  "thiserror 2.0.21",
  "typify",
  "unicode-ident",
+]
+
+[[package]]
+name = "progenitor-macro"
+version = "0.11.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "46596c574831739c661f22923fe587399c61f5e3e79b73cc9a93644c72248d84"
+dependencies = [
+ "openapiv3",
+ "proc-macro2",
+ "progenitor-impl",
+ "quote",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "serde_tokenstream",
+ "serde_yaml",
+ "syn 2.0.119",
 ]
 
 [[package]]

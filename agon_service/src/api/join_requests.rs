@@ -6,7 +6,7 @@ use crate::joining::{
 use crate::mapping;
 use crate::mapping::dao_internal;
 use crate::membership::{JoinRequest, JoinRequestInput};
-use crate::models::{RosterConflict, RosterConflictKind};
+use crate::models::{ApiError, ApiErrorKind};
 use crate::permissions::{caller_is_match_admin, caller_is_participant};
 use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
@@ -63,16 +63,16 @@ enum DecideJoinRequestResponse {
 
     /// The caller isn't a match admin.
     #[oai(status = 403)]
-    Forbidden(PlainText<String>),
+    Forbidden(Json<ApiError>),
 
     /// The match doesn't exist, or there's no such request.
     #[oai(status = 404)]
-    NotFound(PlainText<String>),
+    NotFound(Json<ApiError>),
 
     /// The request is no longer pending (already decided), or (approving
     /// only) a cap has been reached since the caller's own read.
     #[oai(status = 409)]
-    Conflict(Json<RosterConflict>),
+    Conflict(Json<ApiError>),
 }
 
 pub(super) struct JoinRequestsApi;
@@ -229,29 +229,33 @@ impl JoinRequestsApi {
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
             Some(a) => a,
             None => {
-                return Ok(DecideJoinRequestResponse::NotFound(PlainText(
-                    "match not found".into(),
-                )));
+                return Ok(DecideJoinRequestResponse::NotFound(Json(ApiError::new(
+                    ApiErrorKind::NotFound,
+                    "match not found",
+                ))));
             }
         };
         if !caller_is_match_admin(dao, &agg, &uid).await? {
-            return Ok(DecideJoinRequestResponse::Forbidden(PlainText(
-                "only a match admin can decide a join request".into(),
-            )));
+            return Ok(DecideJoinRequestResponse::Forbidden(Json(ApiError::new(
+                ApiErrorKind::Forbidden,
+                "only a match admin can decide a join request",
+            ))));
         }
         let Some(request) = dao
             .get_join_request(&match_id, &user_id)
             .await
             .map_err(dao_internal)?
         else {
-            return Ok(DecideJoinRequestResponse::NotFound(PlainText(
-                "no such join request".into(),
-            )));
+            return Ok(DecideJoinRequestResponse::NotFound(Json(ApiError::new(
+                ApiErrorKind::NotFound,
+                "no such join request",
+            ))));
         };
         if request.status != "pending" {
-            return Ok(DecideJoinRequestResponse::Conflict(Json(
-                RosterConflict::already_on_roster("this request is no longer pending"),
-            )));
+            return Ok(DecideJoinRequestResponse::Conflict(Json(ApiError::new(
+                ApiErrorKind::AlreadyOnRoster,
+                "this request is no longer pending",
+            ))));
         }
 
         let max_open_spots = agg
@@ -262,10 +266,9 @@ impl JoinRequestsApi {
         if let Some((kind, message)) =
             open_full_reason(&agg, request.side_id.as_deref(), max_open_spots)
         {
-            return Ok(DecideJoinRequestResponse::Conflict(Json(RosterConflict {
-                kind,
-                message: message.into(),
-            })));
+            return Ok(DecideJoinRequestResponse::Conflict(Json(ApiError::new(
+                kind, message,
+            ))));
         }
         // Nothing is gated on rating consent any more (see
         // `move_in_from_waitlist`'s own comment on this), and a join
@@ -317,11 +320,10 @@ impl JoinRequestsApi {
                             ),
                             None => None,
                         })
-                        .unwrap_or((RosterConflictKind::MatchFull, "this match is full"));
-                    Ok(DecideJoinRequestResponse::Conflict(Json(RosterConflict {
-                        kind,
-                        message: message.into(),
-                    })))
+                        .unwrap_or((ApiErrorKind::MatchFull, "this match is full"));
+                    Ok(DecideJoinRequestResponse::Conflict(Json(ApiError::new(
+                        kind, message,
+                    ))))
                 }
                 other => Err(dao_internal(other)),
             };
@@ -354,15 +356,17 @@ impl JoinRequestsApi {
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
             Some(a) => a,
             None => {
-                return Ok(DecideJoinRequestResponse::NotFound(PlainText(
-                    "match not found".into(),
-                )));
+                return Ok(DecideJoinRequestResponse::NotFound(Json(ApiError::new(
+                    ApiErrorKind::NotFound,
+                    "match not found",
+                ))));
             }
         };
         if !caller_is_match_admin(dao, &agg, &uid).await? {
-            return Ok(DecideJoinRequestResponse::Forbidden(PlainText(
-                "only a match admin can decide a join request".into(),
-            )));
+            return Ok(DecideJoinRequestResponse::Forbidden(Json(ApiError::new(
+                ApiErrorKind::Forbidden,
+                "only a match admin can decide a join request",
+            ))));
         }
 
         match dao
@@ -371,7 +375,7 @@ impl JoinRequestsApi {
         {
             Ok(()) => Ok(DecideJoinRequestResponse::Ok),
             Err(dao::DaoError::Conflict(msg)) => Ok(DecideJoinRequestResponse::Conflict(Json(
-                RosterConflict::already_on_roster(msg),
+                ApiError::new(ApiErrorKind::AlreadyOnRoster, msg),
             ))),
             Err(other) => Err(dao_internal(other)),
         }

@@ -67,25 +67,21 @@ pub enum Error {
         message: String,
         json: bool,
     },
-    #[error("roster conflict: {}", .0.message)]
-    Conflict(models::RosterConflict),
+    #[error("API returned HTTP {status}: {}", .error.message)]
+    Service {
+        status: u16,
+        error: models::ApiError,
+    },
     #[error("invalid API response")]
     Decode(#[source] serde_json::Error),
     #[error("repeated live event cursor")]
     RepeatedCursor,
 }
 
-#[derive(Debug)]
-pub enum Pairing {
-    Pending,
-    Paired(models::PairDeviceOutput),
-}
-
 impl Error {
     pub fn status(&self) -> Option<u16> {
         match self {
-            Self::Api { status, .. } => Some(*status),
-            Self::Conflict(_) => Some(409),
+            Self::Api { status, .. } | Self::Service { status, .. } => Some(*status),
             _ => None,
         }
     }
@@ -94,6 +90,12 @@ impl Error {
 pub(crate) enum ErrorBody {
     Stream(generated::ByteStream),
     Message(String),
+    Service(models::ApiError),
+}
+impl From<models::ApiError> for ErrorBody {
+    fn from(value: models::ApiError) -> Self {
+        Self::Service(value)
+    }
 }
 impl From<generated::ByteStream> for ErrorBody {
     fn from(value: generated::ByteStream) -> Self {
@@ -110,7 +112,7 @@ impl From<()> for ErrorBody {
         Self::Message(String::new())
     }
 }
-pub(crate) async fn text(stream: generated::ByteStream) -> Result<String, Error> {
+async fn text(stream: generated::ByteStream) -> Result<String, Error> {
     let mut data = Vec::new();
     let mut stream = stream.into_inner();
     while let Some(chunk) = stream.next().await {
@@ -145,6 +147,7 @@ async fn finish<T, E: Into<ErrorBody>>(
         ErrorResponse(response) => {
             let status = response.status().as_u16();
             let (message, json) = match response.into_inner().into() {
+                ErrorBody::Service(error) => return Err(Error::Service { status, error }),
                 ErrorBody::Message(m) => (m, true),
                 ErrorBody::Stream(stream) => (text(stream).await?, false),
             };
@@ -157,11 +160,6 @@ async fn finish<T, E: Into<ErrorBody>>(
         UnexpectedResponse(response) => {
             let status = response.status().as_u16();
             let message = response.text().await?;
-            if status == 409
-                && let Ok(conflict) = serde_json::from_str(&message)
-            {
-                return Err(Error::Conflict(conflict));
-            }
             if let Ok(body) = serde_json::from_str::<models::ErrorMessage>(&message) {
                 return Err(Error::Api {
                     status,
@@ -192,7 +190,7 @@ pub(crate) fn event_seq(item: &LiveEvent) -> Result<u32, Error> {
 impl Error {
     pub(crate) fn into_reply(self) -> Result<Reply, Self> {
         match self {
-            Self::Conflict(c) => Reply::json(409, &c),
+            Self::Service { status, error } => Reply::json(status, &error),
             Self::Api {
                 status,
                 message,
@@ -214,19 +212,53 @@ pub(crate) fn snapshot_reply(snapshot: Snapshot) -> Result<Reply, Error> {
     Reply::json(200, &snapshot)
 }
 
+impl Transport {
+    /// UniFFI already supplies JSON. Keep the HTTP status and response body
+    /// intact, including empty responses and errors outside the schema.
+    pub(crate) async fn send(
+        &self,
+        method: &str,
+        template: &str,
+        input: &serde_json::Value,
+    ) -> Result<Reply, Error> {
+        let parts = crate::bridge::Request::new(method, template, input)?;
+        let mut url = reqwest::Url::parse(&self.baseurl)
+            .map_err(|_| Error::Request("invalid API root".into()))?;
+        url.path_segments_mut()
+            .map_err(|_| Error::Request("invalid API root".into()))?
+            .pop_if_empty()
+            .extend(parts.segments);
+        if !parts.query.is_empty() {
+            url.query_pairs_mut().extend_pairs(parts.query);
+        }
+        let method = reqwest::Method::from_bytes(method.as_bytes())
+            .map_err(|_| Error::Request("invalid method".into()))?;
+        let mut request = self.client.request(method, url);
+        if let Some(body) = parts.body {
+            request = request.json(body);
+        }
+        let response = request.send().await?;
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(';').next())
+            .unwrap_or_default()
+            .to_owned();
+        let body = response.text().await?;
+        Ok(Reply {
+            status,
+            content_type,
+            body: (!body.is_empty()).then_some(body),
+        })
+    }
+}
+
 impl Client {
     /// The schema-generated operations for this session.
     pub fn api(&self) -> &generated::Client {
         &self.0
-    }
-
-    pub async fn pair_device(&self, input: &models::PairDeviceInput) -> Result<Pairing, Error> {
-        match self.api().pair_device(input).await {
-            Err(generated::Error::UnexpectedResponse(r)) if r.status() == 202 => {
-                Ok(Pairing::Pending)
-            }
-            response => finish(response).await.map(Pairing::Paired),
-        }
     }
 
     pub fn new(base_url: &str, token: &str) -> Result<Self, Error> {

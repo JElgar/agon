@@ -29,7 +29,7 @@ type MatchLike = { players?: MatchPlayer[] } | FeedMatch | SearchMatch
  *  score yet or it's the plain totals-only shape a manually-logged (not
  *  live-scored) cricket result degrades to (see `Score::Simple`'s doc
  *  comment on the backend). */
-export function cricketScoreFrom(score: Score | null | undefined): CricketScore | null {
+export function cricketScoreFrom(score: Score | null | undefined): Extract<Score, { type: 'Cricket' }> | null {
   if (!score || score.type !== 'Cricket') return null
   return score
 }

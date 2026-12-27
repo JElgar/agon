@@ -117,6 +117,12 @@ pub(crate) struct CreateMatchExternalInviteInput {
     pub(crate) name: String,
 }
 
+/// `score` — If present, the match is created already played (status `Completed`) and
+/// the score enters the confirmation flow. `side_id`s reference the created
+/// sides' `client_id`s. Absent => an upcoming match.
+///
+/// `format` — Sport-specific format/rules. Optional — omit for the app's own
+/// defaults; must match `match_type`'s sport if supplied.
 #[derive(Object)]
 pub(crate) struct CreateMatchInput {
     pub(crate) name: String,
@@ -137,9 +143,6 @@ pub(crate) struct CreateMatchInput {
     /// creator opts to play in their own match — no self-invitation is created.
     /// None means the caller creates the match but doesn't play in it.
     pub(crate) creator_side_client_id: Option<String>,
-    /// If present, the match is created already played (status `Completed`) and
-    /// the score enters the confirmation flow. `side_id`s reference the created
-    /// sides' `client_id`s. Absent => an upcoming match.
     pub(crate) score: Option<Score>,
     pub(crate) winner_side_id: Option<String>,
     /// Header images for the match. Each references an `Asset` the caller created
@@ -148,8 +151,6 @@ pub(crate) struct CreateMatchInput {
     /// them to stored URLs. Omit/null for no header.
     #[oai(nullable)]
     pub(crate) header_photo_asset_ids: Option<Vec<String>>,
-    /// Sport-specific format/rules. Optional — omit for the app's own
-    /// defaults; must match `match_type`'s sport if supplied.
     pub(crate) format: Option<MatchFormat>,
     /// Whether a self-serve joiner may ever land unassigned. Omit for the
     /// default (`true`) — see `Match.allow_unassigned`'s doc comment.
@@ -208,6 +209,22 @@ pub(crate) struct CreateMatchInput {
 /// new/changed score creates a submission and (re)starts confirmation.
 /// Confirming/disputing a submission is a *different actor's* action and lives on
 /// its own endpoint, not here.
+///
+/// `score` — The result. Creates a score submission when changed; for a not-yet-played
+/// match this also completes it. `side_id`s reference the match's sides.
+/// Required to complete a match — there is no server-side fallback if
+/// it's omitted, even for a live-scored match (see `override_live_score`
+/// for submitting one the server disagrees with).
+///
+/// `detailed_score` — A separate, fuller version of `score` to persist as the match's
+/// live-scoring record (e.g. attaching a goal-by-goal/ball-by-ball
+/// breakdown to a manual entry without it being what `score` itself
+/// carries). Writes straight to the same record `GET /matches/:id/score`
+/// reads and live scoring incrementally updates — has no bearing on
+/// confirmation, which is `score`'s job alone.
+///
+/// `format` — Replace the match's format/rules. `None` leaves it unchanged; must
+/// match the match's sport if supplied.
 #[derive(Object)]
 pub(crate) struct UpdateMatchInput {
     pub(crate) name: Option<String>,
@@ -245,11 +262,6 @@ pub(crate) struct UpdateMatchInput {
     /// touched; every other side's colour is left alone.
     #[oai(nullable)]
     pub(crate) side_colours: Option<Vec<UpdateMatchSideColourInput>>,
-    /// The result. Creates a score submission when changed; for a not-yet-played
-    /// match this also completes it. `side_id`s reference the match's sides.
-    /// Required to complete a match — there is no server-side fallback if
-    /// it's omitted, even for a live-scored match (see `override_live_score`
-    /// for submitting one the server disagrees with).
     pub(crate) score: Option<Score>,
     /// For a live-scored football/cricket/netball match: submit `score` even
     /// though it doesn't match what the server derives from the match's own
@@ -264,12 +276,6 @@ pub(crate) struct UpdateMatchInput {
     /// disagree with.
     pub(crate) override_live_score: Option<bool>,
     pub(crate) winner_side_id: Option<String>,
-    /// A separate, fuller version of `score` to persist as the match's
-    /// live-scoring record (e.g. attaching a goal-by-goal/ball-by-ball
-    /// breakdown to a manual entry without it being what `score` itself
-    /// carries). Writes straight to the same record `GET /matches/:id/score`
-    /// reads and live scoring incrementally updates — has no bearing on
-    /// confirmation, which is `score`'s job alone.
     pub(crate) detailed_score: Option<Score>,
     /// Replace the match's header images. Each references an `Asset` (purpose
     /// `match_header`) the caller created and uploaded. `Some([])` clears the
@@ -277,8 +283,6 @@ pub(crate) struct UpdateMatchInput {
     /// the caller rejects the whole request.
     #[oai(nullable)]
     pub(crate) header_photo_asset_ids: Option<Vec<String>>,
-    /// Replace the match's format/rules. `None` leaves it unchanged; must
-    /// match the match's sport if supplied.
     pub(crate) format: Option<MatchFormat>,
     /// Change whether a self-serve joiner may ever land unassigned (a hard
     /// ceiling every join link's own `allow_unassigned` is capped by — see
@@ -344,6 +348,9 @@ pub(crate) struct SetSideJoinSettingsInput {
 
 /// Converts a match to a round of a rotating tournament (or extends one) by ending the current match
 /// as one round and opening the next with different sides.
+///
+/// `score` — The final score of the round being ended. Leave out for a live-scored
+/// match: the server uses the score its live events add up to.
 #[derive(Object)]
 pub(crate) struct ConvertMatchToTournamentInput {
     /// Who plays on which side in the next round. Players not listed keep
@@ -351,8 +358,6 @@ pub(crate) struct ConvertMatchToTournamentInput {
     /// be sent. Side ids are this match's own; the next round's sides are
     /// copies of them.
     pub(crate) side_assignments: Vec<SetPlayerSideInput>,
-    /// The final score of the round being ended. Leave out for a live-scored
-    /// match: the server uses the score its live events add up to.
     pub(crate) score: Option<Score>,
     /// The winning side of the round being ended, if `score` doesn't say.
     pub(crate) winner_side_id: Option<String>,

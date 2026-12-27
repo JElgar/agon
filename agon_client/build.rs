@@ -1,22 +1,19 @@
+// Only method and path templates cross the untyped browser and UniFFI boundary.
 use std::{env, fs, path::PathBuf};
-
-#[path = "build/browser.rs"]
-mod browser;
-#[cfg(feature = "native-codegen")]
-#[path = "build/native.rs"]
-mod native;
 
 fn main() {
     println!("cargo:rerun-if-changed=../schema.json");
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let schema = fs::read("../schema.json")
-        .expect("Run `make generate-api-spec` at the repository root before building agon_client");
-    let api = serde_json::from_slice(&schema).unwrap();
-    if env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "wasm32" {
-        return browser::generate(api, &out);
+    let schema =
+        fs::read("../schema.json").expect("Run make generate-api-spec before building agon_client");
+    let api: serde_json::Value = serde_json::from_slice(&schema).unwrap();
+    let mut routes = Vec::new();
+    for (path, methods) in api["paths"].as_object().unwrap() {
+        for (method, operation) in methods.as_object().unwrap() {
+            if operation["operationId"].is_string() {
+                routes.push(format!("{} {path}", method.to_uppercase()));
+            }
+        }
     }
-    #[cfg(feature = "native-codegen")]
-    native::generate(api, &out);
-    #[cfg(not(feature = "native-codegen"))]
-    panic!("Native client builds require the default native-codegen feature");
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    fs::write(out.join("routes.txt"), routes.join("\n")).unwrap();
 }

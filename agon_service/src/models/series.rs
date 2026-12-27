@@ -78,6 +78,12 @@ pub(crate) enum CreateMatchSeriesEndInput {
 /// occurrence is created synchronously (its id comes back in the response,
 /// alongside the series); the rest are generated asynchronously — see
 /// `GET /match-series/:id`'s `status` field.
+///
+/// `ends` — When the series stops generating new occurrences. For `AfterN`/
+/// `OnDate` the implied occurrence count (direct for `AfterN`; computed
+/// from `starts_at` and `frequency` for `OnDate`) must be at least 1 —
+/// no upper bound. `Never` recurs indefinitely, with no count to
+/// validate at all.
 #[derive(Object)]
 pub(crate) struct CreateMatchSeriesInput {
     pub(crate) match_type: MatchType,
@@ -103,11 +109,6 @@ pub(crate) struct CreateMatchSeriesInput {
     pub(crate) frequency: String,
     /// The recurrence day: 0 = Sunday .. 6 = Saturday.
     pub(crate) weekday: u8,
-    /// When the series stops generating new occurrences. For `AfterN`/
-    /// `OnDate` the implied occurrence count (direct for `AfterN`; computed
-    /// from `starts_at` and `frequency` for `OnDate`) must be at least 1 —
-    /// no upper bound. `Never` recurs indefinitely, with no count to
-    /// validate at all.
     pub(crate) ends: CreateMatchSeriesEndInput,
     /// The opposing sides' templates, copied onto every generated
     /// occurrence. At least two are required, same as a one-off match.

@@ -1,7 +1,10 @@
 //! One client with a compile-time choice of HTTP transport.
 #[cfg(not(target_arch = "wasm32"))]
 mod generated {
-    include!(concat!(env!("OUT_DIR"), "/api.rs"));
+    progenitor::generate_api!(
+        spec = "../schema.json",
+        replace = { LiveEventInput = crate::Event },
+    );
 }
 #[cfg(not(target_arch = "wasm32"))]
 pub mod models {
@@ -14,7 +17,7 @@ mod backend;
 #[path = "fetch.rs"]
 mod backend;
 #[cfg(not(target_arch = "wasm32"))]
-pub use backend::{ApiCall, Event, Pairing};
+pub use backend::{ApiCall, Event};
 pub use backend::{Error, LiveEvent};
 
 mod bridge;

@@ -1,39 +1,4 @@
-use poem_openapi::{Enum, Object};
-
-/// Why joining/accepting into a match roster was refused — the machine
-/// -readable half of `RosterConflict`, so a client can tell "there's no room,
-/// offer the waiting list" apart from "you're already in" without matching on
-/// `message` text.
-#[derive(Enum)]
-#[oai(rename_all = "snake_case")]
-pub(crate) enum RosterConflictKind {
-    /// The caller is already on this match's roster (or the invitation was
-    /// already accepted/declined).
-    AlreadyOnRoster,
-    /// The targeted side has no room. `POST /matches/:match_id/waitlist/join`
-    /// queues for it instead.
-    SideFull,
-    /// The match's derived overall cap has no room. `POST
-    /// /matches/:match_id/waitlist/join` queues for it instead.
-    MatchFull,
-}
-
-/// Typed 409 body for a roster join/accept conflict — see
-/// `RosterConflictKind`.
-#[derive(Object)]
-pub(crate) struct RosterConflict {
-    pub(crate) kind: RosterConflictKind,
-    pub(crate) message: String,
-}
-
-impl RosterConflict {
-    pub(crate) fn already_on_roster(message: impl Into<String>) -> Self {
-        Self {
-            kind: RosterConflictKind::AlreadyOnRoster,
-            message: message.into(),
-        }
-    }
-}
+use poem_openapi::Object;
 
 /// A person waiting for a spot on a match/side — see
 /// `dao::records::MatchWaitlistEntryRecord`. Deliberately lighter than

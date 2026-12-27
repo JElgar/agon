@@ -13,7 +13,7 @@ use crate::mapping::{
 };
 use crate::media::sign_match_headers;
 use crate::membership::{CreateJoinLinkInput, JoinLink, JoinLinkPreview, JoinMatchInput};
-use crate::models::{Match, RosterConflict, RosterConflictKind};
+use crate::models::{ApiError, ApiErrorKind, Match};
 use crate::permissions::{
     caller_is_match_admin, caller_is_participant, caller_match_authority_role,
     caller_match_membership,
@@ -86,15 +86,15 @@ enum JoinMatchResponse {
     Match(Json<Match>),
 
     #[oai(status = 400)]
-    ValidationError(PlainText<String>),
+    ValidationError(Json<ApiError>),
 
     #[oai(status = 404)]
-    NotFound(PlainText<String>),
+    NotFound(Json<ApiError>),
 
     /// The match or the targeted side is full, or the caller is already on
-    /// the roster — see `RosterConflict::kind`.
+    /// the roster — see `ApiError::kind`.
     #[oai(status = 409)]
-    Conflict(Json<RosterConflict>),
+    Conflict(Json<ApiError>),
 }
 
 #[derive(ApiResponse)]
@@ -412,16 +412,18 @@ impl JoinLinksApi {
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
             Some(a) => a,
             None => {
-                return Ok(JoinMatchResponse::NotFound(PlainText(
-                    "match not found".into(),
-                )));
+                return Ok(JoinMatchResponse::NotFound(Json(ApiError::new(
+                    ApiErrorKind::NotFound,
+                    "match not found",
+                ))));
             }
         };
 
         if caller_is_participant(&agg.players, &uid) {
-            return Ok(JoinMatchResponse::Conflict(Json(
-                RosterConflict::already_on_roster("you're already on this match's roster"),
-            )));
+            return Ok(JoinMatchResponse::Conflict(Json(ApiError::new(
+                ApiErrorKind::AlreadyOnRoster,
+                "you're already on this match's roster",
+            ))));
         }
 
         // Two ways in: a join-link token, or (no token) team self-join —
@@ -438,18 +440,20 @@ impl JoinLinksApi {
                 {
                     Some(l) if l.revoked_at.is_none() => l,
                     _ => {
-                        return Ok(JoinMatchResponse::NotFound(PlainText(
-                            "join link not found".into(),
-                        )));
+                        return Ok(JoinMatchResponse::NotFound(Json(ApiError::new(
+                            ApiErrorKind::NotFound,
+                            "join link not found",
+                        ))));
                     }
                 };
                 match &link.context {
                     dao::records::InvitationContextRecord::Match { match_id: m, .. }
                         if m == &match_id => {}
                     _ => {
-                        return Ok(JoinMatchResponse::NotFound(PlainText(
-                            "join link not found".into(),
-                        )));
+                        return Ok(JoinMatchResponse::NotFound(Json(ApiError::new(
+                            ApiErrorKind::NotFound,
+                            "join link not found",
+                        ))));
                     }
                 }
                 let scope = join_scope_from_link(&link, agg.match_.allow_unassigned);
@@ -469,11 +473,11 @@ impl JoinLinksApi {
                 } else if let Some(scope) = open_join_individual_scope(&agg) {
                     (scope, dao::records::JoinSourceRecord::Open)
                 } else {
-                    return Ok(JoinMatchResponse::ValidationError(PlainText(
+                    return Ok(JoinMatchResponse::ValidationError(Json(ApiError::new(
+                        ApiErrorKind::ValidationError,
                         "you're not eligible to join this match directly — ask for a join link \
-                         or invite instead"
-                            .into(),
-                    )));
+                         or invite instead",
+                    ))));
                 }
             }
         };
@@ -482,7 +486,12 @@ impl JoinLinksApi {
         let target_side_id = match resolve_join_target(&scope, input.side_id.as_deref(), &agg.sides)
         {
             Ok(t) => t,
-            Err(msg) => return Ok(JoinMatchResponse::ValidationError(PlainText(msg))),
+            Err(msg) => {
+                return Ok(JoinMatchResponse::ValidationError(Json(ApiError::new(
+                    ApiErrorKind::ValidationError,
+                    msg,
+                ))));
+            }
         };
 
         if is_open_join {
@@ -494,16 +503,19 @@ impl JoinLinksApi {
             let policy = open_join_effective_policy(&agg, target_side_id.as_deref())
                 .expect("a resolved open-join target always has an effective policy");
             if policy.requires_approval {
-                return Ok(JoinMatchResponse::ValidationError(PlainText(
+                return Ok(JoinMatchResponse::ValidationError(Json(ApiError::new(
+                    ApiErrorKind::ValidationError,
                     "this match asks you to request to join first — see \
-                     POST /matches/:match_id/join-requests"
-                        .into(),
-                )));
+                     POST /matches/:match_id/join-requests",
+                ))));
             }
             if let Some(reason) =
                 caller_meets_eligibility_rules(dao, policy.rules, &agg, &uid).await?
             {
-                return Ok(JoinMatchResponse::ValidationError(PlainText(reason)));
+                return Ok(JoinMatchResponse::ValidationError(Json(ApiError::new(
+                    ApiErrorKind::ValidationError,
+                    reason,
+                ))));
             }
         }
 
@@ -520,10 +532,9 @@ impl JoinLinksApi {
             full_reason(&agg, target_side_id.as_deref())
         };
         if let Some((kind, message)) = full {
-            return Ok(JoinMatchResponse::Conflict(Json(RosterConflict {
-                kind,
-                message: message.into(),
-            })));
+            return Ok(JoinMatchResponse::Conflict(Json(ApiError::new(
+                kind, message,
+            ))));
         }
 
         let target_side = target_side_id
@@ -590,11 +601,10 @@ impl JoinLinksApi {
                             (true, None) => None,
                             (false, _) => full_reason(agg, target_side_id.as_deref()),
                         })
-                        .unwrap_or((RosterConflictKind::MatchFull, "this match is full"));
-                    Ok(JoinMatchResponse::Conflict(Json(RosterConflict {
-                        kind,
-                        message: message.into(),
-                    })))
+                        .unwrap_or((ApiErrorKind::MatchFull, "this match is full"));
+                    Ok(JoinMatchResponse::Conflict(Json(ApiError::new(
+                        kind, message,
+                    ))))
                 }
                 other => Err(dao_internal(other)),
             };
@@ -605,9 +615,10 @@ impl JoinLinksApi {
             .map_err(dao_internal)?;
 
         let Some(agg) = dao.get_match(&match_id).await.map_err(dao_internal)? else {
-            return Ok(JoinMatchResponse::NotFound(PlainText(
-                "match not found".into(),
-            )));
+            return Ok(JoinMatchResponse::NotFound(Json(ApiError::new(
+                ApiErrorKind::NotFound,
+                "match not found",
+            ))));
         };
         let tournaments = tournaments_for_matches(dao, [&agg.match_]).await?;
         let mut m = match_from_records(&agg.match_, &agg.sides, &agg.players, false, &tournaments);

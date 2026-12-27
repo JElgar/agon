@@ -5,7 +5,7 @@ use crate::joining::{
 };
 use crate::mapping::dao_internal;
 use crate::membership;
-use crate::models::{RosterConflict, RosterConflictKind, WaitlistEntry};
+use crate::models::{ApiError, ApiErrorKind, WaitlistEntry};
 use crate::permissions::{caller_is_match_admin, caller_is_participant};
 use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
@@ -84,17 +84,17 @@ enum MoveInFromWaitlistResponse {
     /// round it goes through the player: remove the entry and invite them, and
     /// they consent when they accept.
     #[oai(status = 400)]
-    ValidationError(PlainText<String>),
+    ValidationError(Json<ApiError>),
 
     #[oai(status = 403)]
-    Forbidden(PlainText<String>),
+    Forbidden(Json<ApiError>),
 
     #[oai(status = 404)]
-    NotFound(PlainText<String>),
+    NotFound(Json<ApiError>),
 
-    /// No free spot — see `RosterConflict::kind`.
+    /// No free spot — see `ApiError::kind`.
     #[oai(status = 409)]
-    Conflict(Json<RosterConflict>),
+    Conflict(Json<ApiError>),
 }
 
 pub(super) struct WaitlistApi;
@@ -346,31 +346,33 @@ impl WaitlistApi {
         let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
             Some(a) => a,
             None => {
-                return Ok(MoveInFromWaitlistResponse::NotFound(PlainText(
-                    "match not found".into(),
-                )));
+                return Ok(MoveInFromWaitlistResponse::NotFound(Json(ApiError::new(
+                    ApiErrorKind::NotFound,
+                    "match not found",
+                ))));
             }
         };
         if !caller_is_match_admin(dao, &agg, &uid).await? {
-            return Ok(MoveInFromWaitlistResponse::Forbidden(PlainText(
-                "only a match admin can move someone in off the waitlist".into(),
-            )));
+            return Ok(MoveInFromWaitlistResponse::Forbidden(Json(ApiError::new(
+                ApiErrorKind::Forbidden,
+                "only a match admin can move someone in off the waitlist",
+            ))));
         }
         let Some(entry) = dao
             .get_waitlist_entry(&match_id, &user_id)
             .await
             .map_err(dao_internal)?
         else {
-            return Ok(MoveInFromWaitlistResponse::NotFound(PlainText(
-                "that user isn't on this match's waitlist".into(),
-            )));
+            return Ok(MoveInFromWaitlistResponse::NotFound(Json(ApiError::new(
+                ApiErrorKind::NotFound,
+                "that user isn't on this match's waitlist",
+            ))));
         };
 
         if let Some((kind, message)) = full_reason(&agg, entry.side_id.as_deref()) {
-            return Ok(MoveInFromWaitlistResponse::Conflict(Json(RosterConflict {
-                kind,
-                message: message.into(),
-            })));
+            return Ok(MoveInFromWaitlistResponse::Conflict(Json(ApiError::new(
+                kind, message,
+            ))));
         }
 
         // Moving a waiting player into a ranked match used to be refused
@@ -415,12 +417,9 @@ impl WaitlistApi {
             .await
         {
             return match e {
-                dao::DaoError::Conflict(_) => {
-                    Ok(MoveInFromWaitlistResponse::Conflict(Json(RosterConflict {
-                        kind: RosterConflictKind::SideFull,
-                        message: "no free spot".into(),
-                    })))
-                }
+                dao::DaoError::Conflict(_) => Ok(MoveInFromWaitlistResponse::Conflict(Json(
+                    ApiError::new(ApiErrorKind::SideFull, "no free spot"),
+                ))),
                 other => Err(dao_internal(other)),
             };
         }

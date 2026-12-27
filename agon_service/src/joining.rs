@@ -2,7 +2,7 @@
 
 use crate::mapping;
 use crate::mapping::{dao_internal, matches_played_for_sport, rating_ladder};
-use crate::models::{RosterConflictKind, WaitlistEntry};
+use crate::models::{ApiErrorKind, WaitlistEntry};
 use crate::permissions::caller_team_membership;
 use agon_services_core::dao;
 use poem::Result;
@@ -93,18 +93,18 @@ pub(crate) fn resolve_join_target(
 pub(crate) fn full_reason(
     agg: &dao::match_ops::MatchAggregate,
     target_side_id: Option<&str>,
-) -> Option<(RosterConflictKind, &'static str)> {
+) -> Option<(ApiErrorKind, &'static str)> {
     if let Some(max) = agg.effective_max_players()
         && agg.match_.total_player_count >= max as u64
     {
-        return Some((RosterConflictKind::MatchFull, "this match is full"));
+        return Some((ApiErrorKind::MatchFull, "this match is full"));
     }
     let target_side = target_side_id.and_then(|sid| agg.sides.iter().find(|s| s.side_id == sid));
     if let Some(side) = target_side
         && let Some(max) = side.max_players
         && side.player_count >= max
     {
-        return Some((RosterConflictKind::SideFull, "that side is full"));
+        return Some((ApiErrorKind::SideFull, "that side is full"));
     }
     None
 }
@@ -114,21 +114,21 @@ pub(crate) fn open_full_reason(
     agg: &dao::match_ops::MatchAggregate,
     target_side_id: Option<&str>,
     max_open_spots: Option<u32>,
-) -> Option<(RosterConflictKind, &'static str)> {
+) -> Option<(ApiErrorKind, &'static str)> {
     if let Some(reason) = full_reason(agg, target_side_id) {
         return Some(reason);
     }
     if let Some(max) = max_open_spots
         && agg.match_.open_joined_count >= max
     {
-        return Some((RosterConflictKind::MatchFull, "this match is full"));
+        return Some((ApiErrorKind::MatchFull, "this match is full"));
     }
     let target_side = target_side_id.and_then(|sid| agg.sides.iter().find(|s| s.side_id == sid));
     if let Some(side) = target_side
         && let Some(max) = side.max_open_spots
         && side.open_joined_count >= max
     {
-        return Some((RosterConflictKind::SideFull, "that side is full"));
+        return Some((ApiErrorKind::SideFull, "that side is full"));
     }
     None
 }

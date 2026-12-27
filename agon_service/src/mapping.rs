@@ -364,6 +364,41 @@ macro_rules! define_sport_dispatch {
             }
         }
 
+        /// Takes `last`, the log's newest event, back off `score`. `previous`
+        /// is the event before it. `false` if `score`'s sport can't, leaving
+        /// the log to be folded again.
+        pub fn revert_live_event(
+            score: &mut Score,
+            last: &LiveEventRecord,
+            previous: Option<&LiveEventRecord>,
+            format: Option<&MatchFormatRecord>,
+            side_ids: &[String],
+        ) -> bool {
+            match score {
+                $(
+                    Score::$variant(s) => {
+                        type S = agon_services_core::sports::$key::$variant;
+                        #[allow(unreachable_patterns)]
+                        let event = |r: &LiveEventRecord| match &r.payload {
+                            LiveEventPayloadRecord::$variant(e) => Some(<S as Sport>::live_event_from_record(e)),
+                            _ => None,
+                        };
+                        #[allow(unreachable_patterns)]
+                        let format = match format {
+                            Some(MatchFormatRecord::$variant(f)) => Some(<S as Sport>::format_from_record(f)),
+                            _ => None,
+                        };
+                        let Some(last) = event(last) else {
+                            return false;
+                        };
+                        let previous = previous.and_then(event);
+                        <S as Sport>::revert_event(s, &last, previous.as_ref(), format.as_ref(), side_ids)
+                    }
+                )+
+                Score::Simple(_) | Score::Sets(_) => false,
+            }
+        }
+
         /// The incremental live-scoring fast path: folds `new_events` into
         /// `score` in place. `false` if they couldn't be applied — an event for
         /// a different sport than `score`'s (already rejected earlier in

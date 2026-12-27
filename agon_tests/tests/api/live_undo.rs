@@ -1,9 +1,11 @@
 use crate::support::assertions::{assert_not_found, assert_status, assert_status_with_content};
 use crate::support::auth::new_user;
 use crate::support::live::{
-    append_live_events_raw, netball_foul_event_json, netball_goal_event_json, netball_match_input,
+    append_live_events_raw, football_match_input, netball_foul_event_json, netball_goal_event_json,
+    netball_match_input,
 };
-use crate::support::matches::{accept_match_invitation, iso_offset_hours};
+use crate::support::matches::{accept_match_invitation, create_match_input, iso_offset_hours};
+use openapi::apis::configuration::Configuration;
 use openapi::apis::default_api::*;
 use openapi::models;
 
@@ -622,4 +624,84 @@ async fn undoing_then_appending_then_undoing_the_new_event_stays_consistent() {
         .expect("list live events");
     let seqs: Vec<i32> = page.items.iter().map(|e| e.seq).collect();
     assert_eq!(seqs, vec![1]);
+}
+
+/// Records `events` one at a time, then undoes them all from the end. Each
+/// undo must give back the score the match had before that event.
+async fn assert_undo_restores_each_score(
+    config: &Configuration,
+    match_id: &str,
+    events: Vec<serde_json::Value>,
+) {
+    let mut scores = Vec::new();
+    let mut last_seq = 0;
+    for event in events {
+        let snapshot = append_live_events_raw(config, match_id, last_seq, vec![event]).await;
+        last_seq = snapshot.last_seq;
+        scores.push(*snapshot.score);
+    }
+
+    // Seqs are 1, 2, 3 and so on until the first undo.
+    for seq in (2..=scores.len()).rev() {
+        let undone = matches_match_id_live_events_seq_delete(config, match_id, seq as i32)
+            .await
+            .expect("undo");
+        assert_eq!(*undone.score, scores[seq - 2], "after undoing event {seq}");
+    }
+}
+
+#[tokio::test]
+async fn undo_restores_the_previous_football_score() {
+    let (owner_config, _owner) = new_user().await;
+    let (_invitee_config, invitee) = new_user().await;
+    let created = matches_post(&owner_config, football_match_input(&invitee.profile.id))
+        .await
+        .expect("create match");
+    let [a, b] = [&created.sides[0].id, &created.sides[1].id];
+    let goal = |side: &str| {
+        serde_json::json!({
+            "sport": "Football", "kind": "Goal", "side_id": side,
+            "own_goal": false, "penalty": false,
+        })
+    };
+    let kick_off = serde_json::json!({
+        "sport": "Football", "kind": "Period", "period": "kick_off",
+    });
+    let kick = serde_json::json!({
+        "sport": "Football", "kind": "PenaltyShootoutKick", "side_id": b, "scored": true,
+    });
+
+    assert_undo_restores_each_score(
+        &owner_config,
+        &created.id,
+        vec![kick_off, goal(a), goal(b), goal(a), kick],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn undo_restores_the_previous_badminton_score_and_server() {
+    let (owner_config, _owner) = new_user().await;
+    let (_invitee_config, invitee) = new_user().await;
+    let mut input = create_match_input(&invitee.profile.id);
+    input.match_type = models::MatchType::Badminton;
+    input.creator_side_client_id = Some("a".to_string());
+    let created = matches_post(&owner_config, input)
+        .await
+        .expect("create match");
+    let [a, b] = [&created.sides[0].id, &created.sides[1].id];
+    let point = |side: &str, server: &str| {
+        serde_json::json!({
+            "sport": "Badminton", "kind": "Point",
+            "side_id": side, "server_side_id": server,
+        })
+    };
+
+    // Past the end of the first game, with `b` serving first in the second.
+    let mut events = vec![point(b, a)];
+    events.push(point(a, b));
+    events.extend((0..20).map(|_| point(a, a)));
+    events.push(point(a, b));
+    events.push(point(b, a));
+    assert_undo_restores_each_score(&owner_config, &created.id, events).await;
 }

@@ -6,7 +6,7 @@ use crate::live_score::{
 use crate::mapping;
 use crate::mapping::{
     apply_new_live_events, dao_internal, derive_live_score, live_event_from_record,
-    match_score_from_record, match_score_to_record, new_live_event_to_dao,
+    match_score_from_record, match_score_to_record, new_live_event_to_dao, revert_live_event,
 };
 use crate::models::{ErrorMessage, Score};
 use crate::pagination::page_limit;
@@ -184,6 +184,65 @@ async fn score_after_append(
             }),
     );
     Ok(live_score_from_log(agg, &records))
+}
+
+/// The score once event `seq`, the log's last, is undone, worked out before
+/// the delete so the two can be saved in one transaction
+/// (`Dao::delete_live_event`). `None` means the match's sport doesn't support
+/// live scoring.
+///
+/// The fast path takes the event back off the saved score. Where the sport
+/// can't do that, it folds the rest of the log.
+async fn score_after_undo(
+    dao: &dao::Dao,
+    agg: &dao::match_ops::MatchAggregate,
+    seq: u32,
+) -> Result<Option<Score>> {
+    if let Some(score) = reverted_score(dao, agg, seq).await? {
+        return Ok(Some(score));
+    }
+    let mut records = dao
+        .list_live_events(&agg.match_.id)
+        .await
+        .map_err(dao_internal)?;
+    records.retain(|e| e.seq != seq);
+    Ok(live_score_from_log(agg, &records))
+}
+
+/// The saved score with event `seq` taken back off it. `None` if the saved
+/// score isn't caught up with the log, `seq` isn't the last event, or the
+/// sport can't reverse it.
+async fn reverted_score(
+    dao: &dao::Dao,
+    agg: &dao::match_ops::MatchAggregate,
+    seq: u32,
+) -> Result<Option<Score>> {
+    let match_id = agg.match_.id.as_str();
+    let Some(record) = dao
+        .get_match_score(match_id, &agg.match_.match_type)
+        .await
+        .map_err(dao_internal)?
+        .filter(|record| record.last_seq == Some(agg.match_.live_seq))
+    else {
+        return Ok(None);
+    };
+    let latest = dao
+        .list_latest_live_events(match_id, 2)
+        .await
+        .map_err(dao_internal)?;
+    let Some(last) = latest.first().filter(|e| e.seq == seq) else {
+        return Ok(None);
+    };
+    let side_ids: Vec<_> = agg.sides.iter().map(|s| s.side_id.clone()).collect();
+    let mut score = match_score_from_record(&record);
+    let reverted = revert_live_event(
+        &mut score,
+        last,
+        latest.get(1),
+        agg.match_.format.as_ref(),
+        &side_ids,
+    );
+    Ok(reverted.then_some(score))
 }
 
 /// The score the whole event log `records` adds up to.
@@ -574,12 +633,7 @@ impl LiveApi {
         // The score without this event, saved in the same transaction as the
         // delete. The counter after the delete is one past the one read now.
         let sport = &agg.match_.match_type;
-        let mut remaining = dao
-            .list_live_events(&match_id)
-            .await
-            .map_err(dao_internal)?;
-        remaining.retain(|e| e.seq != seq);
-        let Some(score) = live_score_from_log(&agg, &remaining) else {
+        let Some(score) = score_after_undo(dao, &agg, seq).await? else {
             return Ok(DeleteLiveEventResponse::ValidationError(Json(
                 ErrorMessage {
                     message: format!("sport `{sport}` does not support live scoring"),

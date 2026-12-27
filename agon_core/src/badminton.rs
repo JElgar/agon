@@ -69,6 +69,19 @@ impl Sport for Badminton {
         rally::apply_point::<Self>(score, point, &format);
     }
 
+    fn revert_event(
+        score: &mut RallyScore,
+        event: &BadmintonLiveEvent,
+        previous: Option<&BadmintonLiveEvent>,
+        format: Option<&BadmintonFormat>,
+        side_ids: &[String],
+    ) -> bool {
+        let format = format.cloned().unwrap_or_default();
+        let BadmintonLiveEvent::Point(point) = event;
+        let previous = previous.map(|BadmintonLiveEvent::Point(p)| p);
+        rally::revert_point::<Self>(score, point, previous, &format, side_ids)
+    }
+
     fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {
         rally::winner(score, side_ids)
     }

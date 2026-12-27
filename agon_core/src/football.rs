@@ -353,6 +353,47 @@ impl Sport for Football {
         }
     }
 
+    /// A period marker is left to a full fold: the score only keeps the
+    /// latest time of each, so the one before can't always be told.
+    fn revert_event(
+        score: &mut FootballScore,
+        event: &LiveEvent,
+        _previous: Option<&LiveEvent>,
+        _format: Option<&Format>,
+        _side_ids: &[String],
+    ) -> bool {
+        match event {
+            LiveEvent::Goal(g) => {
+                let Some(goals) = score.goals.as_mut().filter(|g| !g.is_empty()) else {
+                    return false;
+                };
+                if !take_one(&mut score.score, &g.side_id) {
+                    return false;
+                }
+                goals.pop();
+                true
+            }
+            LiveEvent::Card(_) => score.cards.as_mut().and_then(Vec::pop).is_some(),
+            LiveEvent::Substitution(_) => score.substitutions.as_mut().and_then(Vec::pop).is_some(),
+            LiveEvent::Period(_) => false,
+            LiveEvent::PenaltyShootoutKick(k) => {
+                let Some(kicks) = score.penalty_shootout.as_mut().filter(|k| !k.is_empty()) else {
+                    return false;
+                };
+                if k.scored
+                    && !score
+                        .penalty_shootout_score
+                        .as_mut()
+                        .is_some_and(|tally| take_one(tally, &k.side_id))
+                {
+                    return false;
+                }
+                kicks.pop();
+                true
+            }
+        }
+    }
+
     /// Level on goals falls back to the penalty-shootout tally.
     fn winner(score: &FootballScore, side_ids: &[String]) -> Option<String> {
         two_side_winner(side_ids, |sid| *score.score.get(sid).unwrap_or(&0) as i64).or_else(|| {
@@ -368,11 +409,25 @@ impl Sport for Football {
     }
 }
 
+/// Takes one off `side`'s tally, which only lists sides that have something.
+/// `false`, changing nothing, if `side` isn't in it.
+fn take_one(tally: &mut HashMap<String, u32>, side: &str) -> bool {
+    match tally.get_mut(side) {
+        Some(n) if *n > 1 => *n -= 1,
+        Some(_) => {
+            tally.remove(side);
+        }
+        None => return false,
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
 
     use super::*;
+    use crate::sport::test_support::{Rng, check_reverts};
 
     fn ts(minute: i64) -> DateTime<Utc> {
         Utc.timestamp_opt(1_700_000_000 + minute * 60, 0).unwrap()
@@ -654,6 +709,61 @@ mod tests {
         assert_eq!(
             Football::winner(&score, &side_ids),
             Some("riverside".to_string())
+        );
+    }
+
+    #[test]
+    fn reverting_an_event_matches_folding_without_it() {
+        let sides = ["a".to_string(), "b".to_string()];
+        let periods = [Period::KickOff, Period::HalfTime, Period::FullTime];
+        let (mut reverted, mut refused) = (0, 0);
+        for seed in 0..300 {
+            let mut rng = Rng::new(seed);
+            let events: Vec<_> = (0..rng.below(60))
+                .map(|i| {
+                    let side_id = rng.pick(&sides).clone();
+                    let event = match rng.below(10) {
+                        0 => LiveEvent::Period(PeriodEvent {
+                            period: *rng.pick(&periods),
+                        }),
+                        1 => LiveEvent::Card(CardEvent {
+                            side_id,
+                            player_id: "p".into(),
+                            color: CardColor::Yellow,
+                            minute: None,
+                            occurred_at: None,
+                        }),
+                        2 => LiveEvent::Substitution(SubstitutionEvent {
+                            side_id,
+                            player_in_id: "p".into(),
+                            player_out_id: "q".into(),
+                            minute: None,
+                            occurred_at: None,
+                        }),
+                        3 | 4 => LiveEvent::PenaltyShootoutKick(PenaltyShootoutKick {
+                            side_id,
+                            scored: rng.below(2) == 0,
+                        }),
+                        _ => LiveEvent::Goal(GoalEvent {
+                            side_id,
+                            scorer_player_id: None,
+                            assist_player_id: None,
+                            own_goal: false,
+                            penalty: false,
+                            minute: None,
+                            occurred_at: None,
+                        }),
+                    };
+                    (ts(i as i64), event)
+                })
+                .collect();
+            let (yes, no) = check_reverts::<Football>(&events, None, &sides);
+            reverted += yes;
+            refused += no;
+        }
+        assert!(
+            reverted > refused * 4,
+            "{reverted} reverted, {refused} refused"
         );
     }
 

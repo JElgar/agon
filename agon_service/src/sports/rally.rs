@@ -139,6 +139,22 @@ macro_rules! rally_sport {
                 );
             }
 
+            fn revert_event(
+                score: &mut $score,
+                event: &$event,
+                previous: Option<&$event>,
+                format: Option<&$format>,
+                side_ids: &[String],
+            ) -> bool {
+                <agon_core::$core::$sport as agon_core::sport::Sport>::revert_event(
+                    &mut score.inner,
+                    event,
+                    previous,
+                    format,
+                    side_ids,
+                )
+            }
+
             fn winner(score: &$score, side_ids: &[String]) -> Option<String> {
                 <agon_core::$core::$sport as agon_core::sport::Sport>::winner(
                     &score.inner,

@@ -355,7 +355,110 @@ impl Sport for Netball {
         }
     }
 
+    /// A period marker is left to a full fold: it replaces the score, so what
+    /// was there before it is gone.
+    fn revert_event(
+        score: &mut NetballScore,
+        event: &NetballLiveEvent,
+        _previous: Option<&NetballLiveEvent>,
+        _format: Option<&NetballFormat>,
+        _side_ids: &[String],
+    ) -> bool {
+        match event {
+            NetballLiveEvent::Goal(g) => {
+                let points = if g.two_points { 2 } else { 1 };
+                // A side the latest period marker listed stays listed on nil.
+                let listed = score
+                    .period
+                    .and_then(|p| score.period_scores.as_ref()?.get(&p))
+                    .is_some_and(|marker| marker.contains_key(&g.side_id));
+                let Some(goals) = score.goals.as_mut().filter(|g| !g.is_empty()) else {
+                    return false;
+                };
+                let Some(total) = score.score.get_mut(&g.side_id).filter(|n| **n >= points) else {
+                    return false;
+                };
+                *total -= points;
+                if *total == 0 && !listed {
+                    score.score.remove(&g.side_id);
+                }
+                goals.pop();
+                true
+            }
+            NetballLiveEvent::Foul(_) => score.fouls.as_mut().and_then(Vec::pop).is_some(),
+            NetballLiveEvent::Period(_) => false,
+        }
+    }
+
     fn winner(score: &NetballScore, side_ids: &[String]) -> Option<String> {
         two_side_winner(side_ids, |sid| *score.score.get(sid).unwrap_or(&0) as i64)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+
+    use super::*;
+    use crate::sport::test_support::{Rng, check_reverts};
+
+    #[test]
+    fn reverting_an_event_matches_folding_without_it() {
+        let sides = ["a".to_string(), "b".to_string()];
+        let periods = [
+            NetballPeriod::QuarterOneEnd,
+            NetballPeriod::QuarterTwoStart,
+            NetballPeriod::QuarterTwoEnd,
+        ];
+        let (mut reverted, mut refused) = (0, 0);
+        for seed in 0..300 {
+            let mut rng = Rng::new(seed);
+            let events: Vec<_> = (0..rng.below(60))
+                .map(|i| {
+                    let side_id = rng.pick(&sides).clone();
+                    let event = match rng.below(10) {
+                        // A marker may list either side, both or neither.
+                        0 => NetballLiveEvent::Period(NetballPeriodEvent {
+                            period: *rng.pick(&periods),
+                            score: {
+                                let mut score = HashMap::new();
+                                for id in &sides {
+                                    if rng.below(2) == 0 {
+                                        score.insert(id.clone(), rng.below(3) as u32);
+                                    }
+                                }
+                                score
+                            },
+                        }),
+                        1 => NetballLiveEvent::Foul(NetballFoulEvent {
+                            side_id,
+                            player_id: None,
+                            foul_kind: NetballFoulKind::Contact,
+                            minute: None,
+                            occurred_at: None,
+                        }),
+                        _ => NetballLiveEvent::Goal(NetballGoalEvent {
+                            side_id,
+                            scorer_player_id: None,
+                            scorer_position: None,
+                            two_points: rng.below(4) == 0,
+                            minute: None,
+                            occurred_at: None,
+                        }),
+                    };
+                    (
+                        Utc.timestamp_opt(1_700_000_000 + i as i64, 0).unwrap(),
+                        event,
+                    )
+                })
+                .collect();
+            let (yes, no) = check_reverts::<Netball>(&events, None, &sides);
+            reverted += yes;
+            refused += no;
+        }
+        assert!(
+            reverted > refused * 4,
+            "{reverted} reverted, {refused} refused"
+        );
     }
 }

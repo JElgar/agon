@@ -411,6 +411,32 @@ impl Dao {
             .await
     }
 
+    /// The log's last `count` events, newest first. A consistent read, so an
+    /// event just recorded or undone is reflected.
+    #[tracing::instrument(skip(self))]
+    pub async fn list_latest_live_events(
+        &self,
+        match_id: &str,
+        count: u32,
+    ) -> DaoResult<Vec<LiveEventRecord>> {
+        let page = self
+            .query_page(
+                self.client
+                    .query()
+                    .table_name(self.table())
+                    .key_condition_expression("#pk = :pk AND begins_with(SK, :sk)")
+                    .expression_attribute_names("#pk", ATTR_PK)
+                    .expression_attribute_values(":pk", s(Pk::Match(match_id.into()).to_string()))
+                    .expression_attribute_values(":sk", s(Sk::live_event_prefix()))
+                    .scan_index_forward(false)
+                    .consistent_read(true),
+                None,
+                count,
+            )
+            .await?;
+        Ok(page.items)
+    }
+
     /// One page of the match's live event log, oldest first (`seq` order —
     /// the zero-padded key sorts numerically). What `GET
     /// /matches/:id/live/events` actually serves.

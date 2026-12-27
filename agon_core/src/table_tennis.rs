@@ -66,6 +66,19 @@ impl Sport for TableTennis {
         rally::apply_point::<Self>(score, point, &format);
     }
 
+    fn revert_event(
+        score: &mut RallyScore,
+        event: &TableTennisLiveEvent,
+        previous: Option<&TableTennisLiveEvent>,
+        format: Option<&TableTennisFormat>,
+        side_ids: &[String],
+    ) -> bool {
+        let format = format.cloned().unwrap_or_default();
+        let TableTennisLiveEvent::Point(point) = event;
+        let previous = previous.map(|TableTennisLiveEvent::Point(p)| p);
+        rally::revert_point::<Self>(score, point, previous, &format, side_ids)
+    }
+
     fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {
         rally::winner(score, side_ids)
     }

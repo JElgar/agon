@@ -166,12 +166,64 @@ pub fn apply_point<S: RallySport>(
             return;
         }
     }
+    score.server_side_id = next_server::<S>(score, point, format);
+}
+
+/// The side expected to serve after `point`, which `score` already counts.
+fn next_server<S: RallySport>(
+    score: &RallyScore,
+    point: &RallyPointEvent,
+    format: &S::Format,
+) -> Option<String> {
     let server = &point.server_side_id;
-    score.server_side_id = if S::serve_changes(score, point, format) {
+    if S::serve_changes(score, point, format) {
         score.games.keys().find(|id| *id != server).cloned()
     } else {
         Some(server.clone())
+    }
+}
+
+/// Takes `point`, the last in the log, back off `score`. `previous` is the
+/// point before it, which decides who is expected to serve again. See
+/// [`Sport::revert_event`].
+///
+/// Refuses once the match is decided: points after that are ignored, so the
+/// score doesn't say whether `point` was one of them or the one that won it.
+pub fn revert_point<S: RallySport>(
+    score: &mut RallyScore,
+    point: &RallyPointEvent,
+    previous: Option<&RallyPointEvent>,
+    format: &S::Format,
+    side_ids: &[String],
+) -> bool {
+    let Some(previous) = previous else {
+        *score = RallyScore::new(side_ids);
+        return true;
     };
+    if score.winner_side_id.is_some() || !side_ids.contains(&point.side_id) {
+        return false;
+    }
+    // A game at nil-nil was opened by `point` winning the one before.
+    let won_a_game = score.games.values().all(|g| g.last() == Some(&0));
+    let index = score
+        .games_finished()
+        .saturating_sub(usize::from(won_a_game));
+    let has_the_point = score
+        .games
+        .get(&point.side_id)
+        .and_then(|g| g.get(index))
+        .is_some_and(|points| *points > 0);
+    if !has_the_point {
+        return false;
+    }
+    for (side, games) in &mut score.games {
+        games.truncate(index + 1);
+        if *side == point.side_id {
+            games[index] -= 1;
+        }
+    }
+    score.server_side_id = next_server::<S>(score, previous, format);
+    true
 }
 
 /// The side that has won the match, or the one ahead on games when it ended
@@ -191,6 +243,7 @@ mod tests {
     use chrono::{DateTime, TimeZone, Utc};
 
     use super::*;
+    use crate::sport::test_support::{Rng, check_reverts};
 
     const RULES: RallyRules = RallyRules {
         games_to_win: Some(2),
@@ -326,6 +379,83 @@ mod tests {
         let s = play(RULES, &[("a", 1), ("b", 1)]);
         assert_eq!(s.server_side_id.as_deref(), Some("b"));
         assert_eq!(play(RULES, &[("a", 22)]).server_side_id, None);
+    }
+
+    /// Every rally sport's reverts, against random matches. The scorer picks
+    /// the server for a game's first point, and now and then names one the
+    /// score didn't expect.
+    #[test]
+    fn reverting_a_point_matches_folding_without_it() {
+        use crate::badminton::{Badminton, BadmintonFormat, BadmintonLiveEvent};
+        use crate::squash::{Squash, SquashFormat, SquashLiveEvent};
+        use crate::table_tennis::{TableTennis, TableTennisFormat, TableTennisLiveEvent};
+
+        fn check<S: RallySport>(
+            format: &S::Format,
+            wrap: impl Fn(RallyPointEvent) -> S::LiveEvent,
+        ) {
+            let at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
+            let sides = sides();
+            let (mut reverted, mut refused) = (0, 0);
+            for seed in 0..300 {
+                let mut rng = Rng::new(seed);
+                let mut score = S::new_score(&sides);
+                let mut events = Vec::new();
+                // A couple of points are still sent once a match is decided.
+                let mut after_the_end = 2;
+                for _ in 0..rng.below(120) {
+                    if score.winner_side_id.is_some() {
+                        if after_the_end == 0 {
+                            break;
+                        }
+                        after_the_end -= 1;
+                    }
+                    let server_side_id = match score.server_side_id.clone() {
+                        Some(server) if rng.below(10) > 0 => server,
+                        _ => rng.pick(&sides).clone(),
+                    };
+                    let event = wrap(RallyPointEvent {
+                        side_id: rng.pick(&sides).clone(),
+                        server_side_id,
+                        player_id: None,
+                    });
+                    S::apply_event(&mut score, at, &event, Some(format));
+                    events.push((at, event));
+                }
+                let (yes, no) = check_reverts::<S>(&events, Some(format), &sides);
+                reverted += yes;
+                refused += no;
+            }
+            assert!(
+                reverted > refused * 4,
+                "{reverted} reverted, {refused} refused"
+            );
+        }
+
+        for games_to_win in [Some(2), None] {
+            check::<Badminton>(
+                &BadmintonFormat {
+                    games_to_win,
+                    points_per_game: 5,
+                    point_cap: 7,
+                },
+                BadmintonLiveEvent::Point,
+            );
+            check::<Squash>(
+                &SquashFormat {
+                    games_to_win,
+                    points_per_game: 5,
+                },
+                SquashLiveEvent::Point,
+            );
+            check::<TableTennis>(
+                &TableTennisFormat {
+                    games_to_win,
+                    points_per_game: 5,
+                },
+                TableTennisLiveEvent::Point,
+            );
+        }
     }
 
     #[test]

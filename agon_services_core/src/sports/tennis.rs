@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::SportRecord;
 
@@ -21,15 +21,45 @@ pub struct TennisScoreRecord {
     pub tiebreak: bool,
     #[serde(default)]
     pub points_won: HashMap<String, u32>,
-    /// Every point recorded, in order.
-    #[serde(default)]
-    pub points: Vec<TennisPointEventRecord>,
+    /// Counts per player. Some stored scores have the match's list of
+    /// `points` here instead, which is counted up on read.
+    #[serde(default, alias = "points", deserialize_with = "player_stats_or_points")]
+    pub player_stats: HashMap<String, TennisMatchStatsRecord>,
     #[serde(default)]
     pub second_serve: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_side_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub winner_side_id: Option<String>,
+}
+
+fn player_stats_or_points<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<HashMap<String, TennisMatchStatsRecord>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        PlayerStats(HashMap<String, TennisMatchStatsRecord>),
+        Points(Vec<TennisPointEventRecord>),
+    }
+    let points = match Stored::deserialize(deserializer)? {
+        Stored::PlayerStats(stats) => return Ok(stats),
+        Stored::Points(points) => points,
+    };
+    let mut out: HashMap<String, TennisMatchStatsRecord> = HashMap::new();
+    for point in points {
+        let (Some(player), Some(kind)) = (point.player_id, point.point_kind) else {
+            continue;
+        };
+        let stats = out.entry(player).or_default();
+        *match kind {
+            TennisPointKindRecord::Ace => &mut stats.aces,
+            TennisPointKindRecord::DoubleFault => &mut stats.double_faults,
+            TennisPointKindRecord::Winner => &mut stats.winners,
+            TennisPointKindRecord::UnforcedError => &mut stats.unforced_errors,
+        } += 1;
+    }
+    Ok(out)
 }
 
 /// Stored form of `agon_core::tennis::TennisFormat`.
@@ -56,9 +86,6 @@ pub struct TennisFaultEventRecord {
     pub side_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player_id: Option<String>,
-    /// RFC3339, same string convention as `LiveEventRecord::occurred_at`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub occurred_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -71,9 +98,6 @@ pub struct TennisPointEventRecord {
     /// same key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub point_kind: Option<TennisPointKindRecord>,
-    /// RFC3339, same string convention as `LiveEventRecord::occurred_at`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub occurred_at: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -103,8 +127,7 @@ impl SportRecord for Tennis {
         &["aces", "double_faults", "winners", "unforced_errors"];
 
     /// Counts the aces, double faults, winners and unforced errors the
-    /// scorer attributed to this player. A result with no point log (a
-    /// hand-entered one) has none.
+    /// scorer attributed to this player. A result entered by hand has none.
     fn match_stats(
         score: &TennisScoreRecord,
         player_ids: &[&str],
@@ -112,19 +135,9 @@ impl SportRecord for Tennis {
         _side: &TennisSideResultRecord,
     ) -> TennisMatchStatsRecord {
         let mut out = TennisMatchStatsRecord::default();
-        for point in &score.points {
-            let Some(player) = point.player_id.as_deref() else {
-                continue;
-            };
-            if !player_ids.contains(&player) {
-                continue;
-            }
-            match point.point_kind {
-                Some(TennisPointKindRecord::Ace) => out.aces += 1,
-                Some(TennisPointKindRecord::DoubleFault) => out.double_faults += 1,
-                Some(TennisPointKindRecord::Winner) => out.winners += 1,
-                Some(TennisPointKindRecord::UnforcedError) => out.unforced_errors += 1,
-                None => {}
+        for player in player_ids {
+            if let Some(stats) = score.player_stats.get(*player) {
+                Self::add_match_stats(&mut out, stats);
             }
         }
         out
@@ -202,53 +215,91 @@ pub struct TennisMatchStatsRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dao::records::ScoreRecord;
 
-    fn point(
-        side: &str,
-        player: Option<&str>,
-        kind: Option<TennisPointKindRecord>,
-    ) -> TennisPointEventRecord {
-        TennisPointEventRecord {
-            side_id: side.into(),
-            player_id: player.map(Into::into),
-            point_kind: kind,
-            occurred_at: None,
-        }
-    }
-
-    fn score(points: Vec<TennisPointEventRecord>) -> TennisScoreRecord {
+    fn score(player_stats: HashMap<String, TennisMatchStatsRecord>) -> TennisScoreRecord {
         TennisScoreRecord {
             sets: HashMap::from([("a".into(), vec![6, 3]), ("b".into(), vec![4, 6])]),
             sets_won: HashMap::from([("a".into(), 1), ("b".into(), 1)]),
             game_points: HashMap::new(),
             tiebreak: false,
             points_won: HashMap::new(),
-            points,
+            player_stats,
             second_serve: false,
             server_side_id: None,
             winner_side_id: None,
         }
     }
 
+    fn stats(aces: u64, double_faults: u64) -> TennisMatchStatsRecord {
+        TennisMatchStatsRecord {
+            aces,
+            double_faults,
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn counts_only_this_players_attributed_shots() {
-        let s = score(vec![
-            point("a", Some("p1"), Some(TennisPointKindRecord::Ace)),
-            point("a", Some("p1"), Some(TennisPointKindRecord::Winner)),
-            point("b", Some("p1"), Some(TennisPointKindRecord::DoubleFault)),
-            point("a", Some("p2"), Some(TennisPointKindRecord::Ace)),
-            point("a", None, Some(TennisPointKindRecord::Ace)),
-            point("a", Some("p1"), None),
-        ]);
+    fn match_stats_are_the_given_players_counts() {
+        let s = score([("p1".into(), stats(3, 1)), ("p2".into(), stats(1, 0))].into());
         let side = Tennis::side_result(&s, "a");
-        let stats = Tennis::match_stats(&s, &["p1"], None, &side);
-        assert_eq!((stats.aces, stats.winners, stats.double_faults), (1, 1, 1));
-        assert_eq!(stats.unforced_errors, 0);
+        let of = |players: &[&str]| Tennis::match_stats(&s, players, None, &side);
+        assert_eq!(of(&["p1"]), stats(3, 1));
+        assert_eq!(of(&["p1", "p2"]), stats(4, 1));
+        assert_eq!(of(&["p3"]), stats(0, 0));
+    }
+
+    #[test]
+    fn a_stored_score_round_trips_through_dynamodb() {
+        let record = ScoreRecord::Tennis(score([("p1".into(), stats(3, 1))].into()));
+        let item: serde_dynamo::Item = serde_dynamo::to_item(&record).unwrap();
+        let back: ScoreRecord = serde_dynamo::from_item(item).unwrap();
+        assert_eq!(back, record);
+    }
+
+    /// The shape stored while the score kept every point.
+    #[test]
+    fn a_stored_list_of_points_reads_as_counts() {
+        let at = "2026-12-20T10:00:00.000Z";
+        let stored = serde_json::json!({
+            "type": "tennis",
+            "sets": {"a": [6, 3], "b": [4, 6]},
+            "sets_won": {"a": 1, "b": 1},
+            "points_won": {},
+            "points": [
+                {"side_id": "a", "player_id": "p1", "point_kind": "ace", "occurred_at": at},
+                {"side_id": "b", "player_id": "p1", "point_kind": "double_fault", "occurred_at": at},
+                {"side_id": "a", "player_id": "p1", "point_kind": "ace"},
+                {"side_id": "a", "player_id": "p1", "occurred_at": at},
+                {"side_id": "a", "point_kind": "ace"},
+            ],
+        });
+        let expected = ScoreRecord::Tennis(score([("p1".into(), stats(2, 1))].into()));
+        let item: serde_dynamo::Item = serde_dynamo::to_item(&stored).unwrap();
+        assert_eq!(
+            serde_dynamo::from_item::<_, ScoreRecord>(item).unwrap(),
+            expected
+        );
+        let mut empty = stored;
+        empty["points"] = serde_json::json!([]);
+        assert_eq!(
+            serde_json::from_value::<ScoreRecord>(empty).unwrap(),
+            ScoreRecord::Tennis(score(HashMap::new()))
+        );
+    }
+
+    #[test]
+    fn a_stored_point_event_with_its_own_time_still_reads() {
+        let event: TennisLiveEventRecord = serde_json::from_value(serde_json::json!({
+            "kind": "point", "side_id": "a", "occurred_at": "2026-12-20T10:00:00.000Z",
+        }))
+        .unwrap();
+        assert!(matches!(event, TennisLiveEventRecord::Point(p) if p.side_id == "a"));
     }
 
     #[test]
     fn side_result_sums_sets_and_games() {
-        let s = score(Vec::new());
+        let s = score(HashMap::new());
         let r = Tennis::side_result(&s, "a");
         assert_eq!((r.sets_for, r.sets_against), (1, 1));
         assert_eq!((r.games_for, r.games_against), (9, 10));

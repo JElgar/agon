@@ -62,7 +62,7 @@ export interface LiveContext {
 }
 
 /** The server caps a batch at `MAX_LIVE_EVENTS_PER_BATCH`. */
-const MAX_BATCH = 99
+const MAX_BATCH = 98
 const MAX_CONFLICTS = 5
 const RETRY_BASE_MS = 2_000
 const RETRY_MAX_MS = 30_000

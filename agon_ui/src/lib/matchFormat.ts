@@ -147,7 +147,8 @@ export function rallyFormat(sport: RallyFormat['sport'], format: unknown): Rally
   }
 }
 
-/** "Best of 3 games to 21". */
+/** "Best of 3 games to 21", or "Games to 21, no limit". */
 export function rallyFormatSummary(format: RallyFormat): string {
+  if (!format.games_to_win) return `Games to ${format.points_per_game}, no limit`
   return `Best of ${format.games_to_win * 2 - 1} games to ${format.points_per_game}`
 }

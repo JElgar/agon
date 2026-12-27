@@ -44,8 +44,9 @@ pub(crate) trait Sport: SportRecord {
     /// A side's scoreline, summed for a team: its `SportSideResult` field.
     type SideResult: ApiType;
 
-    /// The score before any live event has been recorded.
-    fn new_score() -> Self::Score;
+    /// The score before any live event has been recorded, for a match between
+    /// `side_ids`.
+    fn new_score(side_ids: &[String]) -> Self::Score;
 
     /// Folds one live event into `score`. `occurred_at` is the recording
     /// device's clock, which is the authoritative time for the event.
@@ -61,8 +62,9 @@ pub(crate) trait Sport: SportRecord {
     fn from_events(
         events: &[(DateTime<Utc>, Self::LiveEvent)],
         format: Option<&Self::Format>,
+        side_ids: &[String],
     ) -> Self::Score {
-        let mut score = Self::new_score();
+        let mut score = Self::new_score(side_ids);
         for (occurred_at, event) in events {
             Self::apply_event(&mut score, *occurred_at, event, format);
         }

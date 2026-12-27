@@ -40,6 +40,7 @@ export function RacketLiveScoring({
   rows,
   winnerSideId,
   started,
+  openEnded,
   note,
   append,
   onPoint,
@@ -50,6 +51,8 @@ export function RacketLiveScoring({
   rows: [RacketScoreRow, RacketScoreRow]
   winnerSideId?: string
   started: boolean
+  /** Nothing ends the match but the scorer finishing it. */
+  openEnded?: boolean
   note?: string
   append: { isPending: boolean; error: Error | null }
   onPoint: (sideId: string) => void
@@ -146,8 +149,13 @@ export function RacketLiveScoring({
           </div>
           {children}
           {started && (
-            <Button variant="ghost" size="sm" disabled={finishMatch.isPending} onClick={() => finishMatch.mutate()}>
-              {finishMatch.isPending ? 'Finishing…' : 'Finish match early'}
+            <Button
+              variant={openEnded ? 'outline' : 'ghost'}
+              size={openEnded ? 'lg' : 'sm'}
+              disabled={finishMatch.isPending}
+              onClick={() => finishMatch.mutate()}
+            >
+              {finishMatch.isPending ? 'Finishing…' : openEnded ? 'Finish match' : 'Finish match early'}
             </Button>
           )}
         </>

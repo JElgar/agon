@@ -1218,6 +1218,7 @@ export function TennisFeedCardBody({
   nameB,
   sport,
   sets,
+  decided,
   aWon,
   bWon,
   isLive,
@@ -1234,6 +1235,8 @@ export function TennisFeedCardBody({
   /** Games per set (badminton: points per game) by side id, live or final.
    *  `null` before any are recorded. */
   sets: Record<string, number[]> | null
+  /** How many of `sets` are finished (see `decidedSets`). */
+  decided: number
   aWon?: boolean
   bWon?: boolean
   isLive?: boolean
@@ -1350,14 +1353,14 @@ export function TennisFeedCardBody({
 
         {isScheduled && <ScheduledInfoRow startsAt={startsAt} location={match.location} />}
 
-        {!isLive && !isScheduled && winnerName && setCount > 0 && (
+        {!isLive && !isScheduled && winnerName && decided > 0 && (
           <div className="mt-3 flex items-center gap-2.5">
             <div className="flex">
               <Avatar name={nameA} size="sm" className="border-2 border-card" />
               <Avatar name={nameB} size="sm" className="-ml-2 border-2 border-card" />
             </div>
             <span className="text-sm text-muted-foreground">
-              <b className="font-semibold text-foreground">{winnerName}</b> won in {setsCountWord(setCount)} {unit}s
+              <b className="font-semibold text-foreground">{winnerName}</b> won in {setsCountWord(decided)} {decided === 1 ? unit : `${unit}s`}
             </span>
           </div>
         )}
@@ -1386,6 +1389,7 @@ export function SquashFeedCardBody({
   nameB,
   sport,
   sets,
+  decided,
   headline,
   aWon,
   bWon,
@@ -1398,10 +1402,14 @@ export function SquashFeedCardBody({
   sideB: MatchSide | undefined
   nameA: string
   nameB: string
-  sport: 'squash' | 'table_tennis'
+  sport: 'squash' | 'table_tennis' | 'badminton'
   /** Points per game by side id, live or final. `null` before any are
    *  recorded. */
   sets: Record<string, number[]> | null
+  /** How many of `sets` are finished (see `decidedSets`). A filled pill means
+   *  the game was won, so any after these get none, however far ahead one
+   *  side is. */
+  decided: number
   /** Games won per side — the same map `MatchCard`'s generic score box
    *  already derives via `headlineBySide` (a `Sets` score's headline is its
    *  count of sets/games won). */
@@ -1416,11 +1424,6 @@ export function SquashFeedCardBody({
   const setsA = sets?.[sideA?.id ?? ''] ?? []
   const setsB = sets?.[sideB?.id ?? ''] ?? []
   const gameCount = Math.max(setsA.length, setsB.length)
-  // A filled pill means the game was won, so a live match's current game gets
-  // none, however far ahead one side is.
-  const decidedGames = isLive
-    ? (headline[sideA?.id ?? ''] ?? 0) + (headline[sideB?.id ?? ''] ?? 0)
-    : gameCount
   const subtitle = `${sportLabel(sport)} · ${isLive ? (gameCount > 0 ? `Game ${gameCount}` : 'Live') : shortDate(startsAt)}`
 
   const gameRow = (
@@ -1445,13 +1448,13 @@ export function SquashFeedCardBody({
           {winner && <WinnerCheck />}
         </span>
         {games.length > 0 && (
-          <div className="mt-1.5 flex gap-1.5">
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
             {games.map((v, i) => (
               <span
                 key={i}
                 className={cn(
                   'flex h-[26px] min-w-[30px] shrink-0 items-center justify-center rounded-lg px-1 text-[13px] font-bold',
-                  i < decidedGames && setLeader(setsA, setsB, i) === mine
+                  i < decided && setLeader(setsA, setsB, i) === mine
                     ? 'bg-foreground text-background'
                     : 'bg-muted text-muted-foreground',
                 )}

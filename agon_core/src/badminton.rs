@@ -14,8 +14,11 @@ use crate::sport::Sport;
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct BadmintonFormat {
-    /// Games a side must win to take the match: 2 for best of three.
-    pub games_to_win: u32,
+    /// Games a side must win to take the match: 2 for best of three. Leave
+    /// out to play until the scorer ends the match, won by whoever has more
+    /// games.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
+    pub games_to_win: Option<u32>,
     /// Points a side needs to win a game, two clear. Normally 21.
     pub points_per_game: u32,
     /// The score that wins a game without being two clear. Normally 30.
@@ -25,7 +28,7 @@ pub struct BadmintonFormat {
 impl Default for BadmintonFormat {
     fn default() -> Self {
         Self {
-            games_to_win: 2,
+            games_to_win: Some(2),
             points_per_game: 21,
             point_cap: 30,
         }
@@ -57,13 +60,13 @@ impl Sport for Badminton {
 
     fn apply_event(
         score: &mut RallyScore,
-        occurred_at: DateTime<Utc>,
+        _occurred_at: DateTime<Utc>,
         event: &BadmintonLiveEvent,
         format: Option<&BadmintonFormat>,
     ) {
         let BadmintonLiveEvent::Point(point) = event;
         let format = format.cloned().unwrap_or_default();
-        rally::apply_point::<Self>(score, occurred_at, point, &format);
+        rally::apply_point::<Self>(score, point, &format);
     }
 
     fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {
@@ -81,7 +84,7 @@ impl RallySport for Badminton {
     }
 
     /// Winning a rally wins the serve.
-    fn next_server(score: &RallyScore, _: &BadmintonFormat) -> Option<String> {
-        score.last_rally_winner().map(Into::into)
+    fn next_server(_: &RallyScore, rally_winner: &str, _: &BadmintonFormat) -> Option<String> {
+        Some(rally_winner.into())
     }
 }

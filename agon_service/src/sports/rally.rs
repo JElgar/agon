@@ -12,8 +12,6 @@ use agon_services_core::sports::rally::{
     OpeningServeRecord, RallyPointEventRecord, RallyScoreRecord, RallySideResultRecord,
 };
 
-use crate::mapping::parse_ts_opt;
-
 /// Rally sports keep no personal bests.
 #[derive(Object)]
 pub struct RallyBests {}
@@ -43,8 +41,6 @@ pub(crate) fn side_result_from_record(rec: &RallySideResultRecord) -> RallySideR
 pub(crate) fn score_to_record(s: &RallyScore) -> RallyScoreRecord {
     RallyScoreRecord {
         games: s.games.clone(),
-        games_won: s.games_won.clone(),
-        points: s.points.iter().map(point_to_record).collect(),
         opening_serve: s.opening_serve.as_ref().map(opening_serve_to_record),
         server_side_id: s.server_side_id.clone(),
         winner_side_id: s.winner_side_id.clone(),
@@ -54,8 +50,6 @@ pub(crate) fn score_to_record(s: &RallyScore) -> RallyScoreRecord {
 pub(crate) fn score_from_record(rec: &RallyScoreRecord) -> RallyScore {
     RallyScore {
         games: rec.games.clone(),
-        games_won: rec.games_won.clone(),
-        points: rec.points.iter().map(point_from_record).collect(),
         opening_serve: rec.opening_serve.as_ref().map(opening_serve_from_record),
         server_side_id: rec.server_side_id.clone(),
         winner_side_id: rec.winner_side_id.clone(),
@@ -66,9 +60,6 @@ pub(crate) fn point_to_record(p: &RallyPointEvent) -> RallyPointEventRecord {
     RallyPointEventRecord {
         side_id: p.side_id.clone(),
         player_id: p.player_id.clone(),
-        occurred_at: p
-            .occurred_at
-            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
     }
 }
 
@@ -76,7 +67,6 @@ pub(crate) fn point_from_record(rec: &RallyPointEventRecord) -> RallyPointEvent 
     RallyPointEvent {
         side_id: rec.side_id.clone(),
         player_id: rec.player_id.clone(),
-        occurred_at: parse_ts_opt(&rec.occurred_at),
     }
 }
 
@@ -98,12 +88,11 @@ pub(crate) fn opening_serve_from_record(rec: &OpeningServeRecord) -> OpeningServ
 pub(crate) fn resolve_ids(
     s: &RallyScore,
     side_ids: &HashMap<String, String>,
-    player_ids: &HashMap<String, String>,
 ) -> Option<RallyScore> {
     let side = |id: &String| side_ids.get(id).cloned();
     // `None` stays absent; an unknown id fails the whole score.
-    let optional = |id: &Option<String>, ids: &HashMap<String, String>| match id {
-        Some(id) => ids.get(id).cloned().map(Some),
+    let optional = |id: &Option<String>| match id {
+        Some(id) => side(id).map(Some),
         None => Some(None),
     };
     Some(RallyScore {
@@ -112,22 +101,6 @@ pub(crate) fn resolve_ids(
             .iter()
             .map(|(id, points)| Some((side(id)?, points.clone())))
             .collect::<Option<_>>()?,
-        games_won: s
-            .games_won
-            .iter()
-            .map(|(id, games)| Some((side(id)?, *games)))
-            .collect::<Option<_>>()?,
-        points: s
-            .points
-            .iter()
-            .map(|p| {
-                Some(RallyPointEvent {
-                    side_id: side(&p.side_id)?,
-                    player_id: optional(&p.player_id, player_ids)?,
-                    occurred_at: p.occurred_at,
-                })
-            })
-            .collect::<Option<_>>()?,
         opening_serve: match &s.opening_serve {
             Some(serve) => Some(OpeningServe {
                 serving_side_id: side(&serve.serving_side_id)?,
@@ -135,8 +108,8 @@ pub(crate) fn resolve_ids(
             }),
             None => None,
         },
-        server_side_id: optional(&s.server_side_id, side_ids)?,
-        winner_side_id: optional(&s.winner_side_id, side_ids)?,
+        server_side_id: optional(&s.server_side_id)?,
+        winner_side_id: optional(&s.winner_side_id)?,
     })
 }
 
@@ -150,22 +123,16 @@ macro_rules! rally_sport {
         event: $event:ident, record: $record:ident { $($field:ident),+ $(,)? },
         events: { $($kind:ident($to_record:ident, $from_record:ident)),+ $(,)? }
     ) => {
-        /// The shared rally score plus live name/avatar for every player id
-        /// referenced anywhere in it, keyed by that same (match-scoped)
-        /// player id.
+        /// The shared rally score.
         #[derive(poem_openapi::Object)]
         pub(crate) struct $score {
             #[oai(flatten)]
             pub(crate) inner: agon_core::rally::RallyScore,
-            players: std::collections::HashMap<String, $crate::models::RosterPreviewPlayer>,
         }
 
         impl $score {
             fn new(inner: agon_core::rally::RallyScore) -> Self {
-                Self {
-                    inner,
-                    players: Default::default(),
-                }
+                Self { inner }
             }
         }
 
@@ -207,26 +174,23 @@ macro_rules! rally_sport {
                 score.inner.games.keys().map(String::as_str).collect()
             }
 
-            /// Each point's attributed player.
-            fn player_ids(score: &$score) -> Vec<String> {
-                let points = score.inner.points.iter();
-                points.filter_map(|p| p.player_id.clone()).collect()
+            /// The score names no players.
+            fn player_ids(_: &$score) -> Vec<String> {
+                Vec::new()
             }
 
             fn resolve_ids(
                 score: &$score,
                 side_ids: &std::collections::HashMap<String, String>,
-                player_ids: &std::collections::HashMap<String, String>,
+                _player_ids: &std::collections::HashMap<String, String>,
             ) -> Option<$score> {
-                $crate::sports::rally::resolve_ids(&score.inner, side_ids, player_ids)
-                    .map($score::new)
+                $crate::sports::rally::resolve_ids(&score.inner, side_ids).map($score::new)
             }
 
             fn set_players(
-                score: &mut $score,
-                players: std::collections::HashMap<String, $crate::models::RosterPreviewPlayer>,
+                _score: &mut $score,
+                _players: std::collections::HashMap<String, $crate::models::RosterPreviewPlayer>,
             ) {
-                score.players = players;
             }
 
             fn score_to_record(score: &$score) -> Self::ScoreRecord {
@@ -296,7 +260,6 @@ mod tests {
         BadmintonLiveEvent::Point(RallyPointEvent {
             side_id: side.into(),
             player_id: player.map(Into::into),
-            occurred_at: None,
         })
     }
 
@@ -312,13 +275,15 @@ mod tests {
         assert_eq!(serde_json::to_value(&record).unwrap()["kind"], "point");
         assert_eq!(Badminton::live_event_from_record(&record), events[0].1);
 
-        let format = BadmintonFormat {
-            games_to_win: 2,
-            points_per_game: 15,
-            point_cap: 21,
-        };
-        let record = Badminton::format_to_record(&format);
-        assert_eq!(Badminton::format_from_record(&record), format);
+        for games_to_win in [Some(2), None] {
+            let format = BadmintonFormat {
+                games_to_win,
+                points_per_game: 15,
+                point_cap: 21,
+            };
+            let record = Badminton::format_to_record(&format);
+            assert_eq!(Badminton::format_from_record(&record), format);
+        }
     }
 
     #[test]
@@ -346,16 +311,14 @@ mod tests {
     }
 
     #[test]
-    fn resolve_ids_maps_sides_and_players_and_rejects_unknowns() {
+    fn resolve_ids_maps_sides_and_rejects_unknowns() {
         let at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
-        let score = Badminton::from_events(&[(at, point("c1", Some("cp")))], None);
+        let score = Badminton::from_events(&[(at, point("c1", None))], None);
         let sides = HashMap::from([("c1".to_string(), "s1".to_string())]);
-        let players = HashMap::from([("cp".to_string(), "p1".to_string())]);
+        let players = HashMap::new();
         let resolved = Badminton::resolve_ids(&score, &sides, &players).unwrap();
         assert_eq!(resolved.inner.games["s1"], vec![1]);
         assert_eq!(resolved.inner.server_side_id.as_deref(), Some("s1"));
-        assert_eq!(resolved.inner.points[0].player_id.as_deref(), Some("p1"));
-        assert!(Badminton::resolve_ids(&score, &HashMap::new(), &players).is_none());
-        assert!(Badminton::resolve_ids(&score, &sides, &HashMap::new()).is_none());
+        assert!(Badminton::resolve_ids(&score, &players, &players).is_none());
     }
 }

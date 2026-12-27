@@ -8,7 +8,9 @@ use super::rally::{OpeningServeRecord, RallyPointEventRecord, rally_sport_record
 /// Stored form of `agon_core::table_tennis::TableTennisFormat`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TableTennisFormatRecord {
-    pub games_to_win: u32,
+    /// `None` plays on until the scorer ends the match.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub games_to_win: Option<u32>,
     pub points_per_game: u32,
 }
 

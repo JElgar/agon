@@ -60,7 +60,7 @@ export function racketLiveExtras(
   sideB: string | undefined,
   format: unknown,
 ): { points?: Record<string, string>; servingSideId?: string } | undefined {
-  if (score.type !== 'Tennis') return { servingSideId: rallyScoreFrom(score)?.server_side_id }
+  if (score.type !== 'Tennis') return { servingSideId: rallyScoreFrom(score)?.next_serve?.serving_side_id }
   if (!sideA || !sideB) return undefined
   const a = score.game_points[sideA] ?? 0
   const b = score.game_points[sideB] ?? 0

@@ -307,13 +307,10 @@ mod tests {
     /// Each rally sport's default rules, by playing one game to its target.
     #[test]
     fn folds_rally_sports_with_their_own_defaults() {
-        for (sport, points, serves) in [
-            ("badminton", 21, true),
-            ("squash", 11, true),
-            ("table_tennis", 11, false),
-        ] {
+        for (sport, points) in [("badminton", 21), ("squash", 11), ("table_tennis", 11)] {
             let play = |n: usize| {
-                let point = r#"{"occurred_at":"2023-11-14T22:13:20Z","event":{"kind":"Point","side_id":"a"}}"#;
+                let point = r#"{"occurred_at":"2023-11-14T22:13:20Z","event":{"kind":"Point","side_id":"a",
+                    "serve":{"serving_side_id":"a","receiving_side_id":"b"}}}"#;
                 let events = vec![point; n].join(",");
                 let input: FoldInput =
                     serde_json::from_str(&format!(r#"{{"sport":"{sport}","events":[{events}]}}"#))
@@ -328,7 +325,7 @@ mod tests {
             assert_eq!(play(points - 1).games_finished(), 0, "{sport}");
             let won = play(points);
             assert_eq!(won.games_won()["a"], 1, "{sport}");
-            assert_eq!(won.server_side_id.is_some(), serves, "{sport}");
+            assert!(won.next_serve.is_some(), "{sport}");
         }
     }
 
@@ -338,6 +335,10 @@ mod tests {
             occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
             event: badminton::BadmintonLiveEvent::Point(crate::rally::RallyPointEvent {
                 side_id: side.into(),
+                serve: crate::rally::Serve {
+                    serving_side_id: "a".into(),
+                    receiving_side_id: "b".into(),
+                },
                 player_id: None,
             }),
         };

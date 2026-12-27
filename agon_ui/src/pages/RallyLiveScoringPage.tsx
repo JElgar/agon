@@ -1,10 +1,11 @@
+import { useState } from 'react'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
 import { RacketLiveScoring, racketSides, type RacketScoreRow } from '@/components/agon/live/RacketLiveScoring'
 import { useAppendRallyEvent } from '@/hooks/useLiveScore'
 import { useMatchScore } from '@/hooks/useMatchScore'
 import { rallyFormat, rallyFormatSummary } from '@/lib/matchFormat'
-import { hasPoints, rallyRow, rallyScoreFrom, type RallySport } from '@/lib/rallyScore'
+import { finishedGames, hasPoints, rallyRow, rallyScoreFrom, type RallySport } from '@/lib/rallyScore'
 import { headlineBySide } from '@/lib/score'
 
 type Match = components['schemas']['Match']
@@ -25,18 +26,23 @@ export function RallyLiveScoringPage({ match, sport }: { match: Match; sport: Ra
   const started = hasPoints(score)
   const gamesWon = score ? headlineBySide(score) : {}
   const [wonA, wonB] = sides.map(({ id }) => gamesWon[id ?? ''] ?? 0)
-  const serverIndex = score?.server_side_id ? sides.findIndex(({ id }) => id === score.server_side_id) : -1
-  const setServer = (index: number) => {
-    const [server, receiver] = [sides[index].id, sides[1 - index].id]
-    if (server && receiver) append.mutate({ kind: 'Serve', serving_side_id: server, receiving_side_id: receiver })
-  }
+
+  // Before a game's first point the scorer can say who serves it. It is saved
+  // with that point, so it only changes afterwards by undoing the point.
+  const game = score ? finishedGames(score) : 0
+  const gameStarted = sides.some(({ id }) => rallyRow(score, id).points > 0)
+  const [picked, setPicked] = useState<{ game: number; index: number } | null>(null)
+  const nextIndex = score?.next_serve ? sides.findIndex(({ id }) => id === score.next_serve?.serving_side_id) : -1
+  const serverIndex = !gameStarted && picked?.game === game ? picked.index : nextIndex
+  const server = sides[serverIndex]?.id
+  const receiver = sides[1 - serverIndex]?.id
 
   const row = (index: number): RacketScoreRow => {
     const { games, points } = rallyRow(score, sides[index].id)
     return {
       sets: games.slice(-MAX_GAME_COLUMNS),
       points: String(score?.winner_side_id ? [wonA, wonB][index] : points),
-      serving: index === serverIndex,
+      serving: !score?.winner_side_id && index === serverIndex,
     }
   }
 
@@ -50,30 +56,31 @@ export function RallyLiveScoringPage({ match, sport }: { match: Match; sport: Ra
       openEnded={!format.games_to_win}
       note={format.games_to_win ? undefined : `Games won: ${wonA}–${wonB}`}
       append={append}
-      onPoint={(sideId) => append.mutate({ kind: 'Point', side_id: sideId })}
-    >
-      {serverIndex >= 0 ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="min-w-0"
-          disabled={append.isPending}
-          onClick={() => setServer(1 - serverIndex)}
-        >
-          <span className="truncate">Wrong server? Switch to {sides[1 - serverIndex].name}</span>
-        </Button>
-      ) : (
+      canScore={!scoreQuery.isPending && !!server && !!receiver}
+      onPoint={(sideId) => {
+        if (!server || !receiver) return
+        append.mutate({
+          kind: 'Point',
+          side_id: sideId,
+          serve: { serving_side_id: server, receiving_side_id: receiver },
+        })
+      }}
+      beforePoints={
+        !gameStarted &&
         !scoreQuery.isPending && (
           <div className="flex flex-col gap-3 rounded-xl border bg-card px-4 py-3">
-            <span className="text-sm font-medium">{started ? 'Who is serving now?' : 'Who serves first?'}</span>
-            <div className="grid grid-cols-2 gap-3">
+            <span id="first-server" className="text-sm font-medium">
+              {started ? 'Who serves first this game?' : 'Who serves first?'}
+            </span>
+            <div role="group" aria-labelledby="first-server" className="grid grid-cols-2 gap-3">
               {sides.map(({ id, name }, index) => (
                 <Button
                   key={index}
-                  variant="outline"
+                  variant={index === serverIndex ? 'default' : 'outline'}
+                  aria-pressed={index === serverIndex}
                   className="min-w-0"
                   disabled={append.isPending || !id}
-                  onClick={() => setServer(index)}
+                  onClick={() => setPicked({ game, index })}
                 >
                   <span className="truncate">{name}</span>
                 </Button>
@@ -81,7 +88,7 @@ export function RallyLiveScoringPage({ match, sport }: { match: Match; sport: Ra
             </div>
           </div>
         )
-      )}
-    </RacketLiveScoring>
+      }
+    />
   )
 }

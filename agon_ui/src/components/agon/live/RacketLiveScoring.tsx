@@ -43,7 +43,9 @@ export function RacketLiveScoring({
   openEnded,
   note,
   append,
+  canScore = true,
   onPoint,
+  beforePoints,
   children,
 }: {
   match: Match
@@ -55,7 +57,11 @@ export function RacketLiveScoring({
   openEnded?: boolean
   note?: string
   append: { isPending: boolean; error: Error | null }
+  /** Whether the next point can be awarded yet. */
+  canScore?: boolean
   onPoint: (sideId: string) => void
+  /** Sits above the point buttons, for anything to settle before a point. */
+  beforePoints?: React.ReactNode
   children?: React.ReactNode
 }) {
   const navigate = useNavigate()
@@ -134,13 +140,14 @@ export function RacketLiveScoring({
         </>
       ) : (
         <>
+          {beforePoints}
           <div className="grid grid-cols-2 gap-3">
             {sides.map(({ id, name }, index) => (
               <Button
                 key={index}
                 size="lg"
                 className="h-24 whitespace-normal text-base"
-                disabled={append.isPending || !id}
+                disabled={append.isPending || !canScore || !id}
                 onClick={() => id && onPoint(id)}
               >
                 Point to {name}

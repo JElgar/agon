@@ -41,8 +41,7 @@ pub(crate) fn side_result_from_record(rec: &RallySideResultRecord) -> RallySideR
 pub(crate) fn score_to_record(s: &RallyScore) -> RallyScoreRecord {
     RallyScoreRecord {
         games: s.games.clone(),
-        opening_serve: s.opening_serve.as_ref().map(serve_to_record),
-        server_side_id: s.server_side_id.clone(),
+        next_serve: s.next_serve.as_ref().map(serve_to_record),
         winner_side_id: s.winner_side_id.clone(),
     }
 }
@@ -50,8 +49,7 @@ pub(crate) fn score_to_record(s: &RallyScore) -> RallyScoreRecord {
 pub(crate) fn score_from_record(rec: &RallyScoreRecord) -> RallyScore {
     RallyScore {
         games: rec.games.clone(),
-        opening_serve: rec.opening_serve.as_ref().map(serve_from_record),
-        server_side_id: rec.server_side_id.clone(),
+        next_serve: rec.next_serve.as_ref().map(serve_from_record),
         winner_side_id: rec.winner_side_id.clone(),
     }
 }
@@ -59,6 +57,7 @@ pub(crate) fn score_from_record(rec: &RallyScoreRecord) -> RallyScore {
 pub(crate) fn point_to_record(p: &RallyPointEvent) -> RallyPointEventRecord {
     RallyPointEventRecord {
         side_id: p.side_id.clone(),
+        serve: serve_to_record(&p.serve),
         player_id: p.player_id.clone(),
     }
 }
@@ -66,18 +65,19 @@ pub(crate) fn point_to_record(p: &RallyPointEvent) -> RallyPointEventRecord {
 pub(crate) fn point_from_record(rec: &RallyPointEventRecord) -> RallyPointEvent {
     RallyPointEvent {
         side_id: rec.side_id.clone(),
+        serve: serve_from_record(&rec.serve),
         player_id: rec.player_id.clone(),
     }
 }
 
-pub(crate) fn serve_to_record(s: &Serve) -> ServeRecord {
+fn serve_to_record(s: &Serve) -> ServeRecord {
     ServeRecord {
         serving_side_id: s.serving_side_id.clone(),
         receiving_side_id: s.receiving_side_id.clone(),
     }
 }
 
-pub(crate) fn serve_from_record(rec: &ServeRecord) -> Serve {
+fn serve_from_record(rec: &ServeRecord) -> Serve {
     Serve {
         serving_side_id: rec.serving_side_id.clone(),
         receiving_side_id: rec.receiving_side_id.clone(),
@@ -90,26 +90,24 @@ pub(crate) fn resolve_ids(
     side_ids: &HashMap<String, String>,
 ) -> Option<RallyScore> {
     let side = |id: &String| side_ids.get(id).cloned();
-    // `None` stays absent; an unknown id fails the whole score.
-    let optional = |id: &Option<String>| match id {
-        Some(id) => side(id).map(Some),
-        None => Some(None),
-    };
     Some(RallyScore {
         games: s
             .games
             .iter()
             .map(|(id, points)| Some((side(id)?, points.clone())))
             .collect::<Option<_>>()?,
-        opening_serve: match &s.opening_serve {
+        // `None` stays absent; an unknown id fails the whole score.
+        next_serve: match &s.next_serve {
             Some(serve) => Some(Serve {
                 serving_side_id: side(&serve.serving_side_id)?,
                 receiving_side_id: side(&serve.receiving_side_id)?,
             }),
             None => None,
         },
-        server_side_id: optional(&s.server_side_id)?,
-        winner_side_id: optional(&s.winner_side_id)?,
+        winner_side_id: match &s.winner_side_id {
+            Some(id) => Some(side(id)?),
+            None => None,
+        },
     })
 }
 
@@ -207,25 +205,13 @@ macro_rules! rally_sport {
             }
 
             fn live_event_to_record(event: &$event) -> Self::LiveEventRecord {
-                match event {
-                    $event::Point(p) => {
-                        Self::LiveEventRecord::Point($crate::sports::rally::point_to_record(p))
-                    }
-                    $event::Serve(s) => {
-                        Self::LiveEventRecord::Serve($crate::sports::rally::serve_to_record(s))
-                    }
-                }
+                let $event::Point(p) = event;
+                Self::LiveEventRecord::Point($crate::sports::rally::point_to_record(p))
             }
 
             fn live_event_from_record(rec: &Self::LiveEventRecord) -> $event {
-                match rec {
-                    Self::LiveEventRecord::Point(p) => {
-                        $event::Point($crate::sports::rally::point_from_record(p))
-                    }
-                    Self::LiveEventRecord::Serve(s) => {
-                        $event::Serve($crate::sports::rally::serve_from_record(s))
-                    }
-                }
+                let Self::LiveEventRecord::Point(p) = rec;
+                $event::Point($crate::sports::rally::point_from_record(p))
             }
 
             fn match_stats_from_record(_: &Self::MatchStatsRecord) -> Self::MatchStats {
@@ -252,12 +238,14 @@ mod tests {
 
     use super::*;
     use crate::sports::Sport;
-    use agon_core::table_tennis::TableTennisLiveEvent;
-    use agon_services_core::sports::table_tennis::TableTennis;
 
     fn point(side: &str, player: Option<&str>) -> BadmintonLiveEvent {
         BadmintonLiveEvent::Point(RallyPointEvent {
             side_id: side.into(),
+            serve: Serve {
+                serving_side_id: "a".into(),
+                receiving_side_id: "b".into(),
+            },
             player_id: player.map(Into::into),
         })
     }
@@ -271,7 +259,9 @@ mod tests {
         assert_eq!(Badminton::score_from_record(&record).inner, score.inner);
 
         let record = Badminton::live_event_to_record(&events[0].1);
-        assert_eq!(serde_json::to_value(&record).unwrap()["kind"], "point");
+        let json = serde_json::to_value(&record).unwrap();
+        assert_eq!(json["kind"], "point");
+        assert_eq!(json["serve"]["serving_side_id"], "a");
         assert_eq!(Badminton::live_event_from_record(&record), events[0].1);
 
         for games_to_win in [Some(2), None] {
@@ -286,38 +276,18 @@ mod tests {
     }
 
     #[test]
-    fn a_serve_round_trips_and_resolves() {
-        let at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
-        let event = TableTennisLiveEvent::Serve(Serve {
-            serving_side_id: "c1".into(),
-            receiving_side_id: "c2".into(),
-        });
-        let record = TableTennis::live_event_to_record(&event);
-        let json = serde_json::to_value(&record).unwrap();
-        assert_eq!(json["kind"], "serve");
-        assert_eq!(TableTennis::live_event_from_record(&record), event);
-
-        let score = TableTennis::from_events(&[(at, event)], None);
-        let record = TableTennis::score_to_record(&score);
-        assert_eq!(TableTennis::score_from_record(&record).inner, score.inner);
-
-        let sides = HashMap::from([("c1", "s1"), ("c2", "s2")].map(|(k, v)| (k.into(), v.into())));
-        let resolved = TableTennis::resolve_ids(&score, &sides, &HashMap::new()).unwrap();
-        assert_eq!(resolved.inner.server_side_id.as_deref(), Some("s1"));
-        let opening = resolved.inner.opening_serve.unwrap();
-        assert_eq!(opening.receiving_side_id, "s2");
-        assert!(TableTennis::resolve_ids(&score, &HashMap::new(), &HashMap::new()).is_none());
-    }
-
-    #[test]
     fn resolve_ids_maps_sides_and_rejects_unknowns() {
         let at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
-        let score = Badminton::from_events(&[(at, point("c1", None))], None);
-        let sides = HashMap::from([("c1".to_string(), "s1".to_string())]);
+        let score = Badminton::from_events(&[(at, point("b", None))], None);
+        let sides = HashMap::from([("a", "s1"), ("b", "s2")].map(|(k, v)| (k.into(), v.into())));
         let players = HashMap::new();
         let resolved = Badminton::resolve_ids(&score, &sides, &players).unwrap();
-        assert_eq!(resolved.inner.games["s1"], vec![1]);
-        assert_eq!(resolved.inner.server_side_id.as_deref(), Some("s1"));
+        assert_eq!(resolved.inner.games["s2"], vec![1]);
+        let next = resolved.inner.next_serve.unwrap();
+        assert_eq!(
+            (&*next.serving_side_id, &*next.receiving_side_id),
+            ("s2", "s1")
+        );
         assert!(Badminton::resolve_ids(&score, &players, &players).is_none());
     }
 }

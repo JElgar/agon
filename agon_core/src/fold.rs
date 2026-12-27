@@ -370,8 +370,13 @@ mod tests {
         let start = format!(
             r#"{{{at},"event":{{"kind":"InningsStart","batting_side_id":"a","bowling_side_id":"b"}}}}"#
         );
-        let point =
-            |side: &str| format!(r#"{{{at},"event":{{"kind":"Point","side_id":"{side}"}}}}"#);
+        // Tennis points have no `serve`, and ignore it.
+        let point = |side: &str| {
+            format!(
+                r#"{{{at},"event":{{"kind":"Point","side_id":"{side}",
+                "serve":{{"serving_side_id":"a","receiving_side_id":"b"}}}}}}"#
+            )
+        };
         let goal = |side: &str| {
             format!(
                 r#"{{{at},"event":{{"kind":"Goal","side_id":"{side}","own_goal":false,

@@ -18,18 +18,17 @@ use agon_services_core::sports::football::{
     FootballCardColorRecord, FootballCardEventRecord, FootballFormatRecord,
     FootballGoalEventRecord, FootballLiveEventRecord, FootballMatchStatsRecord,
     FootballPenaltyShootoutKickRecord, FootballPeriodEventRecord, FootballPeriodRecord,
-    FootballScoreRecord, FootballStatsRecord, FootballSubstitutionEventRecord,
+    FootballScoreRecord, FootballSubstitutionEventRecord,
 };
 
-use crate::mapping::{best_figure_from_record, generic_stats_from_record, parse_ts, parse_ts_opt};
-use crate::models::{BestFigure, GenericPlayerStats};
+use crate::mapping::{parse_ts, parse_ts_opt};
+use crate::models::BestFigure;
 use crate::sports::Sport;
 
 impl Sport for Football {
     type Score = FootballScore;
     type Format = scoring::Format;
     type LiveEvent = scoring::LiveEvent;
-    type PlayerStats = FootballPlayerStats;
     type MatchStats = FootballMatchStats;
     type Bests = FootballBests;
     type SideResult = FootballSideResult;
@@ -328,19 +327,6 @@ impl Sport for Football {
         }
     }
 
-    fn stats_from_record(rec: &FootballStatsRecord) -> FootballPlayerStats {
-        FootballPlayerStats {
-            common: generic_stats_from_record(&rec.common),
-            goals: rec.goals as i32,
-            assists: rec.assists as i32,
-            best_goals: rec.best_goals.as_ref().map(best_figure_from_record),
-            best_goal_contributions: rec
-                .best_goal_contributions
-                .as_ref()
-                .map(best_figure_from_record),
-        }
-    }
-
     fn bests_from_record(rec: &FootballBestsRecord) -> FootballBests {
         let figure = |b: &agon_services_core::sports::bests::BestCount| BestFigure {
             value: b.value as i32,
@@ -390,21 +376,6 @@ pub struct FootballBests {
     /// Most goals in a single match.
     pub best_goals: Option<BestFigure>,
     /// Most goals plus assists in a single match.
-    pub best_goal_contributions: Option<BestFigure>,
-}
-
-/// Lifetime football stats: the common counters plus goals/assists derived
-/// from every confirmed match's goal log.
-#[derive(Object)]
-pub struct FootballPlayerStats {
-    #[oai(flatten)]
-    pub common: GenericPlayerStats,
-    pub goals: i32,
-    pub assists: i32,
-    /// Most goals scored in a single match.
-    pub best_goals: Option<BestFigure>,
-    /// Most goals + assists combined in a single match — a more complete
-    /// "best game" than assists alone.
     pub best_goal_contributions: Option<BestFigure>,
 }
 

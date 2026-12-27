@@ -111,24 +111,24 @@ export function TeamLeaguePage() {
       {ours && (
         <section
           aria-label="Position"
-          className="flex flex-col gap-4 rounded-[20px] bg-foreground p-[18px] text-background"
+          className="gold-wash-card flex flex-col gap-4 p-[18px]"
         >
           <div className="flex items-end justify-between gap-3">
             <div>
-              <div className="text-xs text-background/70">Position</div>
-              <div className="font-display text-[40px] leading-none font-extrabold text-warning">
+              <div className="text-xs text-muted-foreground">Position</div>
+              <div className="font-display text-[40px] leading-none font-extrabold dark:text-gold">
                 {ours.position}
                 <span className="text-lg">{ordinalSuffix(ours.position)}</span>
                 {teamCount > 0 && (
-                  <span className="text-base text-background/70"> of {teamCount}</span>
+                  <span className="text-base text-muted-foreground"> of {teamCount}</span>
                 )}
               </div>
             </div>
             <div className="text-right">
               <div className="font-display text-2xl font-extrabold">
-                {ours.row.points} <span className="text-sm text-background/70">pts</span>
+                {ours.row.points} <span className="text-sm text-muted-foreground">pts</span>
               </div>
-              <div className="text-xs text-background/70">
+              <div className="text-xs text-muted-foreground">
                 {[
                   ours.position > 1
                     ? `${ours.leader.points - ours.row.points} behind ${tableById.get(ours.leader.entrant_id)?.name ?? '1st'}`
@@ -140,7 +140,7 @@ export function TeamLeaguePage() {
               </div>
             </div>
           </div>
-          <div className="grid grid-cols-4 gap-2 border-t border-background/15 pt-3.5">
+          <div className="grid grid-cols-4 gap-2 border-t pt-3.5 dark:border-foreground/15">
             <Stat v={ours.row.played} l="Played" />
             <Stat v={`${ours.row.won}–${ours.row.drawn}–${ours.row.lost}`} l="W–D–L" />
             <Stat
@@ -285,7 +285,7 @@ function Stat({ v, l }: { v: string | number; l: string }) {
   return (
     <div>
       <div className="font-display text-lg font-extrabold">{v}</div>
-      <div className="text-[11px] text-background/70">{l}</div>
+      <div className="text-[11px] text-muted-foreground">{l}</div>
     </div>
   )
 }

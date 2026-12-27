@@ -19,11 +19,11 @@ use crate::membership::{
     UserMember,
 };
 use crate::models::{
-    BestFigure, Comment, ConfirmedScore, CreateMatchSeriesEndAfterNInput,
-    CreateMatchSeriesEndInput, CreateMatchSeriesEndNeverInput, CreateMatchSeriesEndOnDateInput,
-    DevicePlatform, FeedMatch, GenericPlayerStats, Location, Match, MatchOutcome, MatchPlayer,
-    MatchSeries, MatchSeriesOccurrence, MatchSeriesSide, MatchSeriesStatus, MatchSide, MatchSocial,
-    MatchStatus, MatchTournamentInfo, MatchType, PendingScore, Photo, RosterPreviewPlayer, Score,
+    Comment, ConfirmedScore, CreateMatchSeriesEndAfterNInput, CreateMatchSeriesEndInput,
+    CreateMatchSeriesEndNeverInput, CreateMatchSeriesEndOnDateInput, DevicePlatform, FeedMatch,
+    GenericPlayerStats, Location, Match, MatchOutcome, MatchPlayer, MatchSeries,
+    MatchSeriesOccurrence, MatchSeriesSide, MatchSeriesStatus, MatchSide, MatchSocial, MatchStatus,
+    MatchTournamentInfo, MatchType, PendingScore, Photo, RosterPreviewPlayer, Score,
     ScoreConfirmation, ScoreResponseKind, ScoreSubmission, ScoreSubmissionResponse,
     ScoreSubmissionStatus, SearchMatch, SetsScore, SimpleScore, SquadLabel, Tournament,
     TournamentEntry, TournamentEntryAudience, TournamentFormat, TournamentGenerationInput,
@@ -44,7 +44,7 @@ use agon_services_core::sports::SportRecord;
 use crate::sports::Sport;
 use agon_services_core::dao::live_score_ops::NewLiveEvent;
 use agon_services_core::dao::records::{
-    BestFigureRecord, CommentRecord, ConfirmedScoreRecord, DevicePlatform as DevicePlatformRecord,
+    CommentRecord, ConfirmedScoreRecord, DevicePlatform as DevicePlatformRecord,
     EligibilityRuleRecord, EmbeddedInvitationRecord, GenericSportStatsRecord,
     InvitationContextRecord, InvitationKindRecord, InvitationRecord, JoinLinkRecord,
     JoinLinkScopeRecord, LiveEventPayloadRecord, LiveEventRecord, LocationRecord,
@@ -254,7 +254,7 @@ macro_rules! define_sport_dispatch {
         /// DAO side.
         pub fn user_stats_from_record(stats: &UserStatsRecord) -> UserStats {
             UserStats {
-                $( $key: stats.$key.as_ref().map(<agon_services_core::sports::$key::$variant as Sport>::stats_from_record), )+
+                $( $key: stats.$key.as_ref().map(generic_stats_from_record), )+
                 $( $gkey: stats.$gkey.as_ref().map(generic_stats_from_record), )*
                 other: stats.other.as_ref().map(generic_stats_from_record),
             }
@@ -409,22 +409,13 @@ agon_services_core::for_each_sport!(define_sport_dispatch);
 /// unmet rather than silently falling back to a wrong count).
 pub fn matches_played_for_sport(stats: &UserStatsRecord, sport_tag: &str) -> u64 {
     match sport_tag {
-        "cricket" => stats
-            .cricket
-            .as_ref()
-            .map_or(0, |s| s.common.matches_played),
-        "football" => stats
-            .football
-            .as_ref()
-            .map_or(0, |s| s.common.matches_played),
-        "tennis" => stats.tennis.as_ref().map_or(0, |s| s.common.matches_played),
+        "cricket" => stats.cricket.as_ref().map_or(0, |s| s.matches_played),
+        "football" => stats.football.as_ref().map_or(0, |s| s.matches_played),
+        "tennis" => stats.tennis.as_ref().map_or(0, |s| s.matches_played),
         "badminton" => stats.badminton.as_ref().map_or(0, |s| s.matches_played),
         "squash" => stats.squash.as_ref().map_or(0, |s| s.matches_played),
         "table_tennis" => stats.table_tennis.as_ref().map_or(0, |s| s.matches_played),
-        "netball" => stats
-            .netball
-            .as_ref()
-            .map_or(0, |s| s.common.matches_played),
+        "netball" => stats.netball.as_ref().map_or(0, |s| s.matches_played),
         _ => 0,
     }
 }
@@ -718,14 +709,6 @@ pub(crate) fn generic_stats_from_record(rec: &GenericSportStatsRecord) -> Generi
         draws: rec.draws as i32,
         losses: rec.losses as i32,
         win_percentage,
-    }
-}
-
-/// Map a stored personal-best entry to the API model.
-pub(crate) fn best_figure_from_record(b: &BestFigureRecord) -> BestFigure {
-    BestFigure {
-        value: b.value as i32,
-        match_id: b.match_id.clone(),
     }
 }
 

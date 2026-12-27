@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::rally::{self, Rally, RallyPointEvent, RallyRules, RallyScore, RallySport};
+use crate::rally::{self, RallyPointEvent, RallyRules, RallyScore, RallySport};
 use crate::sport::Sport;
 
 /// How a match is scored. By default, best of 5 games to 11 points, two clear.
@@ -81,7 +81,7 @@ impl RallySport for Squash {
     }
 
     /// Winning a rally wins the serve.
-    fn serve_changes(rally: &Rally, _: &SquashFormat) -> bool {
-        !rally.server_won
+    fn serve_changes(_: &RallyScore, point: &RallyPointEvent, _: &SquashFormat) -> bool {
+        point.side_id != point.server_side_id
     }
 }

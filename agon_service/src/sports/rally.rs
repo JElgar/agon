@@ -140,7 +140,6 @@ macro_rules! rally_sport {
             type Score = $score;
             type Format = $format;
             type LiveEvent = $event;
-            type PlayerStats = $crate::models::GenericPlayerStats;
             type MatchStats = $crate::sports::rally::RallyMatchStats;
             type Bests = $crate::sports::rally::RallyBests;
             type SideResult = $crate::sports::rally::RallySideResult;
@@ -223,10 +222,6 @@ macro_rules! rally_sport {
                         $event::$kind($crate::sports::rally::$from_record(e))
                     } )+
                 }
-            }
-
-            fn stats_from_record(rec: &Self::StatsRecord) -> Self::PlayerStats {
-                $crate::mapping::generic_stats_from_record(rec)
             }
 
             fn match_stats_from_record(_: &Self::MatchStatsRecord) -> Self::MatchStats {

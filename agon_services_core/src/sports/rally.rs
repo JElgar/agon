@@ -98,8 +98,6 @@ pub struct RallyMatchStatsRecord {}
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RallyBestsRecord {}
 
-crate::personal_bests!(crate::dao::records::GenericSportStatsRecord {});
-
 /// Implements `SportRecord` for a rally sport's marker type:
 /// `rally_sport_record!(Squash, "Squash", SquashFormatRecord, RallyLiveEventRecord);`
 macro_rules! rally_sport_record {
@@ -110,7 +108,6 @@ macro_rules! rally_sport_record {
             type ScoreRecord = $crate::sports::rally::RallyScoreRecord;
             type FormatRecord = $format;
             type LiveEventRecord = $event;
-            type StatsRecord = $crate::dao::records::GenericSportStatsRecord;
             type MatchStatsRecord = $crate::sports::rally::RallyMatchStatsRecord;
             type BestsRecord = $crate::sports::rally::RallyBestsRecord;
             type SideResultRecord = $crate::sports::rally::RallySideResultRecord;
@@ -119,17 +116,10 @@ macro_rules! rally_sport_record {
             const SIDE_RESULT_FIELDS: &'static [&'static str] =
                 $crate::sports::rally::RallySideResultRecord::FIELDS;
 
-            fn contribution(
+            fn match_stats(
                 _score: &Self::ScoreRecord,
                 _player_ids: &[&str],
                 _format: Option<&Self::FormatRecord>,
-                _match_id: &str,
-            ) -> Self::StatsRecord {
-                Self::StatsRecord::default()
-            }
-
-            fn match_stats(
-                _contribution: &Self::StatsRecord,
                 _side: &Self::SideResultRecord,
             ) -> Self::MatchStatsRecord {
                 Self::MatchStatsRecord::default()

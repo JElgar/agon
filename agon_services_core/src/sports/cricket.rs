@@ -4,11 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use serde_json::{Value, json};
 
+use super::SportRecord;
 use super::bests::{
     BestCount, any_positive, best_count, match_id_of, stat_of, top_hit, top_hit_query,
 };
-use super::{PersonalBest, SportRecord};
-use crate::dao::records::{BestFigureRecord, GenericSportStatsRecord, default_true};
+use crate::dao::records::default_true;
 
 /// Cricket's stored score: the `ScoreRecord::Cricket` variant. Its stored shape is
 /// guarded by `agon_services_core/tests/cricket_score_record_roundtrip.rs`.
@@ -248,96 +248,6 @@ pub enum InningsEndReasonRecord {
     TargetReached,
 }
 
-// ===========================================================================
-// Stats (lifetime per-user totals, stored inline on the user's profile as
-// `stats.cricket` — see `crate::dao::records::UserStatsRecord`).
-// ===========================================================================
-
-/// Lifetime cricket stats: the common counters plus a batting/bowling summary
-/// derived from every confirmed match's box score, and each counter's
-/// personal-best single-match figure.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct CricketStatsRecord {
-    #[serde(flatten)]
-    pub common: GenericSportStatsRecord,
-    // As with `GenericSportStatsRecord`, every counter here is
-    // `#[serde(default)]`: only counters that were ever actually
-    // incremented get written to `stats.cricket` (see `Dao::stats_delta`),
-    // so e.g. a bowler who never batted has no `runs` attribute at all.
-    #[serde(default)]
-    pub runs: u64,
-    #[serde(default)]
-    pub wickets: u64,
-    #[serde(default)]
-    pub fours: u64,
-    #[serde(default)]
-    pub sixes: u64,
-    /// Legal balls faced while batting (career total).
-    #[serde(default)]
-    pub balls_faced: u64,
-    /// Times out as a batter — divisor for batting average. Not-out innings
-    /// aren't counted, same convention as the sport's own "average".
-    #[serde(default)]
-    pub dismissals: u64,
-    /// Catches taken (as the credited fielder on any dismissal, batting side
-    /// or bowling side — a catch isn't tied to which side this player was
-    /// fielding for in that innings).
-    #[serde(default)]
-    pub catches: u64,
-    /// Runs conceded while bowling (career total) — divisor for economy.
-    #[serde(default)]
-    pub runs_conceded: u64,
-    /// Legal balls bowled (career total) — divisor for economy, and the
-    /// source for the displayed "overs bowled". Summed as a raw ball count
-    /// rather than `Overs`, and — critically — each contributing match's
-    /// legal-ball count is computed from *that match's own*
-    /// `CricketFormatRecord::balls_per_over` (5-ball, 6-ball, whatever it
-    /// was), not a fixed assumption, so the accumulation itself is exact
-    /// regardless of how many different formats a career spans. The only
-    /// approximation left is display: turning a cross-format total back into
-    /// an "X overs Y balls" figure has to pick *some* over length, since a
-    /// blended career total isn't really in any one format — this uses the
-    /// standard 6-ball over, the same convention real-world career bowling
-    /// figures are always reported in regardless of which tournaments
-    /// contributed to them.
-    #[serde(default)]
-    pub balls_bowled: u64,
-    /// Highest score in a single match.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub best_runs: Option<BestFigureRecord>,
-    /// Best single-match bowling spell — most wickets, with the runs
-    /// conceded and overs bowled in that same spell so it isn't just a bare
-    /// wicket count. See `Dao::update_best_figures`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub best_bowling: Option<BestBowlingFiguresRecord>,
-}
-
-/// A personal-best single-match bowling spell: most wickets taken, plus the
-/// runs conceded and overs bowled in that same spell — e.g. "5 wickets for
-/// 32 runs off 5.4 overs", not just "5 wickets". Ranked by `wickets` alone
-/// (ties aren't broken by economy). See `Dao::update_best_figures`
-/// for why this only ever ratchets up, same as `BestFigureRecord`.
-///
-/// `overs` is the exact figure from that one match (in that match's own
-/// `balls_per_over`), not re-derived from a raw ball count under some
-/// assumed over length — unlike the career `balls_bowled` total above, a
-/// single match's own bowling figures have no cross-format ambiguity to
-/// approximate away.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct BestBowlingFiguresRecord {
-    pub wickets: u64,
-    pub runs_conceded: u64,
-    pub overs: OversRecord,
-    pub match_id: String,
-}
-
-impl PersonalBest for BestBowlingFiguresRecord {
-    const RANK_FIELD: &'static str = "wickets";
-    fn rank(&self) -> u64 {
-        self.wickets
-    }
-}
-
 /// Cricket: the marker type its sport traits are implemented for.
 pub struct Cricket;
 
@@ -347,81 +257,6 @@ impl SportRecord for Cricket {
     type ScoreRecord = CricketScoreRecord;
     type FormatRecord = CricketFormatRecord;
     type LiveEventRecord = CricketLiveEventRecord;
-    type StatsRecord = CricketStatsRecord;
-
-    /// Sums this player's batting (runs/fours/sixes/balls faced/dismissals),
-    /// fielding (catches), and bowling (wickets/runs conceded/balls bowled)
-    /// across every innings of a confirmed cricket score. A player can
-    /// feature in more than one innings (e.g. a two-innings match), so these
-    /// accumulate rather than take the last entry.
-    ///
-    /// Bests are runs (high score) and bowling figures (ranked by wickets).
-    /// The rest (fours, sixes, balls faced, dismissals, catches, runs
-    /// conceded, balls bowled)
-    /// are lifetime totals only — nobody's asked to see "most balls faced in
-    /// a game" as a record, so there's no reason to pay for tracking it.
-    fn contribution(
-        rec: &CricketScoreRecord,
-        player_ids: &[&str],
-        format: Option<&CricketFormatRecord>,
-        match_id: &str,
-    ) -> CricketStatsRecord {
-        let balls_per_over = balls_per_over(format);
-        let is_theirs = |id: &str| player_ids.contains(&id);
-
-        let mut stats = CricketStatsRecord::default();
-        let mut batted = false;
-        let mut bowled = false;
-
-        for inning in &rec.innings {
-            for entry in inning.batting.iter().flatten() {
-                if is_theirs(&entry.player_id) {
-                    batted = true;
-                    stats.runs += entry.runs as u64;
-                    stats.fours += entry.fours as u64;
-                    stats.sixes += entry.sixes as u64;
-                    stats.balls_faced += entry.balls_faced as u64;
-                    if entry.dismissal.is_some() {
-                        stats.dismissals += 1;
-                    }
-                }
-                // Catches: this player credited as the fielder on *any* batter's
-                // dismissal in the innings, regardless of which side they
-                // batted for (a catch is a fielding contribution, not tied to
-                // this player's own batting entry).
-                if let Some(dismissal) = &entry.dismissal
-                    && matches!(dismissal.kind, CricketDismissalKindRecord::Caught)
-                    && dismissal
-                        .fielder_player_id
-                        .as_deref()
-                        .is_some_and(is_theirs)
-                {
-                    stats.catches += 1;
-                }
-            }
-            for entry in inning.bowling.iter().flatten() {
-                if is_theirs(&entry.player_id) {
-                    bowled = true;
-                    stats.wickets += entry.wickets as u64;
-                    stats.runs_conceded += entry.runs_conceded as u64;
-                    stats.balls_bowled +=
-                        overs_to_balls(entry.overs.overs, entry.overs.balls, balls_per_over);
-                }
-            }
-        }
-
-        stats.best_runs = batted.then(|| BestFigureRecord {
-            value: stats.runs,
-            match_id: match_id.to_string(),
-        });
-        stats.best_bowling = bowled.then(|| BestBowlingFiguresRecord {
-            wickets: stats.wickets,
-            runs_conceded: stats.runs_conceded,
-            overs: balls_to_overs(stats.balls_bowled, balls_per_over),
-            match_id: match_id.to_string(),
-        });
-        stats
-    }
 
     type BestsRecord = CricketBestsRecord;
 
@@ -480,21 +315,56 @@ impl SportRecord for Cricket {
         "balls_bowled",
     ];
 
+    /// Sums this player's batting (runs/fours/sixes/balls faced/dismissals),
+    /// fielding (catches) and bowling (wickets/runs conceded/balls bowled)
+    /// across every innings. A player can feature in more than one innings
+    /// (e.g. a two-innings match), so these accumulate.
     fn match_stats(
-        c: &CricketStatsRecord,
+        score: &CricketScoreRecord,
+        player_ids: &[&str],
+        format: Option<&CricketFormatRecord>,
         _side: &CricketSideResultRecord,
     ) -> CricketMatchStatsRecord {
-        CricketMatchStatsRecord {
-            runs: c.runs,
-            wickets: c.wickets,
-            fours: c.fours,
-            sixes: c.sixes,
-            balls_faced: c.balls_faced,
-            dismissals: c.dismissals,
-            catches: c.catches,
-            runs_conceded: c.runs_conceded,
-            balls_bowled: c.balls_bowled,
+        let balls_per_over = balls_per_over(format);
+        let is_theirs = |id: &str| player_ids.contains(&id);
+
+        let mut stats = CricketMatchStatsRecord::default();
+
+        for inning in &score.innings {
+            for entry in inning.batting.iter().flatten() {
+                if is_theirs(&entry.player_id) {
+                    stats.runs += entry.runs as u64;
+                    stats.fours += entry.fours as u64;
+                    stats.sixes += entry.sixes as u64;
+                    stats.balls_faced += entry.balls_faced as u64;
+                    if entry.dismissal.is_some() {
+                        stats.dismissals += 1;
+                    }
+                }
+                // Catches: this player credited as the fielder on *any* batter's
+                // dismissal in the innings, regardless of which side they
+                // batted for (a catch is a fielding contribution, not tied to
+                // this player's own batting entry).
+                if let Some(dismissal) = &entry.dismissal
+                    && matches!(dismissal.kind, CricketDismissalKindRecord::Caught)
+                    && dismissal
+                        .fielder_player_id
+                        .as_deref()
+                        .is_some_and(is_theirs)
+                {
+                    stats.catches += 1;
+                }
+            }
+            for entry in inning.bowling.iter().flatten() {
+                if is_theirs(&entry.player_id) {
+                    stats.wickets += entry.wickets as u64;
+                    stats.runs_conceded += entry.runs_conceded as u64;
+                    stats.balls_bowled +=
+                        overs_to_balls(entry.overs.overs, entry.overs.balls, balls_per_over);
+                }
+            }
         }
+        stats
     }
 
     fn add_match_stats(totals: &mut CricketMatchStatsRecord, o: &CricketMatchStatsRecord) {
@@ -571,8 +441,7 @@ pub struct BestSpell {
 }
 
 /// One match's cricket counters (see [`SportRecord::MatchStatsRecord`]),
-/// for one player or summed for a side. Same meaning as the
-/// [`CricketStatsRecord`] counters of the same name.
+/// for one player or summed for a side.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CricketMatchStatsRecord {
     #[serde(default)]
@@ -585,20 +454,18 @@ pub struct CricketMatchStatsRecord {
     pub sixes: u64,
     #[serde(default)]
     pub balls_faced: u64,
+    /// Times out as a batter: the divisor for batting average.
     #[serde(default)]
     pub dismissals: u64,
+    /// Catches credited to this player as fielder, whichever side was batting.
     #[serde(default)]
     pub catches: u64,
     #[serde(default)]
     pub runs_conceded: u64,
+    /// Legal balls, counted in each match's own `balls_per_over`.
     #[serde(default)]
     pub balls_bowled: u64,
 }
-
-crate::personal_bests!(CricketStatsRecord {
-    best_runs,
-    best_bowling
-});
 
 /// This match's legal deliveries per over — its own `CricketFormatRecord`'s,
 /// or the standard 6 when it has no (cricket) format configured.
@@ -614,23 +481,103 @@ fn overs_to_balls(overs: u32, balls: u32, balls_per_over: u32) -> u64 {
     overs as u64 * balls_per_over as u64 + balls as u64
 }
 
-/// The inverse of `overs_to_balls` — a raw ball count back to whole overs +
-/// balls, in the same `balls_per_over`.
-fn balls_to_overs(balls: u64, balls_per_over: u32) -> OversRecord {
-    OversRecord {
-        overs: (balls / balls_per_over as u64) as u32,
-        balls: (balls % balls_per_over as u64) as u32,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
-    use aws_sdk_dynamodb::types::AttributeValue;
-
     use super::*;
-    use crate::dao::records::UserStatsRecord;
+
+    #[test]
+    fn match_stats_count_batting_fielding_and_bowling() {
+        let entry =
+            |player: &str, runs, balls_faced, fours, sixes, dismissal| CricketBattingEntryRecord {
+                player_id: player.into(),
+                runs,
+                balls_faced,
+                fours,
+                sixes,
+                dismissal,
+                batting_position: None,
+            };
+        let dismissal = |kind, fielder: Option<&str>| {
+            Some(CricketDismissalRecord {
+                kind,
+                bowler_player_id: None,
+                fielder_player_id: fielder.map(Into::into),
+            })
+        };
+        let innings =
+            |batting_side: &str, bowling_side: &str, batting, bowling| CricketScoreInningsRecord {
+                batting_side_id: batting_side.into(),
+                bowling_side_id: bowling_side.into(),
+                runs: 0,
+                wickets: 0,
+                overs: OversRecord {
+                    overs: 20,
+                    balls: 0,
+                },
+                declared: false,
+                batting: Some(batting),
+                bowling,
+                extras: None,
+                fall_of_wickets: None,
+            };
+        let score = CricketScoreRecord {
+            innings: vec![
+                innings(
+                    "a",
+                    "b",
+                    vec![entry(
+                        "p1",
+                        50,
+                        40,
+                        4,
+                        2,
+                        dismissal(CricketDismissalKindRecord::Bowled, None),
+                    )],
+                    None,
+                ),
+                innings(
+                    "b",
+                    "a",
+                    vec![entry(
+                        "p2",
+                        10,
+                        15,
+                        1,
+                        0,
+                        dismissal(CricketDismissalKindRecord::Caught, Some("p1")),
+                    )],
+                    Some(vec![CricketBowlingEntryRecord {
+                        player_id: "p1".into(),
+                        overs: OversRecord { overs: 8, balls: 4 },
+                        maidens: 0,
+                        runs_conceded: 25,
+                        wickets: 3,
+                        wides: 0,
+                        no_balls: 0,
+                    }]),
+                ),
+            ],
+            recent_deliveries: None,
+            next_ball_context: None,
+            awaiting_next_innings: None,
+        };
+
+        let side = Cricket::side_result(&score, "a");
+        assert_eq!(
+            Cricket::match_stats(&score, &["p1"], None, &side),
+            CricketMatchStatsRecord {
+                runs: 50,
+                wickets: 3,
+                fours: 4,
+                sixes: 2,
+                balls_faced: 40,
+                dismissals: 1,
+                catches: 1,
+                runs_conceded: 25,
+                balls_bowled: 52,
+            }
+        );
+    }
 
     /// The whole point of threading a match's real `balls_per_over` through
     /// instead of assuming 6: a 5-ball-over spell (The Hundred) must convert
@@ -642,54 +589,6 @@ mod tests {
         assert_eq!(overs_to_balls(3, 4, 5), 19);
         // The standard case still works as before.
         assert_eq!(overs_to_balls(8, 4, 6), 52);
-    }
-
-    /// `balls_to_overs` is the exact inverse of `overs_to_balls` for any
-    /// `balls_per_over`, including a partial (not-yet-complete) over.
-    #[test]
-    fn balls_to_overs_round_trips_overs_to_balls() {
-        for balls_per_over in [5, 6] {
-            for overs in 0..10u32 {
-                for balls in 0..balls_per_over {
-                    let total = overs_to_balls(overs, balls, balls_per_over);
-                    let round_tripped = balls_to_overs(total, balls_per_over);
-                    assert_eq!(
-                        round_tripped,
-                        OversRecord { overs, balls },
-                        "{overs}.{balls} at {balls_per_over}/over -> {total} balls -> {round_tripped:?}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// `stats.<sport>` is only ever populated with the counters that have
-    /// actually been incremented (see `Dao::stats_delta`/`ensure_stats_sport`),
-    /// so a player who has only ever bowled (no `runs`, `fours`, `sixes`,
-    /// `balls_faced`, `dismissals`, `wins`/`draws`/`losses` beyond whichever
-    /// outcome actually happened, ...) has a sparse `stats.cricket` map, not
-    /// one with every counter present at `0`. This must deserialize rather
-    /// than 500 with "missing field" (the bug behind this test).
-    #[test]
-    fn sparse_cricket_stats_deserializes() {
-        let stats_av = AttributeValue::M(HashMap::from([(
-            "cricket".to_string(),
-            AttributeValue::M(HashMap::from([
-                ("matches_played".to_string(), AttributeValue::N("3".into())),
-                ("wins".to_string(), AttributeValue::N("3".into())),
-                ("wickets".to_string(), AttributeValue::N("5".into())),
-            ])),
-        )]));
-        let rec: UserStatsRecord = serde_dynamo::from_attribute_value(stats_av).unwrap();
-        let cricket = rec.cricket.expect("cricket stats present");
-        assert_eq!(cricket.common.matches_played, 3);
-        assert_eq!(cricket.common.wins, 3);
-        assert_eq!(cricket.common.draws, 0);
-        assert_eq!(cricket.common.losses, 0);
-        assert_eq!(cricket.wickets, 5);
-        assert_eq!(cricket.runs, 0);
-        assert_eq!(cricket.balls_faced, 0);
-        assert_eq!(cricket.balls_bowled, 0);
     }
 }
 

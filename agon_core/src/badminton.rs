@@ -84,7 +84,7 @@ impl RallySport for Badminton {
     }
 
     /// Winning a rally wins the serve.
-    fn next_server<'a>(rally: &Rally<'a>, _: &BadmintonFormat) -> Option<&'a str> {
-        Some(rally.winner)
+    fn serve_changes(rally: &Rally, _: &BadmintonFormat) -> bool {
+        !rally.server_won
     }
 }

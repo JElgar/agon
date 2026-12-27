@@ -10,6 +10,7 @@
  */
 import init, {
   autoAssign as rawAutoAssign,
+  foldEach as rawFoldEach,
   foldEvents as rawFoldEvents,
   scopes as rawScopes,
   type FoldInput,
@@ -83,26 +84,44 @@ const CORE_SPORT: Record<LiveEvent['sport'], FoldInput['sport']> = {
   TableTennis: 'table_tennis',
 }
 
+type FoldMatch = { sides: { id: string }[]; format?: unknown }
+type TimedLiveEvent = { occurred_at: string; event: LiveEvent }
+
+function foldInput(match: FoldMatch, sport: LiveEvent['sport'], events: TimedLiveEvent[], score?: Score): FoldInput {
+  return { sport: CORE_SPORT[sport], score, events, format: match.format ?? undefined } as unknown as FoldInput
+}
+
 /** The score after `events`, starting from `score`, in the API's own shape.
  *  The API folds with the same code, so this is what it will answer once it
  *  has the events. */
 export async function applyLiveEvents(
-  match: { sides: { id: string }[]; format?: unknown },
+  match: FoldMatch,
   score: Score | null,
-  events: { occurred_at: string; event: LiveEvent }[],
+  events: TimedLiveEvent[],
 ): Promise<Score | null> {
   const sport = events[0]?.event.sport
   if (!sport) return score
   // A result entered by hand can be of another type, which a live log
   // replaces rather than continues.
   const from = score?.type === sport ? score : undefined
-  const input = { sport: CORE_SPORT[sport], score: from, events, format: match.format ?? undefined }
   const output = await foldEvents(
-    input as unknown as FoldInput,
+    foldInput(match, sport, events, from),
     match.sides.map((side) => side.id),
   )
   const players = from && 'players' in from ? from.players : {}
   return { type: sport, players, ...(toPlain(output.score) as object) } as Score
+}
+
+/** The score after each event of a whole log, in the API's own shape. */
+export async function scoreAfterEach(match: FoldMatch, events: TimedLiveEvent[]): Promise<Score[]> {
+  const sport = events[0]?.event.sport
+  if (!sport) return []
+  await loadAgonCore()
+  const outputs = rawFoldEach(
+    foldInput(match, sport, events),
+    match.sides.map((side) => side.id),
+  )
+  return outputs.map(({ score }) => ({ type: sport, players: {}, ...(toPlain(score) as object) }) as Score)
 }
 
 /** Rust maps cross as `Map`s; the API sends them as objects. */

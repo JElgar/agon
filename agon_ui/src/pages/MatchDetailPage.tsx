@@ -15,7 +15,7 @@ import {
   Trophy,
   UserPlus,
 } from 'lucide-react'
-import { isLiveScoredSport, liveScoringPath } from '@/lib/sports'
+import { isLiveScoredSport, isSetsSport, liveScoringPath } from '@/lib/sports'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
@@ -30,7 +30,7 @@ import { MatchHeaderCarousel } from '@/components/agon/MatchHeaderCarousel'
 import { RankedBadge } from '@/components/agon/RankedBadge'
 import { EloBadge } from '@/components/agon/StatusBadge'
 import { ScoreConfirmationBar } from '@/components/agon/ScoreConfirmationBar'
-import { useLiveEvents } from '@/hooks/useLiveScore'
+import { useLiveEvents, usePointsTimeline } from '@/hooks/useLiveScore'
 import { useMatchScore } from '@/hooks/useMatchScore'
 import { useIsDesktop } from '@/hooks/useMediaQuery'
 import {
@@ -124,6 +124,7 @@ import {
 } from '@/components/agon/netball/NetballMatchView'
 import { netballLiveLabel, netballRulesSummary } from '@/components/agon/netball/netballMeta'
 import { RosterTab, SetsCard } from '@/components/agon/sets/SetsMatchView'
+import { PointsTimeline } from '@/components/agon/sets/PointsTimeline'
 import { singlesPlayers } from '@/components/agon/sets/singles'
 
 type Match = components['schemas']['Match']
@@ -141,7 +142,7 @@ const BASIC_TABS: { id: MatchTab; label: string }[] = [
   { id: 'summary', label: 'Summary' },
   { id: 'players', label: 'Players' },
 ]
-const FOOTBALL_TABS: { id: MatchTab; label: string }[] = [
+const TIMELINE_TABS: { id: MatchTab; label: string }[] = [
   { id: 'summary', label: 'Summary' },
   { id: 'timeline', label: 'Timeline' },
   { id: 'players', label: 'Players' },
@@ -238,8 +239,9 @@ function MatchDetail({
   const [shareOpen, setShareOpen] = useState(false)
   const share = () =>
     canEdit && !cancelled && match.status !== 'completed' ? setShareOpen(true) : shareMatch(match)
-  // Sports whose live events make a timeline, per-player detail and rules. A
-  // racket sport is scored live too, but its board is just the sets.
+  // Sports whose score has the events for a timeline, per-player detail and
+  // rules. A racket sport's score is just its sets, and its timeline comes
+  // from the event log: see `showPoints`.
   const hasTimeline =
     match.match_type === 'football' || match.match_type === 'cricket' || match.match_type === 'netball'
 
@@ -304,6 +306,16 @@ function MatchDetail({
     ...inn,
     deliveries: liveInningsDeliveries?.[i]?.deliveries ?? [],
   }))
+
+  // A racket sport's timeline. A live one follows the score, so it is only
+  // read while it is on screen. A finished one says whether there is a
+  // timeline to show at all: a result typed in has no points.
+  const racketFinished = isSetsSport(match.match_type) && !isCurrentlyLive && !!scoreInfo
+  const points = usePointsTimeline(match, {
+    enabled: racketFinished || (!!racketSets && (isDesktop || matchTab === 'timeline')),
+    score: isCurrentlyLive ? scoreQuery.data : undefined,
+  })
+  const showPoints = !!racketSets || (racketFinished && !!points.games?.length)
 
   const isCricket = match.match_type === 'cricket'
   const isNetball = match.match_type === 'netball'
@@ -668,7 +680,9 @@ function MatchDetail({
     />
   )
   const timelineView =
-    (isCricket ? (
+    (showPoints ? (
+      <PointsTimeline match={match} games={points.games} failed={points.failed} live={!!racketSets} />
+    ) : isCricket ? (
       <CricketTimeline
         match={match}
         innings={cricketInnings ?? []}
@@ -839,11 +853,12 @@ function MatchDetail({
             {adminFooter}
           </div>
           <div className="flex min-w-0 flex-col gap-4">
-            {hasTimeline && (
+            {(hasTimeline || showPoints) && (
               <>
                 <div className="flex items-baseline justify-between px-1">
                   <h2 className="font-display text-[22px] font-bold">Timeline</h2>
                   {isCricket && <span className="text-sm text-muted-foreground">Ball by ball</span>}
+                  {showPoints && <span className="text-sm text-muted-foreground">Point by point</span>}
                 </div>
                 {timelineView}
               </>
@@ -924,8 +939,16 @@ function MatchDetail({
 
       {/* A finished singles match is already shown as its two players on the
           hero, so a separate roster tab would only repeat them. */}
-      {!(singles && !hasTimeline && matchView === 'finished') && (
-        <MatchTabBar tabs={isCricket ? CRICKET_TABS : hasTimeline ? FOOTBALL_TABS : BASIC_TABS} value={matchTab} onChange={setMatchTab} />
+      {singles && !hasTimeline && matchView === 'finished' ? (
+        showPoints && (
+          <MatchTabBar tabs={TIMELINE_TABS.filter((t) => t.id !== 'players')} value={matchTab} onChange={setMatchTab} />
+        )
+      ) : (
+        <MatchTabBar
+          tabs={isCricket ? CRICKET_TABS : hasTimeline || showPoints ? TIMELINE_TABS : BASIC_TABS}
+          value={matchTab}
+          onChange={setMatchTab}
+        />
       )}
 
       {matchTab === 'summary' && (

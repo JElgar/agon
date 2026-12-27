@@ -431,7 +431,7 @@ pub fn balance(players: &[PoolSlot], sides: &[Vec<usize>]) -> Balance {
     let side_mean: Vec<Option<f64>> = sides
         .iter()
         .zip(&side_mu)
-        .map(|(s, &mu)| (!s.is_empty()).then(|| mu / s.len() as f64))
+        .map(|(s, &mu)| (!s.is_empty()).then_some(mu / s.len() as f64))
         .collect();
     let means: Vec<f64> = side_mean.iter().flatten().copied().collect();
     let spread = if means.len() < 2 {

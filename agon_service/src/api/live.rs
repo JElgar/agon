@@ -151,15 +151,15 @@ enum AmendLiveEventResponse {
 /// scoring.
 async fn score_after_append(
     dao: &dao::Dao,
-    match_id: &str,
-    sport: &str,
-    format: Option<&dao::records::MatchFormatRecord>,
+    agg: &dao::match_ops::MatchAggregate,
     new_events: &[NewLiveEventInput],
     new_records: &[dao::live_score_ops::NewLiveEvent],
     expected_last_seq: u32,
 ) -> Result<Option<Score>> {
+    let match_id = agg.match_.id.as_str();
+    let format = agg.match_.format.as_ref();
     if let Some(record) = dao
-        .get_match_score(match_id, sport)
+        .get_match_score(match_id, &agg.match_.match_type)
         .await
         .map_err(dao_internal)?
         && record.last_seq == Some(expected_last_seq)
@@ -183,7 +183,21 @@ async fn score_after_append(
                 recorded_at: e.recorded_at.clone(),
             }),
     );
-    Ok(derive_live_score(sport, &records, format))
+    Ok(live_score_from_log(agg, &records))
+}
+
+/// The score the whole event log `records` adds up to.
+fn live_score_from_log(
+    agg: &dao::match_ops::MatchAggregate,
+    records: &[dao::records::LiveEventRecord],
+) -> Option<Score> {
+    let side_ids: Vec<_> = agg.sides.iter().map(|s| s.side_id.clone()).collect();
+    derive_live_score(
+        &agg.match_.match_type,
+        records,
+        agg.match_.format.as_ref(),
+        &side_ids,
+    )
 }
 
 /// Best-effort write of a score recovered from the event log by a read
@@ -255,8 +269,7 @@ impl LiveApi {
                         message: "match has no score".into(),
                     })));
                 }
-                let Some(score) = derive_live_score(sport, &records, agg.match_.format.as_ref())
-                else {
+                let Some(score) = live_score_from_log(&agg, &records) else {
                     return Ok(GetMatchScoreResponse::NotFound(Json(ErrorMessage {
                         message: "match has no score".into(),
                     })));
@@ -365,9 +378,7 @@ impl LiveApi {
 
         let Some(score) = score_after_append(
             dao,
-            &match_id,
-            &sport,
-            agg.match_.format.as_ref(),
+            &agg,
             &input.events,
             &new_events,
             input.expected_last_seq,
@@ -568,7 +579,7 @@ impl LiveApi {
             .await
             .map_err(dao_internal)?;
         remaining.retain(|e| e.seq != seq);
-        let Some(score) = derive_live_score(sport, &remaining, agg.match_.format.as_ref()) else {
+        let Some(score) = live_score_from_log(&agg, &remaining) else {
             return Ok(DeleteLiveEventResponse::ValidationError(Json(
                 ErrorMessage {
                     message: format!("sport `{sport}` does not support live scoring"),

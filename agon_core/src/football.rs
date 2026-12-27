@@ -300,7 +300,7 @@ impl Sport for Football {
     type Format = Format;
     type LiveEvent = LiveEvent;
 
-    fn new_score() -> FootballScore {
+    fn new_score(_side_ids: &[String]) -> FootballScore {
         FootballScore::new()
     }
 
@@ -433,7 +433,7 @@ mod tests {
             ),
         ];
 
-        let score = Football::from_events(&events, None);
+        let score = Football::from_events(&events, None, &[]);
 
         assert_eq!(score.score.len(), 1);
         assert_eq!(score.score.get("riverside"), Some(&2));
@@ -475,7 +475,7 @@ mod tests {
             ),
         ];
 
-        let score = Football::from_events(&events, None);
+        let score = Football::from_events(&events, None, &[]);
         let period_times = score.period_times.as_ref().unwrap();
 
         assert_eq!(period_times.get(&Period::KickOff), Some(&ts(0)));
@@ -520,7 +520,7 @@ mod tests {
             ),
         ];
 
-        let score = Football::from_events(&events, None);
+        let score = Football::from_events(&events, None, &[]);
         let period_times = score.period_times.as_ref().unwrap();
 
         assert_eq!(period_times.get(&Period::ExtraTimeKickOff), Some(&ts(90)));
@@ -565,7 +565,7 @@ mod tests {
             ),
         ];
 
-        let score = Football::from_events(&events, None);
+        let score = Football::from_events(&events, None, &[]);
 
         assert_eq!(score.goals.as_ref().unwrap()[0].occurred_at, Some(ts(0)));
         assert_eq!(score.cards.as_ref().unwrap()[0].occurred_at, Some(ts(1)));
@@ -597,7 +597,7 @@ mod tests {
             ),
         ];
 
-        let score = Football::from_events(&events, None);
+        let score = Football::from_events(&events, None, &[]);
         let shootout_score = score.penalty_shootout_score.as_ref().unwrap();
 
         assert_eq!(score.penalty_shootout.as_ref().unwrap().len(), 3);
@@ -649,7 +649,7 @@ mod tests {
             ),
         ];
 
-        let score = Football::from_events(&events, None);
+        let score = Football::from_events(&events, None, &[]);
 
         assert_eq!(
             Football::winner(&score, &side_ids),
@@ -680,7 +680,7 @@ mod tests {
             ),
         ];
 
-        let full = Football::from_events(&events, None);
+        let full = Football::from_events(&events, None, &[]);
 
         let mut incremental = FootballScore::new();
         for (occurred_at, event) in &events {

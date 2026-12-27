@@ -752,7 +752,7 @@ impl Sport for Cricket {
     type Format = CricketFormat;
     type LiveEvent = CricketLiveEvent;
 
-    fn new_score() -> CricketScore {
+    fn new_score(_side_ids: &[String]) -> CricketScore {
         CricketScore {
             innings: Vec::new(),
             recent_deliveries: None,

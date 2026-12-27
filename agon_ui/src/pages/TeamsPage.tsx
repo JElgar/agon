@@ -1,8 +1,8 @@
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { Plus, Users } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { Plus, Search, Users } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
-import { CreateTeamDialog } from '@/components/agon/CreateTeamDialog'
 import { FollowedTeams } from '@/components/agon/team/FollowedTeams'
 import { TeamInvitations } from '@/components/agon/team/TeamInvitations'
 import { TeamOverviewCard } from '@/components/agon/team/TeamOverviewCard'
@@ -41,12 +41,25 @@ export function TeamsPage() {
     <div className="mx-auto flex max-w-xl flex-col gap-[18px] md:max-w-3xl md:gap-6 lg:max-w-5xl">
       <div className="flex items-center justify-between gap-2">
         <h1 className="font-display text-2xl font-extrabold md:text-3xl">Teams</h1>
-        <CreateTeamDialog>
-          <Button shape="pill" className="gap-1.5">
-            <Plus className="size-4" />
-            Create team
+        <div className="flex items-center gap-2">
+          <Button
+            asChild
+            variant="outline"
+            size="icon"
+            className="size-11 rounded-full bg-card"
+            aria-label="Find a team"
+          >
+            <Link to="/teams/find">
+              <Search className="size-5" />
+            </Link>
           </Button>
-        </CreateTeamDialog>
+          <Button asChild shape="pill" className="h-11 gap-1.5 px-4">
+            <Link to="/teams/new">
+              <Plus className="size-4" />
+              Create
+            </Link>
+          </Button>
+        </div>
       </div>
 
       <TeamInvitations />

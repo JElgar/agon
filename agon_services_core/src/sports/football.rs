@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 
 use super::SportRecord;
 use super::bests::{BestCount, any_positive, best_count, stat_of, top_hit_query};
-use crate::dao::records::{BestFigureRecord, GenericSportStatsRecord};
 
 /// Football's stored score: the `ScoreRecord::Football` variant. Its stored shape is
 /// guarded by `agon_services_core/tests/football_score_record_roundtrip.rs`.
@@ -137,28 +136,6 @@ pub struct FootballPenaltyShootoutKickRecord {
     pub scored: bool,
 }
 
-/// Lifetime football stats (`stats.football` on the user's profile): the
-/// common counters plus goals/assists derived from every confirmed match's
-/// goal log, and personal-best single-match figures.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct FootballStatsRecord {
-    #[serde(flatten)]
-    pub common: GenericSportStatsRecord,
-    // Sparse for the same reason as `CricketStatsRecord`'s counters — only
-    // ever written once actually incremented.
-    #[serde(default)]
-    pub goals: u64,
-    #[serde(default)]
-    pub assists: u64,
-    /// Most goals scored in a single match.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub best_goals: Option<BestFigureRecord>,
-    /// Most goals + assists combined in a single match — a more complete
-    /// "best game" than assists alone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub best_goal_contributions: Option<BestFigureRecord>,
-}
-
 /// A player's single-match football bests.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FootballBestsRecord {
@@ -192,44 +169,6 @@ impl SportRecord for Football {
     type ScoreRecord = FootballScoreRecord;
     type FormatRecord = FootballFormatRecord;
     type LiveEventRecord = FootballLiveEventRecord;
-    type StatsRecord = FootballStatsRecord;
-
-    /// Counts this player's goals scored (own goals excluded) and assists
-    /// across a confirmed football score's goal log. Bests are goals and
-    /// goal contributions (goals + assists in this match) —
-    /// not "assists" alone, since a single assist doesn't make as complete a
-    /// "best game" record as the combined tally.
-    fn contribution(
-        rec: &FootballScoreRecord,
-        player_ids: &[&str],
-        _format: Option<&FootballFormatRecord>,
-        match_id: &str,
-    ) -> FootballStatsRecord {
-        let is_theirs = |id: Option<&str>| id.is_some_and(|id| player_ids.contains(&id));
-        let mut goals = 0;
-        let mut assists = 0;
-        for goal in rec.goals.iter().flatten() {
-            if !goal.own_goal && is_theirs(goal.scorer_player_id.as_deref()) {
-                goals += 1;
-            }
-            if is_theirs(goal.assist_player_id.as_deref()) {
-                assists += 1;
-            }
-        }
-        let best = |value: u64| {
-            (value > 0).then(|| BestFigureRecord {
-                value,
-                match_id: match_id.to_string(),
-            })
-        };
-        FootballStatsRecord {
-            goals,
-            assists,
-            best_goals: best(goals),
-            best_goal_contributions: best(goals + assists),
-            ..FootballStatsRecord::default()
-        }
-    }
 
     type BestsRecord = FootballBestsRecord;
 
@@ -272,13 +211,28 @@ impl SportRecord for Football {
     type MatchStatsRecord = FootballMatchStatsRecord;
     const MATCH_STATS_FIELDS: &'static [&'static str] = &["goals", "assists", "clean_sheets"];
 
+    /// Counts this player's goals (own goals excluded) and assists from the
+    /// score's goal log.
     fn match_stats(
-        c: &FootballStatsRecord,
+        score: &FootballScoreRecord,
+        player_ids: &[&str],
+        _format: Option<&FootballFormatRecord>,
         side: &FootballSideResultRecord,
     ) -> FootballMatchStatsRecord {
+        let is_theirs = |id: Option<&str>| id.is_some_and(|id| player_ids.contains(&id));
+        let mut goals = 0;
+        let mut assists = 0;
+        for goal in score.goals.iter().flatten() {
+            if !goal.own_goal && is_theirs(goal.scorer_player_id.as_deref()) {
+                goals += 1;
+            }
+            if is_theirs(goal.assist_player_id.as_deref()) {
+                assists += 1;
+            }
+        }
         FootballMatchStatsRecord {
-            goals: c.goals,
-            assists: c.assists,
+            goals,
+            assists,
             clean_sheets: u64::from(side.goals_against == 0),
         }
     }
@@ -338,17 +292,49 @@ pub struct FootballSideResultRecord {
     pub goals_against: u64,
 }
 
-crate::personal_bests!(FootballStatsRecord {
-    best_goals,
-    best_goal_contributions
-});
-
 #[cfg(test)]
 mod tests {
     use aws_sdk_dynamodb::types::AttributeValue;
 
     use super::*;
     use crate::dao::records::ScoreRecord;
+
+    #[test]
+    fn match_stats_exclude_own_goals_and_count_assists() {
+        let goal = |scorer: &str, assist: Option<&str>, own_goal| FootballGoalEventRecord {
+            side_id: "a".into(),
+            scorer_player_id: Some(scorer.into()),
+            assist_player_id: assist.map(Into::into),
+            own_goal,
+            penalty: false,
+            minute: None,
+            occurred_at: None,
+        };
+        let score = FootballScoreRecord {
+            score: HashMap::from([("a".into(), 3), ("b".into(), 0)]),
+            goals: Some(vec![
+                goal("p1", None, false),
+                goal("p2", Some("p1"), false),
+                goal("p1", None, true),
+            ]),
+            cards: None,
+            substitutions: None,
+            period: None,
+            period_times: None,
+            penalty_shootout: None,
+            penalty_shootout_score: None,
+        };
+
+        let side = Football::side_result(&score, "a");
+        assert_eq!(
+            Football::match_stats(&score, &["p1"], None, &side),
+            FootballMatchStatsRecord {
+                goals: 1,
+                assists: 1,
+                clean_sheets: 1,
+            }
+        );
+    }
 
     /// A `Football` score written in the brief window before the `score`
     /// tally field existed (just `goals`, no aggregate) deserializes to an

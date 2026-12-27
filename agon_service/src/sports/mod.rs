@@ -36,8 +36,6 @@ pub(crate) trait Sport: SportRecord {
     type Format: ApiType + Clone;
     /// One live-scoring event: its `LiveEventInput` variant.
     type LiveEvent: ApiType + Clone;
-    /// A user's lifetime stats: its `UserStats` field.
-    type PlayerStats: ApiType;
     /// One match's counters, summed for a team or player: its
     /// `SportMatchStats` field.
     type MatchStats: ApiType;
@@ -102,7 +100,6 @@ pub(crate) trait Sport: SportRecord {
     fn format_from_record(rec: &Self::FormatRecord) -> Self::Format;
     fn live_event_to_record(event: &Self::LiveEvent) -> Self::LiveEventRecord;
     fn live_event_from_record(rec: &Self::LiveEventRecord) -> Self::LiveEvent;
-    fn stats_from_record(rec: &Self::StatsRecord) -> Self::PlayerStats;
     fn match_stats_from_record(rec: &Self::MatchStatsRecord) -> Self::MatchStats;
     fn bests_from_record(rec: &Self::BestsRecord) -> Self::Bests;
     fn side_result_from_record(rec: &Self::SideResultRecord) -> Self::SideResult;

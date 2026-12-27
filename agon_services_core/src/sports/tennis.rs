@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::SportRecord;
-use crate::dao::records::GenericSportStatsRecord;
 
 /// Tennis's stored score: the `ScoreRecord::Tennis` variant.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -86,22 +85,6 @@ pub enum TennisPointKindRecord {
     UnforcedError,
 }
 
-/// Lifetime tennis stats (`stats.tennis` on the user's profile): the common
-/// counters plus the shot counters a scorer records against a player.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct TennisStatsRecord {
-    #[serde(flatten)]
-    pub common: GenericSportStatsRecord,
-    #[serde(default)]
-    pub aces: u64,
-    #[serde(default)]
-    pub double_faults: u64,
-    #[serde(default)]
-    pub winners: u64,
-    #[serde(default)]
-    pub unforced_errors: u64,
-}
-
 /// Tennis: the marker type its sport traits are implemented for.
 pub struct Tennis;
 
@@ -111,19 +94,25 @@ impl SportRecord for Tennis {
     type ScoreRecord = TennisScoreRecord;
     type FormatRecord = TennisFormatRecord;
     type LiveEventRecord = TennisLiveEventRecord;
-    type StatsRecord = TennisStatsRecord;
+
+    /// Tennis keeps no personal bests.
+    type BestsRecord = TennisBestsRecord;
+
+    type MatchStatsRecord = TennisMatchStatsRecord;
+    const MATCH_STATS_FIELDS: &'static [&'static str] =
+        &["aces", "double_faults", "winners", "unforced_errors"];
 
     /// Counts the aces, double faults, winners and unforced errors the
     /// scorer attributed to this player. A result with no point log (a
-    /// hand-entered one) contributes nothing.
-    fn contribution(
-        rec: &TennisScoreRecord,
+    /// hand-entered one) has none.
+    fn match_stats(
+        score: &TennisScoreRecord,
         player_ids: &[&str],
         _format: Option<&TennisFormatRecord>,
-        _match_id: &str,
-    ) -> TennisStatsRecord {
-        let mut out = TennisStatsRecord::default();
-        for point in &rec.points {
+        _side: &TennisSideResultRecord,
+    ) -> TennisMatchStatsRecord {
+        let mut out = TennisMatchStatsRecord::default();
+        for point in &score.points {
             let Some(player) = point.player_id.as_deref() else {
                 continue;
             };
@@ -139,25 +128,6 @@ impl SportRecord for Tennis {
             }
         }
         out
-    }
-
-    /// Tennis keeps no personal bests.
-    type BestsRecord = TennisBestsRecord;
-
-    type MatchStatsRecord = TennisMatchStatsRecord;
-    const MATCH_STATS_FIELDS: &'static [&'static str] =
-        &["aces", "double_faults", "winners", "unforced_errors"];
-
-    fn match_stats(
-        c: &TennisStatsRecord,
-        _side: &TennisSideResultRecord,
-    ) -> TennisMatchStatsRecord {
-        TennisMatchStatsRecord {
-            aces: c.aces,
-            double_faults: c.double_faults,
-            winners: c.winners,
-            unforced_errors: c.unforced_errors,
-        }
     }
 
     fn add_match_stats(totals: &mut TennisMatchStatsRecord, o: &TennisMatchStatsRecord) {
@@ -229,12 +199,9 @@ pub struct TennisMatchStatsRecord {
     pub unforced_errors: u64,
 }
 
-crate::personal_bests!(TennisStatsRecord {});
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sports::SportContribution;
 
     fn point(
         side: &str,
@@ -273,11 +240,10 @@ mod tests {
             point("a", None, Some(TennisPointKindRecord::Ace)),
             point("a", Some("p1"), None),
         ]);
-        let stats = Tennis::contribution(&s, &["p1"], None, "m1");
+        let side = Tennis::side_result(&s, "a");
+        let stats = Tennis::match_stats(&s, &["p1"], None, &side);
         assert_eq!((stats.aces, stats.winners, stats.double_faults), (1, 1, 1));
-        let c = SportContribution::from_stats(&stats);
-        assert_eq!(c.counters.get("aces"), Some(&1));
-        assert!(!c.counters.contains_key("unforced_errors"));
+        assert_eq!(stats.unforced_errors, 0);
     }
 
     #[test]

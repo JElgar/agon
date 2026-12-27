@@ -12,6 +12,5 @@ rally_sport!(
     score: SquashScore,
     format: SquashFormat,
     event: SquashLiveEvent,
-    record: SquashFormatRecord { games_to_win, points_per_game },
-    events: { Point(point_to_record, point_from_record) }
+    record: SquashFormatRecord { games_to_win, points_per_game }
 );

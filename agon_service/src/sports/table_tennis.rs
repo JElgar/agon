@@ -12,9 +12,5 @@ rally_sport!(
     score: TableTennisScore,
     format: TableTennisFormat,
     event: TableTennisLiveEvent,
-    record: TableTennisFormatRecord { games_to_win, points_per_game },
-    events: {
-        Point(point_to_record, point_from_record),
-        OpeningServe(opening_serve_to_record, opening_serve_from_record),
-    }
+    record: TableTennisFormatRecord { games_to_win, points_per_game }
 );

@@ -12,6 +12,5 @@ rally_sport!(
     score: BadmintonScore,
     format: BadmintonFormat,
     event: BadmintonLiveEvent,
-    record: BadmintonFormatRecord { games_to_win, points_per_game, point_cap },
-    events: { Point(point_to_record, point_from_record) }
+    record: BadmintonFormatRecord { games_to_win, points_per_game, point_cap }
 );

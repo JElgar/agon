@@ -26,7 +26,11 @@ export function SetsCard({ match, score }: { match: Match; score: Score }) {
   const won = headlineBySide(score)
   const setsA = won[a?.id ?? ''] ?? 0
   const setsB = won[b?.id ?? ''] ?? 0
-  const grid = { gridTemplateColumns: `minmax(0,1fr) repeat(${count}, 34px) 40px` }
+  // Past five the columns scroll rather than squeeze the names out.
+  const grid = {
+    gridTemplateColumns: `minmax(0,1fr) repeat(${count}, 34px) 40px`,
+    minWidth: count > 5 ? 140 + count * 38 : undefined,
+  }
 
   const row = (idx: number, mine: number[], theirs: number[], sets: number, otherSets: number) => (
     <div style={grid} className="grid min-h-11 items-center gap-x-1 border-t border-hairline text-sm tabular-nums">
@@ -50,17 +54,19 @@ export function SetsCard({ match, score }: { match: Match; score: Score }) {
   return (
     <section className={cn(cardClass, 'flex flex-col pb-2')}>
       <span className="pb-2.5 text-[15px] font-bold">Set by set</span>
-      <div style={grid} className="grid items-center gap-x-1 pb-2 text-[11px] font-bold tracking-[0.4px] text-muted-foreground">
-        <span />
-        {Array.from({ length: count }, (_, i) => (
-          <span key={i} className="text-center">
-            S{i + 1}
-          </span>
-        ))}
-        <span className="text-right">Sets</span>
+      <div className="overflow-x-auto">
+        <div style={grid} className="grid items-center gap-x-1 pb-2 text-[11px] font-bold tracking-[0.4px] text-muted-foreground">
+          <span />
+          {Array.from({ length: count }, (_, i) => (
+            <span key={i} className="text-center">
+              S{i + 1}
+            </span>
+          ))}
+          <span className="text-right">Sets</span>
+        </div>
+        {row(0, sa, sb, setsA, setsB)}
+        {row(1, sb, sa, setsB, setsA)}
       </div>
-      {row(0, sa, sb, setsA, setsB)}
-      {row(1, sb, sa, setsB, setsA)}
     </section>
   )
 }

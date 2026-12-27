@@ -4,9 +4,13 @@ import { RacketLiveScoring, racketSides, type RacketScoreRow } from '@/component
 import { useAppendRallyEvent } from '@/hooks/useLiveScore'
 import { useMatchScore } from '@/hooks/useMatchScore'
 import { rallyFormat, rallyFormatSummary } from '@/lib/matchFormat'
-import { rallyRow, rallyScoreFrom, type RallySport } from '@/lib/rallyScore'
+import { hasPoints, rallyRow, rallyScoreFrom, type RallySport } from '@/lib/rallyScore'
+import { headlineBySide } from '@/lib/score'
 
 type Match = components['schemas']['Match']
+
+/** The most finished games the scoreboard has room for beside the names. */
+const MAX_GAME_COLUMNS = 5
 
 /**
  * Live scoring for badminton, squash and table tennis at
@@ -17,15 +21,18 @@ export function RallyLiveScoringPage({ match, sport }: { match: Match; sport: Ra
   const append = useAppendRallyEvent(match.id, sport)
   const score = rallyScoreFrom(scoreQuery.data)
   const sides = racketSides(match)
-  const started = (score?.points.length ?? 0) > 0
+  const format = rallyFormat(sport, match.format)
+  const started = hasPoints(score)
+  const gamesWon = score ? headlineBySide(score) : {}
+  const [wonA, wonB] = sides.map(({ id }) => gamesWon[id ?? ''] ?? 0)
   // Table tennis works out every server from who served first.
   const asksWhoServesFirst = sport === 'TableTennis' && !scoreQuery.isPending && !score?.opening_serve
 
   const row = (index: number): RacketScoreRow => {
-    const { games, points, gamesWon } = rallyRow(score, sides[index].id)
+    const { games, points } = rallyRow(score, sides[index].id)
     return {
-      sets: games,
-      points: String(score?.winner_side_id ? gamesWon : points),
+      sets: games.slice(-MAX_GAME_COLUMNS),
+      points: String(score?.winner_side_id ? [wonA, wonB][index] : points),
       serving: !!score?.server_side_id && score.server_side_id === sides[index].id,
     }
   }
@@ -33,10 +40,12 @@ export function RallyLiveScoringPage({ match, sport }: { match: Match; sport: Ra
   return (
     <RacketLiveScoring
       match={match}
-      subtitle={rallyFormatSummary(rallyFormat(sport, match.format))}
+      subtitle={rallyFormatSummary(format)}
       rows={[row(0), row(1)]}
       winnerSideId={score?.winner_side_id}
       started={started}
+      openEnded={!format.games_to_win}
+      note={format.games_to_win ? undefined : `Games won: ${wonA}–${wonB}`}
       append={append}
       onPoint={(sideId) => append.mutate({ kind: 'Point', side_id: sideId })}
     >

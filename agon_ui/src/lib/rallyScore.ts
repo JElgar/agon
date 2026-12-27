@@ -37,18 +37,25 @@ export function rallyScoreFrom(score: Score | null | undefined): RallyScore | nu
   }
 }
 
-/** One side's finished games and its points in the game in progress. A game
- *  that has just been won counts as finished, so the next reads 0. */
-export function rallyRow(
-  score: RallyScore | null,
-  sideId: string | undefined,
-): { games: number[]; points: number; gamesWon: number } {
-  if (!score || !sideId) return { games: [], points: 0, gamesWon: 0 }
-  const finished = Object.values(score.games_won).reduce((sum, n) => sum + n, 0)
+/** How many games are finished. The last one is still being played, or was left
+ *  unfinished, unless a side has won the match. */
+export function finishedGames(score: RallyScore): number {
+  const played = Math.max(0, ...Object.values(score.games).map((games) => games.length))
+  return score.winner_side_id ? played : Math.max(0, played - 1)
+}
+
+/** Whether a point has been scored. */
+export function hasPoints(score: RallyScore | null): boolean {
+  return !!score && Object.values(score.games).some((games) => games.some((points) => points > 0))
+}
+
+/** One side's finished games, and its points in the game in progress. */
+export function rallyRow(score: RallyScore | null, sideId: string | undefined): { games: number[]; points: number } {
+  if (!score || !sideId) return { games: [], points: 0 }
+  const finished = finishedGames(score)
   const games = score.games[sideId] ?? []
   return {
     games: Array.from({ length: finished }, (_, i) => games[i] ?? 0),
     points: games[finished] ?? 0,
-    gamesWon: score.games_won[sideId] ?? 0,
   }
 }

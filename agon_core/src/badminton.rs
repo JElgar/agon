@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::rally::{self, RallyPointEvent, RallyRules, RallyScore, RallySport};
+use crate::rally::{self, RallyPointEvent, RallyRules, RallyScore, RallySport, Serve};
 use crate::sport::Sport;
 
 /// How a match is scored. By default, best of 3 games to 21 points, two clear, first to 30 at 29 all.
@@ -44,6 +44,8 @@ impl Default for BadmintonFormat {
 #[serde(tag = "kind")]
 pub enum BadmintonLiveEvent {
     Point(RallyPointEvent),
+    /// Who is serving the next rally.
+    Serve(Serve),
 }
 
 /// Badminton's [`Sport`] implementation.
@@ -64,9 +66,11 @@ impl Sport for Badminton {
         event: &BadmintonLiveEvent,
         format: Option<&BadmintonFormat>,
     ) {
-        let BadmintonLiveEvent::Point(point) = event;
         let format = format.cloned().unwrap_or_default();
-        rally::apply_point::<Self>(score, point, &format);
+        match event {
+            BadmintonLiveEvent::Point(point) => rally::apply_point::<Self>(score, point, &format),
+            BadmintonLiveEvent::Serve(serve) => rally::apply_serve::<Self>(score, serve, &format),
+        }
     }
 
     fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {
@@ -86,5 +90,28 @@ impl RallySport for Badminton {
     /// Winning a rally wins the serve.
     fn next_server(_: &RallyScore, rally_winner: &str, _: &BadmintonFormat) -> Option<String> {
         Some(rally_winner.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_corrected_server_serves_until_the_next_rally_is_won() {
+        let point = BadmintonLiveEvent::Point(RallyPointEvent {
+            side_id: "a".into(),
+            player_id: None,
+        });
+        let serve = BadmintonLiveEvent::Serve(Serve {
+            serving_side_id: "b".into(),
+            receiving_side_id: "a".into(),
+        });
+        let mut score = Badminton::new_score();
+        for (event, server) in [(&serve, "b"), (&point, "a"), (&serve, "b"), (&point, "a")] {
+            Badminton::apply_event(&mut score, Utc::now(), event, None);
+            assert_eq!(score.server_side_id.as_deref(), Some(server));
+        }
+        assert_eq!(score.games["a"], vec![2]);
     }
 }

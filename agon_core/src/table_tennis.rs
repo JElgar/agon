@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::rally::{self, OpeningServe, RallyPointEvent, RallyRules, RallyScore, RallySport};
+use crate::rally::{self, RallyPointEvent, RallyRules, RallyScore, RallySport, Serve};
 use crate::sport::Sport;
 
 /// How a match is scored. By default, best of 5 games to 11 points, two clear.
@@ -41,8 +41,8 @@ impl Default for TableTennisFormat {
 #[serde(tag = "kind")]
 pub enum TableTennisLiveEvent {
     Point(RallyPointEvent),
-    /// Who serves first in the match, which decides every later server.
-    OpeningServe(OpeningServe),
+    /// Who is serving the next rally.
+    Serve(Serve),
 }
 
 /// Table tennis's [`Sport`] implementation.
@@ -65,15 +65,8 @@ impl Sport for TableTennis {
     ) {
         let format = format.cloned().unwrap_or_default();
         match event {
-            TableTennisLiveEvent::Point(point) => {
-                rally::apply_point::<Self>(score, point, &format);
-            }
-            TableTennisLiveEvent::OpeningServe(serve) => {
-                if score.winner_side_id.is_none() {
-                    score.opening_serve = Some(serve.clone());
-                    score.server_side_id = server(score, &format);
-                }
-            }
+            TableTennisLiveEvent::Point(point) => rally::apply_point::<Self>(score, point, &format),
+            TableTennisLiveEvent::Serve(serve) => rally::apply_serve::<Self>(score, serve, &format),
         }
     }
 
@@ -93,6 +86,18 @@ impl RallySport for TableTennis {
 
     fn next_server(score: &RallyScore, _: &str, format: &TableTennisFormat) -> Option<String> {
         server(score, format)
+    }
+
+    /// The score fixes when the serve changes, so whoever serves now settles
+    /// who must have served first, and every server after.
+    fn follow_serve(score: &mut RallyScore, serve: &Serve, format: &TableTennisFormat) {
+        score.opening_serve = Some(serve.clone());
+        if server(score, format).as_ref() != Some(&serve.serving_side_id) {
+            score.opening_serve = Some(Serve {
+                serving_side_id: serve.receiving_side_id.clone(),
+                receiving_side_id: serve.serving_side_id.clone(),
+            });
+        }
     }
 }
 
@@ -119,8 +124,8 @@ mod tests {
 
     use super::*;
 
-    fn opening(serving: &str, receiving: &str) -> TableTennisLiveEvent {
-        TableTennisLiveEvent::OpeningServe(OpeningServe {
+    fn serve(serving: &str, receiving: &str) -> TableTennisLiveEvent {
+        TableTennisLiveEvent::Serve(Serve {
             serving_side_id: serving.into(),
             receiving_side_id: receiving.into(),
         })
@@ -144,7 +149,7 @@ mod tests {
     fn servers(points: &str) -> String {
         (0..=points.len())
             .map(|n| {
-                let log = std::iter::once(opening("a", "b")).chain(points[..n].chars().map(point));
+                let log = std::iter::once(serve("a", "b")).chain(points[..n].chars().map(point));
                 fold(log).server_side_id.unwrap_or("-".into())
             })
             .collect()
@@ -171,7 +176,7 @@ mod tests {
         };
         let score = |a, b| RallyScore {
             games: [("a".into(), vec![a]), ("b".into(), vec![b])].into(),
-            opening_serve: Some(OpeningServe {
+            opening_serve: Some(Serve {
                 serving_side_id: "a".into(),
                 receiving_side_id: "b".into(),
             }),
@@ -191,9 +196,23 @@ mod tests {
     }
 
     #[test]
-    fn the_server_is_unknown_until_the_opening_serve_is_recorded() {
+    fn the_server_is_unknown_until_the_scorer_says() {
         assert_eq!(fold("ab".chars().map(point)).server_side_id, None);
-        let late = fold("ab".chars().map(point).chain([opening("a", "b")]));
-        assert_eq!(late.server_side_id.as_deref(), Some("b"));
+        // Told at 1-1 that a serves, so b served first.
+        let late = fold("ab".chars().map(point).chain([serve("a", "b")]));
+        assert_eq!(late.server_side_id.as_deref(), Some("a"));
+        assert_eq!(late.opening_serve.unwrap().serving_side_id, "b");
+    }
+
+    #[test]
+    fn a_correction_carries_the_serving_order_on_from_it() {
+        // a is down to serve the second of its two at 1-0, but b is.
+        let log = |after: &'static str| {
+            [serve("a", "b"), point('a'), serve("b", "a")]
+                .into_iter()
+                .chain(after.chars().map(point))
+        };
+        let served = ["", "a", "aa", "aaa"].map(|after| fold(log(after)).server_side_id.unwrap());
+        assert_eq!(served, ["b", "a", "a", "b"]);
     }
 }

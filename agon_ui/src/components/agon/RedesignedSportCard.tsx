@@ -49,7 +49,6 @@ import {
   type NetballScore,
 } from '@/lib/netballScore'
 import { netballFormat } from '@/lib/matchFormat'
-import { type SetsScore } from '@/lib/score'
 import { teamCrestColor } from '@/lib/sideColours'
 import { FootballScorersBySide } from './FootballScorersBySide'
 import { NetballScorersBySide } from './NetballScorersBySide'
@@ -1199,14 +1198,9 @@ function setsCountWord(n: number): string {
 // per James's ask; see `isSetsSport` in `lib/sports.ts`, which already
 // groups the two together.
 //
-// The mock's "live" variant (a `PTS` column with the current game score and
-// a serving dot) has nothing behind it yet: unlike football/cricket/netball,
-// there's no live-scoring backend for a `Sets` match, so `MatchCard` never
-// has real point-by-point data to pass here and always calls this with
-// `isLive: false` (see `MatchCard`'s `isCurrentlyLive`, which `isLiveSport`
-// already excludes tennis/badminton from). The `isLive`/`live` props exist so
-// the component matches the mock and is ready for when/if that lands — they
-// just go unused by any real caller today.
+// While live, tennis also gets the mock's `PTS` column with the current
+// game's points. Badminton's current game is already its last column, so it
+// has none.
 
 export interface TennisLiveExtras {
   /** The current game's point score per side id, e.g. "30", "40", "AD" —
@@ -1214,10 +1208,6 @@ export interface TennisLiveExtras {
   points?: Record<string, string>
   /** The side currently serving, for the small dot next to their name. */
   servingSideId?: string
-  /** The line under the score, e.g. "Rob serving · leads by a set and a
-   *  break" — free text, since the exact phrasing (break of serve, etc.)
-   *  needs real point-by-point state this app doesn't have yet. */
-  summary?: string
 }
 
 export function TennisFeedCardBody({
@@ -1227,7 +1217,8 @@ export function TennisFeedCardBody({
   nameA,
   nameB,
   sport,
-  score,
+  sets,
+  decided,
   aWon,
   bWon,
   isLive,
@@ -1241,28 +1232,29 @@ export function TennisFeedCardBody({
   nameA: string
   nameB: string
   sport: 'tennis' | 'badminton'
-  /** The match's `Sets` score (confirmed/pending) — `null` before any sets
-   *  are recorded. */
-  score: SetsScore | null
+  /** Games per set (badminton: points per game) by side id, live or final.
+   *  `null` before any are recorded. */
+  sets: Record<string, number[]> | null
+  /** How many of `sets` are finished (see `decidedSets`). */
+  decided: number
   aWon?: boolean
   bWon?: boolean
-  /** See this component's doc comment above — always `false` from the real
-   *  `MatchCard` today. */
   isLive?: boolean
   live?: TennisLiveExtras
   startsAt: string
   onOpen?: () => void
 }) {
   const isScheduled = match.status === 'scheduled'
-  const setsA = score?.entries[sideA?.id ?? ''] ?? []
-  const setsB = score?.entries[sideB?.id ?? ''] ?? []
+  const unit = sport === 'tennis' ? 'set' : 'game'
+  const setsA = sets?.[sideA?.id ?? ''] ?? []
+  const setsB = sets?.[sideB?.id ?? ''] ?? []
   const setCount = Math.max(setsA.length, setsB.length)
 
   const formatLabel = racketFormatLabel(sideA, sideB)
   const subtitle = [
     sportLabel(sport),
     formatLabel,
-    isLive ? (setCount > 0 ? `Set ${setCount}` : 'Live') : shortDate(startsAt),
+    isLive ? (setCount > 0 ? `${unit === 'set' ? 'Set' : 'Game'} ${setCount}` : 'Live') : shortDate(startsAt),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -1300,9 +1292,9 @@ export function TennisFeedCardBody({
           {sets[i] ?? '–'}
         </span>
       ))}
-      {isLive && (
+      {isLive && live?.points && (
         <span className="flex h-8 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 font-display text-lg font-extrabold text-primary">
-          {live?.points?.[side?.id ?? ''] ?? ''}
+          {live.points[side?.id ?? ''] ?? ''}
         </span>
       )}
     </div>
@@ -1349,9 +1341,9 @@ export function TennisFeedCardBody({
               <div className="flex items-center gap-2 text-[11px] font-bold tracking-wide text-muted-foreground">
                 <span className="min-w-0 flex-1" />
                 {Array.from({ length: setCount }).map((_, i) => (
-                  <span key={i} className="w-7 shrink-0 text-center">{`S${i + 1}`}</span>
+                  <span key={i} className="w-7 shrink-0 text-center">{`${unit === 'set' ? 'S' : 'G'}${i + 1}`}</span>
                 ))}
-                {isLive && <span className="w-9 shrink-0 text-center text-primary">PTS</span>}
+                {isLive && live?.points && <span className="w-9 shrink-0 text-center text-primary">PTS</span>}
               </div>
               {scoreRow(sideA, nameA, setsA, !!aWon, 'a')}
               {scoreRow(sideB, nameB, setsB, !!bWon, 'b')}
@@ -1361,19 +1353,18 @@ export function TennisFeedCardBody({
 
         {isScheduled && <ScheduledInfoRow startsAt={startsAt} location={match.location} />}
 
-        {!isLive && !isScheduled && winnerName && setCount > 0 && (
+        {!isLive && !isScheduled && winnerName && decided > 0 && (
           <div className="mt-3 flex items-center gap-2.5">
             <div className="flex">
               <Avatar name={nameA} size="sm" className="border-2 border-card" />
               <Avatar name={nameB} size="sm" className="-ml-2 border-2 border-card" />
             </div>
             <span className="text-sm text-muted-foreground">
-              <b className="font-semibold text-foreground">{winnerName}</b> won in {setsCountWord(setCount)} sets
+              <b className="font-semibold text-foreground">{winnerName}</b> won in {setsCountWord(decided)} {decided === 1 ? unit : `${unit}s`}
             </span>
           </div>
         )}
 
-        {isLive && live?.summary && <p className="mt-2.5 text-sm text-muted-foreground">{live.summary}</p>}
       </button>
     </>
   )
@@ -1389,10 +1380,6 @@ export function TennisFeedCardBody({
 // same way squash is: short race-to-N games rather than tennis's long
 // games-within-a-set structure. Per James's ask; see this file's header
 // comment / the PR description for the judgment call in one place.
-//
-// No live variant here — unlike tennis's mock, the canvas has no live squash
-// tile, and neither sport has any live-scoring backend to drive one anyway
-// (same gap `TennisFeedCardBody` notes above).
 
 export function SquashFeedCardBody({
   match,
@@ -1401,10 +1388,12 @@ export function SquashFeedCardBody({
   nameA,
   nameB,
   sport,
-  score,
+  sets,
+  decided,
   headline,
   aWon,
   bWon,
+  isLive,
   startsAt,
   onOpen,
 }: {
@@ -1413,24 +1402,29 @@ export function SquashFeedCardBody({
   sideB: MatchSide | undefined
   nameA: string
   nameB: string
-  sport: 'squash' | 'table_tennis'
-  /** The match's `Sets` score (confirmed/pending) — `null` before any games
-   *  are recorded. Squash/table_tennis's "sets" are individual games. */
-  score: SetsScore | null
+  sport: 'squash' | 'table_tennis' | 'badminton'
+  /** Points per game by side id, live or final. `null` before any are
+   *  recorded. */
+  sets: Record<string, number[]> | null
+  /** How many of `sets` are finished (see `decidedSets`). A filled pill means
+   *  the game was won, so any after these get none, however far ahead one
+   *  side is. */
+  decided: number
   /** Games won per side — the same map `MatchCard`'s generic score box
    *  already derives via `headlineBySide` (a `Sets` score's headline is its
    *  count of sets/games won). */
   headline: Record<string, number>
   aWon?: boolean
   bWon?: boolean
+  isLive?: boolean
   startsAt: string
   onOpen?: () => void
 }) {
   const isScheduled = match.status === 'scheduled'
-  const setsA = score?.entries[sideA?.id ?? ''] ?? []
-  const setsB = score?.entries[sideB?.id ?? ''] ?? []
+  const setsA = sets?.[sideA?.id ?? ''] ?? []
+  const setsB = sets?.[sideB?.id ?? ''] ?? []
   const gameCount = Math.max(setsA.length, setsB.length)
-  const subtitle = `${sportLabel(sport)} · ${shortDate(startsAt)}`
+  const subtitle = `${sportLabel(sport)} · ${isLive ? (gameCount > 0 ? `Game ${gameCount}` : 'Live') : shortDate(startsAt)}`
 
   const gameRow = (
     side: MatchSide | undefined,
@@ -1454,13 +1448,13 @@ export function SquashFeedCardBody({
           {winner && <WinnerCheck />}
         </span>
         {games.length > 0 && (
-          <div className="mt-1.5 flex gap-1.5">
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
             {games.map((v, i) => (
               <span
                 key={i}
                 className={cn(
                   'flex h-[26px] min-w-[30px] shrink-0 items-center justify-center rounded-lg px-1 text-[13px] font-bold',
-                  setLeader(setsA, setsB, i) === mine
+                  i < decided && setLeader(setsA, setsB, i) === mine
                     ? 'bg-foreground text-background'
                     : 'bg-muted text-muted-foreground',
                 )}
@@ -1489,7 +1483,7 @@ export function SquashFeedCardBody({
         title={match.name}
         subtitle={subtitle}
         locationText={isScheduled ? undefined : match.location?.text}
-        live={isScheduled ? <ScheduledPill startsAt={startsAt} /> : undefined}
+        live={isLive ? <LivePill>LIVE</LivePill> : isScheduled ? <ScheduledPill startsAt={startsAt} /> : undefined}
         ranked={match.ranked}
         onOpen={onOpen}
       />

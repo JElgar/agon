@@ -15,9 +15,9 @@ pub trait RallySport: Sport<Score = RallyScore> {
     /// The targets `format` sets.
     fn rules(format: &Self::Format) -> RallyRules;
 
-    /// Whether the serve goes to the other side after `rally`. Not asked once
-    /// the match is decided.
-    fn serve_changes(rally: &Rally, format: &Self::Format) -> bool;
+    /// Whether the serve goes to the other side after `point`, which `score`
+    /// already counts. Not asked once the match is decided.
+    fn serve_changes(score: &RallyScore, point: &RallyPointEvent, format: &Self::Format) -> bool;
 }
 
 /// The points and games a side needs.
@@ -39,19 +39,6 @@ impl RallyRules {
         (mine >= self.points_per_game && mine >= theirs + 2)
             || self.point_cap.is_some_and(|cap| mine >= cap)
     }
-}
-
-/// A finished rally, and the game as it leaves it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rally {
-    /// Whether the side that served it won it.
-    pub server_won: bool,
-    /// The winner's points in the game, this one included.
-    pub winner_points: u32,
-    /// The other side's points in the game.
-    pub loser_points: u32,
-    /// Whether the rally won the game.
-    pub game_over: bool,
 }
 
 /// One rally won.
@@ -164,9 +151,8 @@ pub fn apply_point<S: RallySport>(
             loser_points = points[index];
         }
     }
-    let game_over = rules.game_won(winner_points, loser_points);
 
-    if game_over {
+    if rules.game_won(winner_points, loser_points) {
         for points in score.games.values_mut() {
             points.push(0);
         }
@@ -181,13 +167,7 @@ pub fn apply_point<S: RallySport>(
         }
     }
     let server = &point.server_side_id;
-    let rally = Rally {
-        server_won: side == server,
-        winner_points,
-        loser_points,
-        game_over,
-    };
-    score.server_side_id = if S::serve_changes(&rally, format) {
+    score.server_side_id = if S::serve_changes(score, point, format) {
         score.games.keys().find(|id| *id != server).cloned()
     } else {
         Some(server.clone())
@@ -249,8 +229,8 @@ mod tests {
             *format
         }
 
-        fn serve_changes(rally: &Rally, _: &RallyRules) -> bool {
-            !rally.server_won
+        fn serve_changes(_: &RallyScore, point: &RallyPointEvent, _: &RallyRules) -> bool {
+            point.side_id != point.server_side_id
         }
     }
 

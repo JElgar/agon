@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::rally::{self, Rally, RallyPointEvent, RallyRules, RallyScore, RallySport};
+use crate::rally::{self, RallyPointEvent, RallyRules, RallyScore, RallySport};
 use crate::sport::Sport;
 
 /// How a match is scored. By default, best of 5 games to 11 points, two clear.
@@ -83,13 +83,31 @@ impl RallySport for TableTennis {
     /// The serve changes sides every two points, then every point once both
     /// sides are one short of the target. Whoever served second in one game
     /// serves first in the next.
-    fn serve_changes(rally: &Rally, format: &TableTennisFormat) -> bool {
-        let before = changes_by(rally.winner_points - 1, rally.loser_points, format);
-        let after = if rally.game_over {
+    fn serve_changes(
+        score: &RallyScore,
+        point: &RallyPointEvent,
+        format: &TableTennisFormat,
+    ) -> bool {
+        // A game at nil-nil has just been opened by winning the one before.
+        let current = score.games_finished();
+        let game_over = score.games.values().all(|points| points[current] == 0);
+        let game = if game_over { current - 1 } else { current };
+        let mut winner = 0;
+        let mut loser = 0;
+        for (id, points) in &score.games {
+            if *id == point.side_id {
+                winner = points[game];
+            } else {
+                loser = points[game];
+            }
+        }
+
+        let before = changes_by(winner - 1, loser, format);
+        let after = if game_over {
             // The game's first server, the other way round.
             1
         } else {
-            changes_by(rally.winner_points, rally.loser_points, format)
+            changes_by(winner, loser, format)
         };
         before % 2 != after % 2
     }

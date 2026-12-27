@@ -81,7 +81,7 @@ impl RallySport for Squash {
     }
 
     /// Winning a rally wins the serve.
-    fn next_server<'a>(rally: &Rally<'a>, _: &SquashFormat) -> Option<&'a str> {
-        Some(rally.winner)
+    fn serve_changes(rally: &Rally, _: &SquashFormat) -> bool {
+        !rally.server_won
     }
 }

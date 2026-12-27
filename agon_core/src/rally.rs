@@ -20,6 +20,10 @@ pub trait RallySport: Sport<Score = RallyScore> {
     /// once the match is decided.
     fn next_server(score: &RallyScore, rally_winner: &str, format: &Self::Format)
     -> Option<String>;
+
+    /// Takes on `serve`, the scorer's word on who is serving now, for a sport
+    /// whose later servers follow on from it.
+    fn follow_serve(_score: &mut RallyScore, _serve: &Serve, _format: &Self::Format) {}
 }
 
 /// The points and games a side needs.
@@ -56,16 +60,16 @@ pub struct RallyPointEvent {
     pub player_id: Option<String>,
 }
 
-/// Who serves the match's first rally, for a sport whose serving order follows
-/// from it.
+/// A side serving to another. As a live event it says who is serving the next
+/// rally, for a server the score can't work out or has got wrong.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
-pub struct OpeningServe {
-    /// The side serving first.
+pub struct Serve {
+    /// The side serving.
     pub serving_side_id: String,
-    /// The side receiving first.
+    /// The side receiving.
     pub receiving_side_id: String,
 }
 
@@ -83,9 +87,10 @@ pub struct OpeningServe {
 pub struct RallyScore {
     /// Points per game, per side.
     pub games: HashMap<String, Vec<u32>>,
-    /// Who served the first rally, when the scorer has recorded it.
+    /// Who served the match's first rally, in a sport whose serving order
+    /// follows from it. Absent until the scorer has said who is serving.
     #[cfg_attr(feature = "wasm", tsify(optional))]
-    pub opening_serve: Option<OpeningServe>,
+    pub opening_serve: Option<Serve>,
     /// The side serving next. Absent while the score doesn't say, and once
     /// the match is decided.
     #[cfg_attr(feature = "wasm", tsify(optional))]
@@ -182,6 +187,16 @@ pub fn apply_point<S: RallySport>(
         }
     }
     score.server_side_id = S::next_server(score, side, format);
+}
+
+/// Folds in the scorer's word on who is serving the next rally. Ignored once
+/// the match is decided.
+pub fn apply_serve<S: RallySport>(score: &mut RallyScore, serve: &Serve, format: &S::Format) {
+    if score.winner_side_id.is_some() {
+        return;
+    }
+    score.server_side_id = Some(serve.serving_side_id.clone());
+    S::follow_serve(score, serve, format);
 }
 
 /// The side that has won the match, or the one ahead on games when it ended

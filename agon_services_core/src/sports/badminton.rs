@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::rally::{RallyLiveEventRecord, rally_sport_record};
+use super::rally::rally_sport_record;
 
 /// Stored form of `agon_core::badminton::BadmintonFormat`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -18,9 +18,4 @@ pub struct BadmintonFormatRecord {
 /// Badminton: the marker type its sport traits are implemented for.
 pub struct Badminton;
 
-rally_sport_record!(
-    Badminton,
-    "Badminton",
-    BadmintonFormatRecord,
-    RallyLiveEventRecord
-);
+rally_sport_record!(Badminton, "Badminton", BadmintonFormatRecord);

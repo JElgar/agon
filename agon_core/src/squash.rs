@@ -5,7 +5,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::rally::{self, RallyPointEvent, RallyRules, RallyScore, RallySport};
+use crate::rally::{self, RallyPointEvent, RallyRules, RallyScore, RallySport, Serve};
 use crate::sport::Sport;
 
 /// How a match is scored. By default, best of 5 games to 11 points, two clear.
@@ -41,6 +41,8 @@ impl Default for SquashFormat {
 #[serde(tag = "kind")]
 pub enum SquashLiveEvent {
     Point(RallyPointEvent),
+    /// Who is serving the next rally.
+    Serve(Serve),
 }
 
 /// Squash's [`Sport`] implementation.
@@ -61,9 +63,11 @@ impl Sport for Squash {
         event: &SquashLiveEvent,
         format: Option<&SquashFormat>,
     ) {
-        let SquashLiveEvent::Point(point) = event;
         let format = format.cloned().unwrap_or_default();
-        rally::apply_point::<Self>(score, point, &format);
+        match event {
+            SquashLiveEvent::Point(point) => rally::apply_point::<Self>(score, point, &format),
+            SquashLiveEvent::Serve(serve) => rally::apply_serve::<Self>(score, serve, &format),
+        }
     }
 
     fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {

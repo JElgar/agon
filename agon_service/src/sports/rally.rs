@@ -7,9 +7,9 @@ use std::collections::HashMap;
 
 use poem_openapi::Object;
 
-use agon_core::rally::{OpeningServe, RallyPointEvent, RallyScore};
+use agon_core::rally::{RallyPointEvent, RallyScore, Serve};
 use agon_services_core::sports::rally::{
-    OpeningServeRecord, RallyPointEventRecord, RallyScoreRecord, RallySideResultRecord,
+    RallyPointEventRecord, RallyScoreRecord, RallySideResultRecord, ServeRecord,
 };
 
 /// Rally sports keep no personal bests.
@@ -41,7 +41,7 @@ pub(crate) fn side_result_from_record(rec: &RallySideResultRecord) -> RallySideR
 pub(crate) fn score_to_record(s: &RallyScore) -> RallyScoreRecord {
     RallyScoreRecord {
         games: s.games.clone(),
-        opening_serve: s.opening_serve.as_ref().map(opening_serve_to_record),
+        opening_serve: s.opening_serve.as_ref().map(serve_to_record),
         server_side_id: s.server_side_id.clone(),
         winner_side_id: s.winner_side_id.clone(),
     }
@@ -50,7 +50,7 @@ pub(crate) fn score_to_record(s: &RallyScore) -> RallyScoreRecord {
 pub(crate) fn score_from_record(rec: &RallyScoreRecord) -> RallyScore {
     RallyScore {
         games: rec.games.clone(),
-        opening_serve: rec.opening_serve.as_ref().map(opening_serve_from_record),
+        opening_serve: rec.opening_serve.as_ref().map(serve_from_record),
         server_side_id: rec.server_side_id.clone(),
         winner_side_id: rec.winner_side_id.clone(),
     }
@@ -70,15 +70,15 @@ pub(crate) fn point_from_record(rec: &RallyPointEventRecord) -> RallyPointEvent 
     }
 }
 
-pub(crate) fn opening_serve_to_record(s: &OpeningServe) -> OpeningServeRecord {
-    OpeningServeRecord {
+pub(crate) fn serve_to_record(s: &Serve) -> ServeRecord {
+    ServeRecord {
         serving_side_id: s.serving_side_id.clone(),
         receiving_side_id: s.receiving_side_id.clone(),
     }
 }
 
-pub(crate) fn opening_serve_from_record(rec: &OpeningServeRecord) -> OpeningServe {
-    OpeningServe {
+pub(crate) fn serve_from_record(rec: &ServeRecord) -> Serve {
+    Serve {
         serving_side_id: rec.serving_side_id.clone(),
         receiving_side_id: rec.receiving_side_id.clone(),
     }
@@ -102,7 +102,7 @@ pub(crate) fn resolve_ids(
             .map(|(id, points)| Some((side(id)?, points.clone())))
             .collect::<Option<_>>()?,
         opening_serve: match &s.opening_serve {
-            Some(serve) => Some(OpeningServe {
+            Some(serve) => Some(Serve {
                 serving_side_id: side(&serve.serving_side_id)?,
                 receiving_side_id: side(&serve.receiving_side_id)?,
             }),
@@ -115,13 +115,11 @@ pub(crate) fn resolve_ids(
 
 /// Declares a rally sport's API score type and its `Sport` impl. `core` is
 /// the sport's `agon_core` module, `record` its stored format type with the
-/// format's fields, which the stored type names the same, and `events` each
-/// kind of live event with the functions to and from its stored form.
+/// format's fields, which the stored type names the same.
 macro_rules! rally_sport {
     (
         $sport:ident, core: $core:ident, score: $score:ident, format: $format:ident,
-        event: $event:ident, record: $record:ident { $($field:ident),+ $(,)? },
-        events: { $($kind:ident($to_record:ident, $from_record:ident)),+ $(,)? }
+        event: $event:ident, record: $record:ident { $($field:ident),+ $(,)? }
     ) => {
         /// The shared rally score.
         #[derive(poem_openapi::Object)]
@@ -210,17 +208,23 @@ macro_rules! rally_sport {
 
             fn live_event_to_record(event: &$event) -> Self::LiveEventRecord {
                 match event {
-                    $( $event::$kind(e) => {
-                        Self::LiveEventRecord::$kind($crate::sports::rally::$to_record(e))
-                    } )+
+                    $event::Point(p) => {
+                        Self::LiveEventRecord::Point($crate::sports::rally::point_to_record(p))
+                    }
+                    $event::Serve(s) => {
+                        Self::LiveEventRecord::Serve($crate::sports::rally::serve_to_record(s))
+                    }
                 }
             }
 
             fn live_event_from_record(rec: &Self::LiveEventRecord) -> $event {
                 match rec {
-                    $( Self::LiveEventRecord::$kind(e) => {
-                        $event::$kind($crate::sports::rally::$from_record(e))
-                    } )+
+                    Self::LiveEventRecord::Point(p) => {
+                        $event::Point($crate::sports::rally::point_from_record(p))
+                    }
+                    Self::LiveEventRecord::Serve(s) => {
+                        $event::Serve($crate::sports::rally::serve_from_record(s))
+                    }
                 }
             }
 
@@ -282,15 +286,15 @@ mod tests {
     }
 
     #[test]
-    fn an_opening_serve_round_trips_and_resolves() {
+    fn a_serve_round_trips_and_resolves() {
         let at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
-        let event = TableTennisLiveEvent::OpeningServe(OpeningServe {
+        let event = TableTennisLiveEvent::Serve(Serve {
             serving_side_id: "c1".into(),
             receiving_side_id: "c2".into(),
         });
         let record = TableTennis::live_event_to_record(&event);
         let json = serde_json::to_value(&record).unwrap();
-        assert_eq!(json["kind"], "opening_serve");
+        assert_eq!(json["kind"], "serve");
         assert_eq!(TableTennis::live_event_from_record(&record), event);
 
         let score = TableTennis::from_events(&[(at, event)], None);

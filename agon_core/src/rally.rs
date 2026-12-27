@@ -15,9 +15,9 @@ pub trait RallySport: Sport<Score = RallyScore> {
     /// The targets `format` sets.
     fn rules(format: &Self::Format) -> RallyRules;
 
-    /// The side serving after `rally`, or `None` when that is the receiver and
-    /// the score doesn't know it. Not asked once the match is decided.
-    fn next_server<'a>(rally: &Rally<'a>, format: &Self::Format) -> Option<&'a str>;
+    /// Whether the serve goes to the other side after `rally`. Not asked once
+    /// the match is decided.
+    fn serve_changes(rally: &Rally, format: &Self::Format) -> bool;
 }
 
 /// The points and games a side needs.
@@ -43,13 +43,9 @@ impl RallyRules {
 
 /// A finished rally, and the game as it leaves it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rally<'a> {
-    /// The side that served it.
-    pub server: &'a str,
-    /// The other side, if the score knows it.
-    pub receiver: Option<&'a str>,
-    /// The side that won it.
-    pub winner: &'a str,
+pub struct Rally {
+    /// Whether the side that served it won it.
+    pub server_won: bool,
     /// The winner's points in the game, this one included.
     pub winner_points: u32,
     /// The other side's points in the game.
@@ -184,20 +180,18 @@ pub fn apply_point<S: RallySport>(
             return;
         }
     }
-    let server = point.server_side_id.as_str();
+    let server = &point.server_side_id;
     let rally = Rally {
-        server,
-        receiver: score
-            .games
-            .keys()
-            .map(String::as_str)
-            .find(|id| *id != server),
-        winner: side,
+        server_won: side == server,
         winner_points,
         loser_points,
         game_over,
     };
-    score.server_side_id = S::next_server(&rally, format).map(Into::into);
+    score.server_side_id = if S::serve_changes(&rally, format) {
+        score.games.keys().find(|id| *id != server).cloned()
+    } else {
+        Some(server.clone())
+    };
 }
 
 /// The side that has won the match, or the one ahead on games when it ended
@@ -255,8 +249,8 @@ mod tests {
             *format
         }
 
-        fn next_server<'a>(rally: &Rally<'a>, _: &RallyRules) -> Option<&'a str> {
-            Some(rally.winner)
+        fn serve_changes(rally: &Rally, _: &RallyRules) -> bool {
+            !rally.server_won
         }
     }
 
@@ -347,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sport_names_the_next_server_until_the_match_is_decided() {
+    fn the_score_names_the_next_server_until_the_match_is_decided() {
         assert_eq!(play(RULES, &[]).server_side_id, None);
         let s = play(RULES, &[("a", 1), ("b", 1)]);
         assert_eq!(s.server_side_id.as_deref(), Some("b"));

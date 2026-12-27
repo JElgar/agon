@@ -400,10 +400,11 @@ impl Sport for Cricket {
 
     fn stats_from_record(rec: &CricketStatsRecord) -> CricketPlayerStats {
         let strike_rate =
-            (rec.balls_faced > 0).then(|| (rec.runs as f32 / rec.balls_faced as f32) * 100.0);
-        let batting_average = (rec.dismissals > 0).then(|| rec.runs as f32 / rec.dismissals as f32);
+            (rec.balls_faced > 0).then_some((rec.runs as f32 / rec.balls_faced as f32) * 100.0);
+        let batting_average =
+            (rec.dismissals > 0).then_some(rec.runs as f32 / rec.dismissals as f32);
         let economy = (rec.balls_bowled > 0)
-            .then(|| rec.runs_conceded as f32 / (rec.balls_bowled as f32 / 6.0));
+            .then_some(rec.runs_conceded as f32 / (rec.balls_bowled as f32 / 6.0));
         CricketPlayerStats {
             common: generic_stats_from_record(&rec.common),
             runs: rec.runs as i32,

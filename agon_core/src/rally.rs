@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::sport::Sport;
@@ -24,8 +23,9 @@ pub trait RallySport: Sport<Score = RallyScore> {
 /// The points and games a side needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RallyRules {
-    /// Games a side must win to take the match.
-    pub games_to_win: u32,
+    /// Games a side must win to take the match. `None` when play goes on
+    /// until the scorer ends it.
+    pub games_to_win: Option<u32>,
     /// Points a side needs to win a game, two clear.
     pub points_per_game: u32,
     /// The score that wins a game without being two clear. `None` when play
@@ -52,11 +52,6 @@ pub struct RallyPointEvent {
     /// The player who won it, when the scorer says.
     #[cfg_attr(feature = "wasm", tsify(optional))]
     pub player_id: Option<String>,
-    /// When the point was recorded: always overwritten from the live event
-    /// envelope.
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
-    #[cfg_attr(feature = "wasm", tsify(optional))]
-    pub occurred_at: Option<DateTime<Utc>>,
 }
 
 /// Who serves the match's first rally, for a sport whose serving order follows
@@ -125,7 +120,6 @@ impl RallyScore {
 /// ignored.
 pub fn apply_point<S: RallySport>(
     score: &mut RallyScore,
-    occurred_at: DateTime<Utc>,
     point: &RallyPointEvent,
     format: &S::Format,
 ) {
@@ -134,10 +128,7 @@ pub fn apply_point<S: RallySport>(
     }
     let rules = S::rules(format);
     let side = point.side_id.as_str();
-    score.points.push(RallyPointEvent {
-        occurred_at: Some(occurred_at),
-        ..point.clone()
-    });
+    score.points.push(point.clone());
     score.games.entry(side.to_string()).or_default();
 
     // The game in progress follows the games already won, so the next game
@@ -160,7 +151,10 @@ pub fn apply_point<S: RallySport>(
     if rules.game_won(mine, theirs) {
         let games_won = score.games_won.entry(side.to_string()).or_insert(0);
         *games_won += 1;
-        if *games_won >= rules.games_to_win {
+        if rules
+            .games_to_win
+            .is_some_and(|target| *games_won >= target)
+        {
             score.winner_side_id = Some(side.to_string());
             score.server_side_id = None;
             return;
@@ -183,8 +177,9 @@ pub fn apply_opening_serve<S: RallySport>(
     score.server_side_id = S::next_server(score, format);
 }
 
-/// The side that has won the match, or the one ahead on games when it was
-/// stopped early.
+/// The side that has won the match, or the one ahead on games when it ended
+/// without a side reaching a target. Level on games is a draw, and a game
+/// nobody has won doesn't count.
 pub fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {
     score.winner_side_id.clone().or_else(|| {
         crate::sport::two_side_winner(side_ids, |id| {
@@ -195,12 +190,12 @@ pub fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone;
+    use chrono::{DateTime, TimeZone, Utc};
 
     use super::*;
 
     const RULES: RallyRules = RallyRules {
-        games_to_win: 2,
+        games_to_win: Some(2),
         points_per_game: 11,
         point_cap: None,
     };
@@ -219,11 +214,11 @@ mod tests {
 
         fn apply_event(
             score: &mut RallyScore,
-            at: DateTime<Utc>,
+            _: DateTime<Utc>,
             point: &RallyPointEvent,
             format: Option<&RallyRules>,
         ) {
-            apply_point::<Self>(score, at, point, format.unwrap_or(&RULES));
+            apply_point::<Self>(score, point, format.unwrap_or(&RULES));
         }
 
         fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {
@@ -249,7 +244,6 @@ mod tests {
                 let point = RallyPointEvent {
                     side_id: side.to_string(),
                     player_id: None,
-                    occurred_at: None,
                 };
                 TestSport::apply_event(&mut score, at, &point, Some(&rules));
             }
@@ -305,6 +299,21 @@ mod tests {
         assert_eq!(s.winner_side_id, None);
         assert_eq!(winner(&s, &sides).as_deref(), Some("a"));
         assert_eq!(winner(&play(RULES, &[("a", 5)]), &sides), None);
+    }
+
+    #[test]
+    fn without_a_games_target_play_goes_on_until_the_scorer_ends_it() {
+        let sides = ["a".to_string(), "b".to_string()];
+        let rules = RallyRules {
+            games_to_win: None,
+            ..RULES
+        };
+        let s = play(rules, &[("a", 44), ("b", 5)]);
+        assert_eq!((s.games_won["a"], &s.winner_side_id), (4, &None));
+        assert_eq!(s.server_side_id.as_deref(), Some("b"));
+        assert_eq!(winner(&s, &sides).as_deref(), Some("a"));
+        let level = play(rules, &[("a", 11), ("b", 11), ("a", 9)]);
+        assert_eq!(winner(&level, &sides), None);
     }
 
     #[test]

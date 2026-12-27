@@ -31,9 +31,6 @@ pub struct RallyPointEventRecord {
     pub side_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub player_id: Option<String>,
-    /// RFC3339, same string convention as `LiveEventRecord::occurred_at`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub occurred_at: Option<String>,
 }
 
 /// Stored form of `agon_core::rally::OpeningServe`.

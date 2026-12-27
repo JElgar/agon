@@ -407,7 +407,7 @@ fn layout(ext_last_12_months: u64) -> TeamOverviewLayout {
 }
 
 fn win_rate(played: u64, won: u64) -> Option<f64> {
-    (played >= WIN_RATE_MIN_APPS).then(|| won as f64 / played as f64)
+    (played >= WIN_RATE_MIN_APPS).then_some(won as f64 / played as f64)
 }
 
 fn scope_of(scope: TeamLeaderboardScope, tournament_id: Option<&str>) -> LeaderboardScope {

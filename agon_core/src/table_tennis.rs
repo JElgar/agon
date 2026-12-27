@@ -14,8 +14,11 @@ use crate::sport::Sport;
 #[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
 #[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
 pub struct TableTennisFormat {
-    /// Games a side must win to take the match: 3 for best of five.
-    pub games_to_win: u32,
+    /// Games a side must win to take the match: 3 for best of five. Leave
+    /// out to play until the scorer ends the match, won by whoever has more
+    /// games.
+    #[cfg_attr(feature = "wasm", tsify(optional))]
+    pub games_to_win: Option<u32>,
     /// Points a side needs to win a game, two clear. Normally 11.
     pub points_per_game: u32,
 }
@@ -23,7 +26,7 @@ pub struct TableTennisFormat {
 impl Default for TableTennisFormat {
     fn default() -> Self {
         Self {
-            games_to_win: 3,
+            games_to_win: Some(3),
             points_per_game: 11,
         }
     }
@@ -56,14 +59,14 @@ impl Sport for TableTennis {
 
     fn apply_event(
         score: &mut RallyScore,
-        occurred_at: DateTime<Utc>,
+        _occurred_at: DateTime<Utc>,
         event: &TableTennisLiveEvent,
         format: Option<&TableTennisFormat>,
     ) {
         let format = format.cloned().unwrap_or_default();
         match event {
             TableTennisLiveEvent::Point(point) => {
-                rally::apply_point::<Self>(score, occurred_at, point, &format);
+                rally::apply_point::<Self>(score, point, &format);
             }
             TableTennisLiveEvent::OpeningServe(serve) => {
                 rally::apply_opening_serve::<Self>(score, serve, &format);
@@ -120,7 +123,6 @@ mod tests {
         TableTennisLiveEvent::Point(RallyPointEvent {
             side_id: side.into(),
             player_id: None,
-            occurred_at: None,
         })
     }
 

@@ -12,8 +12,6 @@ use agon_services_core::sports::rally::{
     OpeningServeRecord, RallyPointEventRecord, RallyScoreRecord, RallySideResultRecord,
 };
 
-use crate::mapping::parse_ts_opt;
-
 /// Rally sports keep no personal bests.
 #[derive(Object)]
 pub struct RallyBests {}
@@ -66,9 +64,6 @@ pub(crate) fn point_to_record(p: &RallyPointEvent) -> RallyPointEventRecord {
     RallyPointEventRecord {
         side_id: p.side_id.clone(),
         player_id: p.player_id.clone(),
-        occurred_at: p
-            .occurred_at
-            .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
     }
 }
 
@@ -76,7 +71,6 @@ pub(crate) fn point_from_record(rec: &RallyPointEventRecord) -> RallyPointEvent 
     RallyPointEvent {
         side_id: rec.side_id.clone(),
         player_id: rec.player_id.clone(),
-        occurred_at: parse_ts_opt(&rec.occurred_at),
     }
 }
 
@@ -124,7 +118,6 @@ pub(crate) fn resolve_ids(
                 Some(RallyPointEvent {
                     side_id: side(&p.side_id)?,
                     player_id: optional(&p.player_id, player_ids)?,
-                    occurred_at: p.occurred_at,
                 })
             })
             .collect::<Option<_>>()?,
@@ -296,7 +289,6 @@ mod tests {
         BadmintonLiveEvent::Point(RallyPointEvent {
             side_id: side.into(),
             player_id: player.map(Into::into),
-            occurred_at: None,
         })
     }
 
@@ -312,13 +304,15 @@ mod tests {
         assert_eq!(serde_json::to_value(&record).unwrap()["kind"], "point");
         assert_eq!(Badminton::live_event_from_record(&record), events[0].1);
 
-        let format = BadmintonFormat {
-            games_to_win: 2,
-            points_per_game: 15,
-            point_cap: 21,
-        };
-        let record = Badminton::format_to_record(&format);
-        assert_eq!(Badminton::format_from_record(&record), format);
+        for games_to_win in [Some(2), None] {
+            let format = BadmintonFormat {
+                games_to_win,
+                points_per_game: 15,
+                point_cap: 21,
+            };
+            let record = Badminton::format_to_record(&format);
+            assert_eq!(Badminton::format_from_record(&record), format);
+        }
     }
 
     #[test]

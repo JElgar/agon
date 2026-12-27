@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Shuffle } from "lucide-react";
+import { isLiveScoredSport } from "@/lib/sports";
 import { fetchClient } from "@/lib/api-client";
 import type { components } from "@/types/api";
 import { Button } from "@/components/ui/button";
@@ -362,7 +363,7 @@ export function AddRoundSheet({
       });
       // A round that starts now goes straight to scoring.
       const live =
-        ["football", "cricket", "netball"].includes(created.match_type) &&
+        isLiveScoredSport(created.match_type) &&
         new Date(startsAt) <= new Date();
       onOpenChange(false);
       navigate(live ? `/matches/${created.id}/live` : `/matches/${created.id}`);

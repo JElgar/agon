@@ -12,6 +12,8 @@ import { LiveIndicator } from '@/components/agon/live/LiveIndicator'
 import { UndoLastEventButton } from '@/components/agon/live/UndoLastEventButton'
 import { CricketLiveScoringPage } from './CricketLiveScoringPage'
 import { NetballLiveScoringPage } from './NetballLiveScoringPage'
+import { rallySport } from '@/lib/rallyScore'
+import { RallyLiveScoringPage } from '@/pages/RallyLiveScoringPage'
 import { TennisLiveScoringPage } from './TennisLiveScoringPage'
 import { footballFormat } from '@/lib/matchFormat'
 import {
@@ -93,6 +95,10 @@ export function LiveScoringPage() {
   }
   if (match.match_type === 'tennis') {
     return <TennisLiveScoringPage match={match} />
+  }
+  const rally = rallySport(match.match_type)
+  if (rally) {
+    return <RallyLiveScoringPage match={match} sport={rally} />
   }
   return <FootballLiveScoringPage match={match} />
 }

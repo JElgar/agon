@@ -1,6 +1,6 @@
-//! Browser transport. Only decode fields the shared workflows actually use.
-use crate::{Client, Page, Reply};
-use serde_json::{Value, json};
+//! HTTP for the browser. Endpoint names and signatures come from Poem.
+use crate::{ApiCall, Client, Error, generated, models};
+use serde_json::Value;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortSignal, Request, RequestInit, RequestRedirect, Response, Url};
@@ -14,23 +14,38 @@ extern "C" {
 }
 
 #[derive(Clone)]
-pub(crate) struct Transport {
+pub struct Transport {
     root: String,
     token: Option<String>,
     signal: Option<AbortSignal>,
 }
 
-pub type LiveEvent = Value;
-pub type NewEvent = Value;
-pub type Snapshot = Reply;
-
-#[derive(Debug)]
-pub enum Error {
-    Http(Reply),
-    Fetch(JsValue),
-    Request(String),
-    Decode(serde_json::Error),
-    RepeatedCursor,
+impl Client {
+    pub fn browser(
+        root: String,
+        token: Option<String>,
+        signal: Option<AbortSignal>,
+    ) -> Result<Self, Error> {
+        let url = Url::new(&root)?;
+        if !matches!(url.protocol().as_str(), "https:" | "http:")
+            || !url.username().is_empty()
+            || !url.password().is_empty()
+            || root.contains(['?', '#'])
+        {
+            return Err(Error::Request("invalid API root".into()));
+        }
+        if token
+            .as_ref()
+            .is_some_and(|t| t.trim().is_empty() || t.contains(['\n', '\r']))
+        {
+            return Err(Error::InvalidToken);
+        }
+        Ok(Self(Transport {
+            root: root.trim_end_matches('/').into(),
+            token,
+            signal,
+        }))
+    }
 }
 
 impl From<JsValue> for Error {
@@ -39,65 +54,58 @@ impl From<JsValue> for Error {
     }
 }
 
-impl From<Error> for JsValue {
-    fn from(value: Error) -> Self {
-        match value {
-            Error::Fetch(err) => err,
-            Error::Request(message) => message.into(),
-            Error::Decode(_) => "invalid JSON".into(),
-            Error::RepeatedCursor => "repeated cursor".into(),
-            Error::Http(reply) => reply.status.into(),
-        }
+impl<T, F: Future<Output = Result<T, Error>>> ApiCall<T> for F {
+    fn result(self) -> impl Future<Output = Result<T, Error>> {
+        self
     }
 }
 
-impl Error {
-    pub(crate) fn into_reply(self) -> Result<Reply, Self> {
-        match self {
-            Self::Http(reply) => Ok(reply),
-            error => Err(error),
-        }
+fn segment(value: impl ToString) -> Result<String, Error> {
+    let s = value.to_string();
+    if matches!(s.as_str(), "" | "." | "..") {
+        return Err(Error::Request("invalid path parameter".into()));
     }
-
-    pub(crate) fn stale_sequence(&self) -> bool {
-        matches!(self, Self::Http(reply) if reply.status == 409)
-    }
+    Ok(encode(&s))
 }
 
-pub(crate) fn snapshot_reply(snapshot: Snapshot) -> Result<Reply, Error> {
-    Ok(snapshot)
+fn bytes(text: String) -> generated::ByteStream {
+    generated::ByteStream::new(Box::pin(futures_util::stream::once(async move {
+        Ok(text.into())
+    })))
 }
 
-pub(crate) fn event_seq(item: &LiveEvent) -> Result<u32, Error> {
-    serde_json::from_value(item["seq"].clone()).map_err(Error::Decode)
-}
-
-impl Reply {
-    fn json_body<T: serde::de::DeserializeOwned>(&self) -> Result<T, Error> {
-        serde_json::from_str(self.body.as_deref().unwrap_or("")).map_err(Error::Decode)
-    }
-    pub fn encode(self) -> String {
-        serde_json::to_string(&self).expect("reply contains only a status and strings")
+fn http_error<T: serde::de::DeserializeOwned>(status: u16, text: &str) -> Error
+where
+    Error: From<(u16, T)>,
+{
+    match serde_json::from_str::<T>(text) {
+        Ok(data) => (status, data).into(),
+        Err(e) => Error::Decode(e),
     }
 }
 
 impl Transport {
-    pub(crate) async fn send(
+    async fn send(
         &self,
         method: &str,
-        template: &str,
-        input: &Value,
-    ) -> Result<Reply, Error> {
-        let parts = crate::bridge::Request::new(method, template, input)?;
-        let mut path = self.root.clone();
-        for segment in parts.segments {
-            path.push('/');
-            path.push_str(&encode(&segment));
-        }
-        let url = Url::new(&path)?;
+        path: String,
+        query: Value,
+        body: Option<String>,
+    ) -> Result<(u16, String), Error> {
+        let url = Url::new(&format!("{}{path}", self.root))?;
         let params = url.search_params();
-        for (key, value) in parts.query {
-            params.append(key, &value);
+        for (name, value) in query.as_object().unwrap() {
+            let values = value
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(std::slice::from_ref(value));
+            for value in values {
+                match value {
+                    Value::Null => continue,
+                    Value::String(s) => params.append(name, s),
+                    _ => params.append(name, &value.to_string()),
+                }
+            }
         }
         if self.signal.as_ref().is_some_and(AbortSignal::aborted) {
             return Err(Error::Request("aborted".into()));
@@ -106,115 +114,27 @@ impl Transport {
         init.set_signal(self.signal.as_ref());
         init.set_method(method);
         init.set_redirect(RequestRedirect::Error);
-        let body = parts.body;
-        if let Some(body) = body {
-            init.set_body(&JsValue::from_str(&body.to_string()))
+        if let Some(text) = &body {
+            init.set_body(&JsValue::from_str(text));
         }
         let request = Request::new_with_str_and_init(&url.href(), &init)?;
         if body.is_some() {
-            request.headers().set("Content-Type", "application/json")?
+            request.headers().set("Content-Type", "application/json")?;
         }
         if let Some(token) = &self.token {
             request
                 .headers()
-                .set("Authorization", &format!("Bearer {token}"))?
+                .set("Authorization", &format!("Bearer {token}"))?;
         }
         let response = browser_fetch(&request).await?;
-        let status = response.status();
-        let content_type = response
-            .headers()
-            .get("content-type")?
-            .unwrap_or_default()
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .to_owned();
-        let body = JsFuture::from(response.text()?)
-            .await?
-            .as_string()
-            .filter(|s| !s.is_empty());
-        Ok(Reply {
-            status,
-            body,
-            content_type,
-        })
-    }
-
-    async fn live_request(&self, method: &str, path: &str, input: Value) -> Result<Reply, Error> {
-        let reply = self.send(method, path, &input).await?;
-        if reply.status != 200 {
-            return Err(Error::Http(reply));
-        }
-        Ok(reply)
+        Ok((
+            response.status(),
+            JsFuture::from(response.text()?)
+                .await?
+                .as_string()
+                .unwrap_or_default(),
+        ))
     }
 }
 
-const EVENTS: &str = "/matches/{match_id}/live/events";
-
-impl Client {
-    pub fn browser(
-        root: String,
-        token: Option<String>,
-        signal: Option<AbortSignal>,
-    ) -> Result<Self, JsValue> {
-        let url = Url::new(&root)?;
-        if !matches!(url.protocol().as_str(), "https:" | "http:")
-            || !url.username().is_empty()
-            || !url.password().is_empty()
-            || root.contains(['?', '#'])
-        {
-            return Err("invalid root".into());
-        }
-        Ok(Self(Transport {
-            root: root.trim_end_matches('/').into(),
-            token,
-            signal,
-        }))
-    }
-
-    pub(crate) async fn event_page(
-        &self,
-        id: &str,
-        cursor: Option<&str>,
-        limit: u32,
-    ) -> Result<Page, Error> {
-        let reply = self
-            .0
-            .live_request(
-                "GET",
-                EVENTS,
-                json!({
-                    "path":{"match_id":id}, "query":{"limit":limit, "cursor":cursor}
-                }),
-            )
-            .await?;
-        reply.json_body()
-    }
-
-    pub async fn live_seq(&self, id: &str) -> Result<u32, Error> {
-        let reply = self
-            .0
-            .live_request(
-                "GET",
-                "/matches/{match_id}/live/seq",
-                json!({"path":{"match_id":id}}),
-            )
-            .await?;
-        #[derive(serde::Deserialize)]
-        struct Counter {
-            last_seq: u32,
-        }
-        Ok(reply.json_body::<Counter>()?.last_seq)
-    }
-
-    pub async fn append(
-        &self,
-        id: &str,
-        expected_last_seq: u32,
-        events: Vec<NewEvent>,
-    ) -> Result<Snapshot, Error> {
-        self.0.live_request("POST", EVENTS, json!({
-            "path":{"match_id":id}, "body":{"expected_last_seq":expected_last_seq, "events":events}
-        })).await
-    }
-}
+include!(concat!(env!("OUT_DIR"), "/fetch.rs"));

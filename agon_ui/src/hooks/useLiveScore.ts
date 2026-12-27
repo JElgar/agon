@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { fetchClient, live } from '@/lib/api-client'
 import type { components } from '@/types/api'
+import type { ScoringInput } from '@/types/live'
 import { matchScoreQueryKey } from './useMatchScore'
 
-type NewLiveEventInput = components['schemas']['NewLiveEventInput']
 type FootballLiveEvent = components['schemas']['FootballLiveEvent']
 type CricketLiveEvent = components['schemas']['CricketLiveEvent']
 type NetballLiveEvent = components['schemas']['NetballLiveEvent']
@@ -129,7 +129,7 @@ export function useUndoTargetSeq(matchId: string | undefined, options?: { enable
  */
 function useAppendLiveEvent<T extends { kind: string }>(
   matchId: string,
-  sport: NewLiveEventInput['event']['sport'],
+  tag: (event: T) => ScoringInput,
 ) {
   const queryClient = useQueryClient()
 
@@ -138,7 +138,7 @@ function useAppendLiveEvent<T extends { kind: string }>(
       const expected = queryClient.getQueryData<number>(liveSeqQueryKey(matchId)) ?? 0
       return live.record(matchId, expected, {
         occurred_at: new Date().toISOString(),
-        event: { sport, ...event } as NewLiveEventInput['event'],
+        event: tag(event),
       })
     },
     onSuccess: (data) => {
@@ -157,19 +157,19 @@ function useAppendLiveEvent<T extends { kind: string }>(
 }
 
 export function useAppendFootballEvent(matchId: string) {
-  return useAppendLiveEvent<FootballLiveEvent>(matchId, 'Football')
+  return useAppendLiveEvent<FootballLiveEvent>(matchId, event => ({ sport: 'Football', ...event }))
 }
 
 export function useAppendCricketEvent(matchId: string) {
-  return useAppendLiveEvent<CricketLiveEvent>(matchId, 'Cricket')
+  return useAppendLiveEvent<CricketLiveEvent>(matchId, event => ({ sport: 'Cricket', ...event }))
 }
 
 export function useAppendNetballEvent(matchId: string) {
-  return useAppendLiveEvent<NetballLiveEvent>(matchId, 'Netball')
+  return useAppendLiveEvent<NetballLiveEvent>(matchId, event => ({ sport: 'Netball', ...event }))
 }
 
 export function useAppendTennisEvent(matchId: string) {
-  return useAppendLiveEvent<TennisLiveEvent>(matchId, 'Tennis')
+  return useAppendLiveEvent<TennisLiveEvent>(matchId, event => ({ sport: 'Tennis', ...event }))
 }
 
 /**

@@ -1,6 +1,6 @@
 //! Single binding boundary. Only the cross-language arguments use JSON.
 
-use crate::{Client, Error, backend};
+use crate::{Client, Error};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -12,7 +12,6 @@ pub struct Reply {
 }
 
 impl Reply {
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn text(status: u16, body: String) -> Self {
         Self {
             status,
@@ -31,8 +30,7 @@ impl Reply {
 
 const ROUTES: &str = include_str!(concat!(env!("OUT_DIR"), "/routes.txt"));
 
-/// Both transports validate templates and expand the same JSON input.
-/// Each URL implementation handles escaping individual segments and query pairs.
+/// Validate and expand an untyped UniFFI invocation before sending it.
 pub(crate) struct Request<'a> {
     pub segments: Vec<String>,
     pub query: Vec<(&'a str, String)>,
@@ -101,8 +99,9 @@ async fn run(client: &Client, method: &str, path: &str, input: &Value) -> Result
         return match path {
             "events" => Reply::json(200, &client.live_events(id).await?),
             "undoTarget" => Reply::json(200, &client.undo_target(id).await?),
-            "record" => backend::snapshot_reply(
-                client
+            "record" => Reply::json(
+                200,
+                &client
                     .record(id, arg(&input["expected_last_seq"])?, arg(&input["event"])?)
                     .await?,
             ),

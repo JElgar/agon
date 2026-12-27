@@ -1,6 +1,6 @@
 # Agon client migration
 
-The Rust client, WASM route list and TypeScript types all use the same
+The Rust client, Fetch methods and TypeScript types all use the same
 local `schema.json` exported by Poem. Git ignores these files.
 The Rust integration suite and app builds no longer download the Java
 generator from Sonatype.
@@ -17,7 +17,7 @@ generator from Sonatype.
 | Media, devices, YouTube and administration | 23 |
 | Total | 141 |
 
-Every operation has a typed Rust function, a generated binding route and a
+Every operation has typed Rust methods on both targets and a browser
 contract smoke test. The [client guide](../agon_client/README.md) explains
 the shared response types. [The shared client](../agon_client/src/lib.rs) owns the
 live workflows. The service enforces authorization, writes and concurrency.
@@ -28,16 +28,16 @@ live workflows. The service enforces authorization, writes and concurrency.
   and uses `ApiCall::result` for shared error handling.
   Two negative tests deliberately send malformed JSON shapes through the
   client. Presigned asset transfers use a separate, unauthenticated transport.
-- **Web** keeps TypeScript inference and React Query cache keys. An
-  `openapi-fetch` middleware passes the method, path template and inputs to
-  [the browser binding](../agon_core_wasm/src/lib.rs). It calls
-  `agon_client::Client::execute`, the same entry point as UniFFI.
-  [The Fetch transport](../agon_client/src/fetch.rs) checks the method
-  and route against a generated list and calls Fetch once per operation. TypeScript checks callers at compile time. Most response bodies
-  pass through without Rust model validation. The host resolves the session, forwards cancellation
-  and handles invalidation. Push registration uses the initiating session.
-  Sign-out keeps a browser `keepalive` request to unregister the outgoing
-  device. External uploads, redirects and authentication stay in the host.
+- **Web** uses [openapi-fetch](../agon_ui/src/lib/http.ts) with generated
+  TypeScript types for ordinary requests. This keeps React Query keys stable
+  and lets the first authenticated request run before loading WASM.
+  [Live scoring](../agon_core_wasm/src/live.rs) exposes typed `events`,
+  `undoTarget` and `record` methods. Rust validates complete events and
+  score snapshots, including the nested sport and event kind. The host
+  supplies the active session and cancellation signal. Push registration
+  uses the initiating session. Sign-out keeps a browser `keepalive` request
+  to unregister the outgoing device. External uploads, redirects and
+  authentication stay in the host.
 - **iOS and Android** get `apiRequest` and `liveRequest` via UniFFI. The
   existing native apps had no Agon HTTP callers to replace. The async bridge
   runs on Tokio and cancels its task when the foreign future is dropped.
@@ -61,13 +61,12 @@ through a second client.
 
 ## How the client is built
 
-Both bindings use a method and path allowlist built from Poem's schema.
-UniFFI sends ordinary JSON requests through reqwest and returns the status
-and unmodified body. Native Rust workflows call the typed Progenitor methods.
-Browser builds use Fetch and TypeScript for the full endpoint types. The shared workflow
-reads just the event list, cursor and sequence fields it needs. Adding a
-workflow means implementing its individual HTTP operations in each
-transport and writing its decisions once in `agon_client`.
+Poem supplies operation IDs and the wire contract. Progenitor supplies
+Rust models for both targets. Shared workflows use the same named methods
+and `ApiCall::result` on both. Cargo selects Progenitor with reqwest on
+native targets and generated calls to [Fetch](../agon_client/src/fetch.rs)
+on WASM. Native tests type-check every browser signature against Progenitor.
+Only UniFFI uses the method and path allowlist and generic JSON reply.
 
 `npm run build:wasm` uses the workspace's `wasm` profile for size optimization
 and link-time optimization across crates. The published module omits the
@@ -103,11 +102,11 @@ node scripts/test-api-wasm.mjs
 npm run build
 ```
 
-The WASM check uses synthetic examples from the unmodified service schema
-and verifies 406 documented HTTP responses, including the tagged device
-pairing 202 and six JSON roster conflicts. These checks exercise routing,
-query encoding, request bodies, response status, content type and decoding.
-They do not exercise real authorization or persistence.
+The browser check uses synthetic examples from the service schema for
+406 documented responses through the ordinary TypeScript client. It then
+exercises the release WASM module with mocked Fetch responses for pagination,
+undo, cancellation, conflict recovery and invalid payloads. These checks
+use no live credentials and do not exercise persistence.
 
 Before production rollout, run the existing authenticated integration and
 browser suites against staging. Exercise the native builds on both platforms

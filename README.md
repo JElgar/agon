@@ -7,7 +7,9 @@ See [mobile development](docs/mobile.md) for the SwiftUI and Jetpack Compose pro
 ## Shared API client
 
 Integration tests, native bindings and the browser use the [shared Rust client](agon_client/README.md).
-It runs on Progenitor for native builds and [Fetch](agon_client/src/fetch.rs) in the browser.
+Shared workflows use Progenitor models with reqwest on native targets and
+[Fetch](agon_client/src/fetch.rs) in the browser. Ordinary web requests use
+the TypeScript types generated from the same schema.
 Install `protoc` for the schema export.
 Run `make generate-api-spec` before building the clients with Cargo and after
 changing the service contract. For web development, `make generate` also

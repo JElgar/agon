@@ -1,91 +1,8 @@
-use crate::{Client, Page, Reply};
-
-use agon_core::{cricket, football, netball, tennis};
-use chrono::{DateTime, Utc};
-use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
-use serde::{Deserialize, Serialize};
-
-use crate::{generated, models};
+//! Native transport and Progenitor response handling.
+use crate::{ApiCall, Client, Error, Reply, generated, models};
 use futures_util::StreamExt;
-
-/// Both tags are on the same JSON object. Each shared sport enum consumes
-/// its own "kind" after Serde has selected the sport.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "sport")]
-pub enum Event {
-    #[serde(serialize_with = "event_fields")]
-    Football(football::LiveEvent),
-    #[serde(serialize_with = "event_fields")]
-    Cricket(cricket::CricketLiveEvent),
-    #[serde(serialize_with = "event_fields")]
-    Netball(netball::NetballLiveEvent),
-    #[serde(serialize_with = "event_fields")]
-    Tennis(tennis::TennisLiveEvent),
-}
-
-// The core also serializes events for storage, where absent fields use null.
-// Poem and the TypeScript contract omit those optional properties on the wire.
-fn event_fields<T: Serialize, S: serde::Serializer>(
-    event: &T,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    fn omit_nulls(value: &mut serde_json::Value) {
-        match value {
-            serde_json::Value::Object(fields) => {
-                fields.retain(|_, v| !v.is_null());
-                fields.values_mut().for_each(omit_nulls);
-            }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(omit_nulls),
-            _ => {}
-        }
-    }
-    let mut value = serde_json::to_value(event).map_err(serde::ser::Error::custom)?;
-    omit_nulls(&mut value);
-    value.serialize(serializer)
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct LiveEvent {
-    pub seq: u32,
-    pub recorded_by_user_id: String,
-    pub occurred_at: DateTime<Utc>,
-    pub recorded_at: DateTime<Utc>,
-    pub event: Event,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error("invalid bearer token")]
-    InvalidToken,
-    #[error("invalid request: {0}")]
-    Request(String),
-    #[error("HTTP request failed")]
-    Transport(#[from] reqwest::Error),
-    #[error("API returned HTTP {status}: {message}")]
-    Api {
-        status: u16,
-        message: String,
-        json: bool,
-    },
-    #[error("API returned HTTP {status}: {}", .error.message)]
-    Service {
-        status: u16,
-        error: models::ApiError,
-    },
-    #[error("invalid API response")]
-    Decode(#[source] serde_json::Error),
-    #[error("repeated live event cursor")]
-    RepeatedCursor,
-}
-
-impl Error {
-    pub fn status(&self) -> Option<u16> {
-        match self {
-            Self::Api { status, .. } | Self::Service { status, .. } => Some(*status),
-            _ => None,
-        }
-    }
-}
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+pub type Transport = generated::Client;
 
 pub(crate) enum ErrorBody {
     Stream(generated::ByteStream),
@@ -121,11 +38,6 @@ async fn text(stream: generated::ByteStream) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
-/// Unwrap the response and normalize HTTP and transport failures on any
-/// Progenitor request, without generating a second function per operation.
-pub trait ApiCall<T> {
-    fn result(self) -> impl Future<Output = Result<T, Error>>;
-}
 impl<T, E: Into<ErrorBody>, F> ApiCall<T> for F
 where
     F: Future<Output = Result<generated::ResponseValue<T>, generated::Error<E>>>,
@@ -147,7 +59,7 @@ async fn finish<T, E: Into<ErrorBody>>(
         ErrorResponse(response) => {
             let status = response.status().as_u16();
             let (message, json) = match response.into_inner().into() {
-                ErrorBody::Service(error) => return Err(Error::Service { status, error }),
+                ErrorBody::Service(error) => return Err((status, error).into()),
                 ErrorBody::Message(m) => (m, true),
                 ErrorBody::Stream(stream) => (text(stream).await?, false),
             };
@@ -160,31 +72,12 @@ async fn finish<T, E: Into<ErrorBody>>(
         UnexpectedResponse(response) => {
             let status = response.status().as_u16();
             let message = response.text().await?;
-            if let Ok(body) = serde_json::from_str::<models::ErrorMessage>(&message) {
-                return Err(Error::Api {
-                    status,
-                    message: body.message,
-                    json: true,
-                });
-            }
-            Error::Api {
-                status,
-                message,
-                json: false,
-            }
+            Error::unexpected(status, message)
         }
         InvalidResponsePayload(_, error) => Error::Decode(error),
         CommunicationError(e) | ResponseBodyError(e) | InvalidUpgrade(e) => Error::Transport(e),
         InvalidRequest(message) | Custom(message) => Error::Request(message),
     })
-}
-
-pub(crate) type Transport = generated::Client;
-pub type NewEvent = models::NewLiveEventInput;
-pub type Snapshot = models::LiveScoreSnapshot;
-
-pub(crate) fn event_seq(item: &LiveEvent) -> Result<u32, Error> {
-    Ok(item.seq)
 }
 
 impl Error {
@@ -202,14 +95,6 @@ impl Error {
             error => Err(error),
         }
     }
-
-    pub(crate) fn stale_sequence(&self) -> bool {
-        matches!(self, Self::Api { status: 409, .. })
-    }
-}
-
-pub(crate) fn snapshot_reply(snapshot: Snapshot) -> Result<Reply, Error> {
-    Reply::json(200, &snapshot)
 }
 
 impl Transport {
@@ -256,11 +141,6 @@ impl Transport {
 }
 
 impl Client {
-    /// The schema-generated operations for this session.
-    pub fn api(&self) -> &generated::Client {
-        &self.0
-    }
-
     pub fn new(base_url: &str, token: &str) -> Result<Self, Error> {
         Self::connect(base_url, Some(token))
     }
@@ -298,33 +178,6 @@ impl Client {
         )))
     }
 
-    pub(crate) async fn event_page(
-        &self,
-        id: &str,
-        cursor: Option<&str>,
-        limit: u32,
-    ) -> Result<Page, Error> {
-        let page = self
-            .api()
-            .list_live_events(id, cursor, Some(limit))
-            .result()
-            .await?;
-        Ok(Page {
-            items: page
-                .items
-                .into_iter()
-                .map(|item| LiveEvent {
-                    seq: item.seq,
-                    occurred_at: item.occurred_at,
-                    recorded_at: item.recorded_at,
-                    recorded_by_user_id: item.recorded_by_user_id,
-                    event: item.event,
-                })
-                .collect(),
-            next_cursor: page.next_cursor,
-        })
-    }
-
     /// For contract tests that intentionally send out-of-schema bodies.
     /// Never follow an absolute URL or allow a path to escape the API prefix.
     pub fn request(
@@ -340,48 +193,13 @@ impl Client {
         }
         Ok(self.0.client.request(method, url))
     }
+}
 
-    /// The counter advances even on deletes. Never infer it from the log.
-    pub async fn live_seq(&self, id: &str) -> Result<u32, Error> {
-        Ok(self.api().get_live_seq(id).result().await?.last_seq)
-    }
-
-    pub async fn score(&self, id: &str) -> Result<Option<models::Score>, Error> {
-        match self.api().get_match_score(id).result().await {
-            Err(Error::Api { status: 404, .. }) => Ok(None),
-            result => result.map(Some),
-        }
-    }
-
-    /// A strict, single attempt. Suitable for a queued batch whose order matters.
-    pub async fn append(
-        &self,
-        id: &str,
-        expected_last_seq: u32,
-        events: Vec<models::NewLiveEventInput>,
-    ) -> Result<models::LiveScoreSnapshot, Error> {
-        self.api()
-            .append_live_events(
-                id,
-                &models::AppendLiveEventsInput {
-                    expected_last_seq,
-                    events,
-                },
-            )
-            .result()
-            .await
-    }
-
-    /// Use the physical event selected by the user. A stale selection must fail.
-    pub async fn undo(&self, id: &str, seq: u32) -> Result<models::LiveScoreSnapshot, Error> {
-        self.api().delete_live_event(id, seq).result().await
-    }
-    pub async fn amend(
-        &self,
-        id: &str,
-        seq: u32,
-        event: Event,
-    ) -> Result<models::LiveScoreSnapshot, Error> {
-        self.api().amend_live_event(id, seq, &event).result().await
-    }
+// Type-check all Fetch arguments and success types against the real client.
+#[cfg(test)]
+#[allow(dead_code)]
+mod parity {
+    use crate::{ApiCall, Error, generated, models};
+    struct Transport(generated::Client);
+    include!(concat!(env!("OUT_DIR"), "/fetch.rs"));
 }

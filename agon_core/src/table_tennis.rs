@@ -81,27 +81,22 @@ impl RallySport for TableTennis {
     }
 
     /// The serve changes sides every two points, then every point once both
-    /// sides are one short of the target. Whoever received first in one game
+    /// sides are one short of the target. Whoever served second in one game
     /// serves first in the next.
-    fn next_server<'a>(rally: &Rally<'a>, format: &TableTennisFormat) -> Option<&'a str> {
-        let changes = |a, b| serve_changes(a, b, format);
-        let before = changes(rally.winner_points - 1, rally.loser_points);
+    fn serve_changes(rally: &Rally, format: &TableTennisFormat) -> bool {
+        let before = changes_by(rally.winner_points - 1, rally.loser_points, format);
         let after = if rally.game_over {
             // The game's first server, the other way round.
             1
         } else {
-            changes(rally.winner_points, rally.loser_points)
+            changes_by(rally.winner_points, rally.loser_points, format)
         };
-        if before % 2 == after % 2 {
-            Some(rally.server)
-        } else {
-            rally.receiver
-        }
+        before % 2 != after % 2
     }
 }
 
 /// How many times the serve has changed sides in a game at `a` points to `b`.
-fn serve_changes(a: u32, b: u32, format: &TableTennisFormat) -> u32 {
+fn changes_by(a: u32, b: u32, format: &TableTennisFormat) -> u32 {
     let deuce = format.points_per_game.saturating_sub(1);
     if a >= deuce && b >= deuce {
         a + b - deuce
@@ -169,7 +164,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_receiver_is_expected_to_serve_first_in_the_next_game() {
+    fn the_second_server_is_expected_to_serve_first_in_the_next_game() {
         let game = "a".repeat(11);
         assert_eq!(&servers(&format!("{game}bbb"))[11..], "bbaa");
         assert_eq!(&servers(&game.repeat(2))[22..], "a");

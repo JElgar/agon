@@ -273,9 +273,9 @@ mod tests {
                     other => panic!("unexpected {other:?}"),
                 }
             };
-            assert!(play(points - 1).games_won.is_empty(), "{sport}");
+            assert_eq!(play(points - 1).games_finished(), 0, "{sport}");
             let won = play(points);
-            assert_eq!(won.games_won["a"], 1, "{sport}");
+            assert_eq!(won.games_won()["a"], 1, "{sport}");
             assert_eq!(won.server_side_id.is_some(), serves, "{sport}");
         }
     }
@@ -299,7 +299,7 @@ mod tests {
             panic!("expected badminton")
         };
         assert_eq!((score.games["a"][0], score.games["b"][0]), (29, 30));
-        assert_eq!(score.games_won["b"], 1);
+        assert_eq!(score.games_won()["b"], 1);
     }
 
     #[test]

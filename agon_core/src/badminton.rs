@@ -84,7 +84,7 @@ impl RallySport for Badminton {
     }
 
     /// Winning a rally wins the serve.
-    fn next_server(score: &RallyScore, _: &BadmintonFormat) -> Option<String> {
-        score.last_rally_winner().map(Into::into)
+    fn next_server(_: &RallyScore, rally_winner: &str, _: &BadmintonFormat) -> Option<String> {
+        Some(rally_winner.into())
     }
 }

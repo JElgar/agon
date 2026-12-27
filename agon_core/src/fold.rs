@@ -287,7 +287,6 @@ mod tests {
             event: badminton::BadmintonLiveEvent::Point(crate::rally::RallyPointEvent {
                 side_id: side.into(),
                 player_id: None,
-                occurred_at: None,
             }),
         };
         let mut events: Vec<_> = ["a", "b"].repeat(29).into_iter().map(point).collect();

@@ -27,9 +27,9 @@ impl Sport for Netball {
     type Bests = NetballBests;
     type SideResult = NetballSideResult;
 
-    fn new_score() -> NetballScore {
+    fn new_score(side_ids: &[String]) -> NetballScore {
         NetballScore {
-            inner: <scoring::Netball as CoreSport>::new_score(),
+            inner: <scoring::Netball as CoreSport>::new_score(side_ids),
             players: HashMap::new(),
         }
     }
@@ -495,7 +495,7 @@ mod tests {
             ),
         ];
 
-        let score = Netball::from_events(&events, None);
+        let score = Netball::from_events(&events, None, &[]);
 
         assert_eq!(score.score.get("kestrels"), Some(&2));
         assert_eq!(score.score.get("harriers"), Some(&1));
@@ -550,7 +550,7 @@ mod tests {
             ),
         ];
 
-        let score = Netball::from_events(&events, None);
+        let score = Netball::from_events(&events, None, &[]);
 
         assert_eq!(score.score.get("kestrels"), Some(&22));
         assert_eq!(score.score.get("harriers"), Some(&18));
@@ -585,7 +585,7 @@ mod tests {
             }),
         )];
 
-        let score = Netball::from_events(&events, None);
+        let score = Netball::from_events(&events, None, &[]);
         assert_eq!(score.score.get("kestrels"), Some(&2));
     }
 
@@ -614,7 +614,7 @@ mod tests {
             (ts(2), goal("kestrels", 2)),
         ];
 
-        let score = Netball::from_events(&events, None);
+        let score = Netball::from_events(&events, None, &[]);
         let goals = score.goals.as_ref().unwrap();
         assert_eq!(goals.len(), 2);
         assert_eq!(goals[0].occurred_at, Some(ts(0)));
@@ -641,7 +641,7 @@ mod tests {
             ),
         ];
 
-        let full = Netball::from_events(&events, None);
+        let full = Netball::from_events(&events, None, &[]);
 
         let mut incremental = NetballScore {
             inner: scoring::NetballScore {

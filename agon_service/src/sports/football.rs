@@ -33,9 +33,9 @@ impl Sport for Football {
     type Bests = FootballBests;
     type SideResult = FootballSideResult;
 
-    fn new_score() -> FootballScore {
+    fn new_score(side_ids: &[String]) -> FootballScore {
         FootballScore {
-            inner: scoring::FootballScore::new(),
+            inner: <scoring::Football as CoreSport>::new_score(side_ids),
             players: HashMap::new(),
         }
     }

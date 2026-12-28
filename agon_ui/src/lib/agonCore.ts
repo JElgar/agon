@@ -10,6 +10,7 @@
  */
 import init, {
   autoAssign as rawAutoAssign,
+  foldEach as rawFoldEach,
   foldEvents as rawFoldEvents,
   scopes as rawScopes,
   type FoldInput,
@@ -26,6 +27,7 @@ import init, {
   type Signal,
   type Verdict,
 } from '@/wasm/agon_core/agon_core_wasm'
+import type { components } from '@/types/api'
 
 export type {
   FoldInput,
@@ -63,6 +65,51 @@ export async function autoAssign(input: PlanInput): Promise<PlanOutput> {
 export async function foldEvents(input: FoldInput, sideIds: string[]): Promise<FoldOutput> {
   await loadAgonCore()
   return rawFoldEvents(input, sideIds)
+}
+
+type Score = components['schemas']['Score']
+type LiveEvent = components['schemas']['LiveEventInput']
+
+/** Each live-scored sport's name in the API, and in the core. */
+const CORE_SPORT: Record<LiveEvent['sport'], FoldInput['sport']> = {
+  Football: 'football',
+  Cricket: 'cricket',
+  Netball: 'netball',
+  Tennis: 'tennis',
+  Badminton: 'badminton',
+  Squash: 'squash',
+  TableTennis: 'table_tennis',
+}
+
+type FoldMatch = { sides: { id: string }[]; format?: unknown }
+type TimedLiveEvent = { occurred_at: string; event: LiveEvent }
+
+function foldInput(match: FoldMatch, sport: LiveEvent['sport'], events: TimedLiveEvent[]): FoldInput {
+  return { sport: CORE_SPORT[sport], events, format: match.format ?? undefined } as unknown as FoldInput
+}
+
+/** The score after each event of a whole log, in the API's own shape. */
+export async function scoreAfterEach(match: FoldMatch, events: TimedLiveEvent[]): Promise<Score[]> {
+  const sport = events[0]?.event.sport
+  if (!sport) return []
+  await loadAgonCore()
+  const outputs = rawFoldEach(
+    foldInput(match, sport, events),
+    match.sides.map((side) => side.id),
+  )
+  return outputs.map(({ score }) => ({ type: sport, players: {}, ...(toPlain(score) as object) }) as Score)
+}
+
+/** Rust maps cross as `Map`s; the API sends them as objects. */
+function toPlain(value: unknown): unknown {
+  if (value instanceof Map) {
+    return Object.fromEntries(Array.from(value, ([key, v]) => [key, toPlain(v)]))
+  }
+  if (Array.isArray(value)) return value.map(toPlain)
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, v]) => [key, toPlain(v)]))
+  }
+  return value
 }
 
 /** Every scope an app can be approved for, with the wording a consent

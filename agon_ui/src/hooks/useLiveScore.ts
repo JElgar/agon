@@ -1,9 +1,14 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { scoreAfterEach } from '@/lib/agonCore'
+import { pointsByGame, type TimelineGame } from '@/lib/pointsTimeline'
 import { fetchClient } from '@/lib/api-client'
 import type { RallySport } from '@/lib/rallyScore'
 import type { components } from '@/types/api'
 import { matchScoreQueryKey } from './useMatchScore'
 
+type Match = components['schemas']['Match']
+type Score = components['schemas']['Score']
 type LiveEvent = components['schemas']['LiveEvent']
 type NewLiveEventInput = components['schemas']['NewLiveEventInput']
 type FootballLiveEvent = components['schemas']['FootballLiveEvent']
@@ -39,14 +44,37 @@ async function drainLiveEvents(matchId: string): Promise<LiveEvent[]> {
  * carries the current innings' totals plus a bounded recent-deliveries
  * window. The endpoint itself is paginated (a long match's log can run to
  * thousands of events), so this drains every page — fine for a one-shot
- * fetch on a match detail page, not meant for polling.
+ * fetch on a match detail page, not meant for polling. Pass what the log
+ * should keep up with as `version`, such as a live score: it is read again
+ * when that changes, showing the previous events meanwhile.
  */
-export function useLiveEvents(matchId: string | undefined, options?: { enabled?: boolean }) {
+export function useLiveEvents(matchId: string | undefined, options?: { enabled?: boolean; version?: unknown }) {
   return useQuery({
-    queryKey: ['live-events', matchId],
+    queryKey: ['live-events', matchId, options?.version ?? null],
     enabled: !!matchId && (options?.enabled ?? true),
+    placeholderData: keepPreviousData,
     queryFn: () => drainLiveEvents(matchId!),
   })
+}
+
+/**
+ * Every point of a racket sport's match, grouped by game. `score` is the live
+ * score while the match is in progress. `games` is undefined until the log has
+ * loaded, and empty for a match that wasn't scored live.
+ */
+export function usePointsTimeline(
+  match: Match,
+  { enabled, score }: { enabled: boolean; score?: Score | null },
+): { games: TimelineGame[] | undefined; failed: boolean } {
+  const log = useLiveEvents(match.id, { enabled, version: score ?? undefined })
+  const events = useMemo(() => log.data?.map(({ occurred_at, event }) => ({ occurred_at, event })), [log.data])
+  const timeline = useQuery({
+    queryKey: ['points-timeline', match.id, match.format, events],
+    enabled: enabled && !!events,
+    placeholderData: keepPreviousData,
+    queryFn: async () => pointsByGame(match, events!, await scoreAfterEach(match, events!)),
+  })
+  return { games: timeline.data, failed: log.isError || timeline.isError }
 }
 
 /** The log's real physical tip — the highest `seq` an event actually exists

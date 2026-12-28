@@ -133,23 +133,6 @@ pub(crate) async fn search_matches(
     caller_uid: String,
     search: MatchSearch,
 ) -> Result<ListMatchesResponse> {
-    let MatchSearch {
-        query,
-        participant,
-        team_ids,
-        team_match,
-        match_types,
-        status,
-        open,
-        open_has_space,
-        kind,
-        tournament_id,
-        from,
-        to,
-        sort,
-        cursor,
-        limit,
-    } = search;
     info!("Searching matches");
     // Match discovery is served by the OpenSearch `matches` index, NOT
     // DynamoDB — it supports arbitrary combinations of text / participant /
@@ -158,7 +141,7 @@ pub(crate) async fn search_matches(
     // activity" view (participant = the profile's user), a team profile's
     // matches tab (one team_id), team-vs-team / head-to-head lookups (two+
     // team_ids with team_match=all), and general match search.
-    if let (Some(from), Some(to)) = (from, to)
+    if let (Some(from), Some(to)) = (search.from, search.to)
         && from > to
     {
         return Ok(ListMatchesResponse::ValidationError(Json(ErrorMessage {
@@ -166,7 +149,7 @@ pub(crate) async fn search_matches(
         })));
     }
 
-    let offset = match search_offset(cursor.as_deref()) {
+    let offset = match search_offset(search.cursor.as_deref()) {
         Ok(o) => o,
         Err(()) => {
             return Ok(ListMatchesResponse::ValidationError(Json(ErrorMessage {
@@ -176,27 +159,31 @@ pub(crate) async fn search_matches(
     };
 
     let os = crate::team_stats::store(stats);
-    let from = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-    let to = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-    let sports: Vec<&str> = match_types.iter().map(match_type_tag).collect();
-    let team_id_refs: Vec<&str> = team_ids.iter().map(String::as_str).collect();
-    let status_tag = status.as_ref().map(match_status_str);
-    let own_history = participant.as_deref() == Some(caller_uid.as_str());
+    let from = search
+        .from
+        .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    let to = search
+        .to
+        .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    let sports: Vec<&str> = search.match_types.iter().map(match_type_tag).collect();
+    let team_id_refs: Vec<&str> = search.team_ids.iter().map(String::as_str).collect();
+    let status_tag = search.status.as_ref().map(match_status_str);
+    let own_history = search.participant.as_deref() == Some(caller_uid.as_str());
     let filters = agon_services_core::opensearch::matches::MatchFilters {
         include_lineup: own_history,
-        q: query.as_deref(),
+        q: search.query.as_deref(),
         sports: &sports,
         status: status_tag,
         from: from.as_deref(),
         to: to.as_deref(),
-        participant: participant.as_deref(),
+        participant: search.participant.as_deref(),
         team_ids: &team_id_refs,
-        all_teams: matches!(team_match, Some(TeamMatchMode::All)),
-        kind: kind.map(crate::team_stats::kind_tag),
-        tournament_id: tournament_id.as_deref(),
-        open,
-        open_has_space: open_has_space == Some(true),
-        ascending: matches!(sort, Some(SortOrder::Asc)),
+        all_teams: matches!(search.team_match, Some(TeamMatchMode::All)),
+        kind: search.kind.map(crate::team_stats::kind_tag),
+        tournament_id: search.tournament_id.as_deref(),
+        open: search.open,
+        open_has_space: search.open_has_space == Some(true),
+        ascending: matches!(search.sort, Some(SortOrder::Asc)),
     };
     // `participant` doubles as the outcome subject: the same id scoping
     // the filter is who each hit's won/lost/draw is resolved for.
@@ -204,7 +191,7 @@ pub(crate) async fn search_matches(
         os,
         filters,
         offset,
-        page_limit(limit),
+        page_limit(search.limit),
     )
     .await
     .map_err(opensearch_internal)?;

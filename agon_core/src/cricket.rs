@@ -5,10 +5,10 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::sport::{Sport, two_side_winner};
+use crate::sport::{Overlap, Sport, two_side_winner};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
@@ -875,6 +875,34 @@ impl Sport for Cricket {
     }
 
     /// Compares summed match totals (two-innings formats add up both).
+    fn overlap(a: &CricketLiveEvent, b: &CricketLiveEvent, apart: TimeDelta) -> Option<Overlap> {
+        // A wide or no-ball is bowled again under the same number, so the
+        // number alone doesn't settle it.
+        let same_ball = apart <= TimeDelta::seconds(20);
+        let near = apart <= TimeDelta::minutes(10);
+        let same = match (a, b) {
+            (CricketLiveEvent::Delivery(a), CricketLiveEvent::Delivery(b)) => {
+                if !same_ball || (a.over, a.ball) != (b.over, b.ball) {
+                    return None;
+                }
+                let kind = |d: &CricketDelivery| d.wicket.as_ref().map(|w| w.kind.clone());
+                if (a.runs_off_bat, &a.extra, kind(a)) != (b.runs_off_bat, &b.extra, kind(b)) {
+                    return Some(Overlap::Differs);
+                }
+                true
+            }
+            (CricketLiveEvent::Retire(a), CricketLiveEvent::Retire(b)) => {
+                near && a.batter_player_id == b.batter_player_id
+            }
+            (CricketLiveEvent::InningsStart(a), CricketLiveEvent::InningsStart(b)) => {
+                near && a.batting_side_id == b.batting_side_id
+            }
+            (CricketLiveEvent::InningsEnd(_), CricketLiveEvent::InningsEnd(_)) => near,
+            _ => false,
+        };
+        same.then_some(Overlap::Same)
+    }
+
     fn winner(score: &CricketScore, side_ids: &[String]) -> Option<String> {
         let mut totals: HashMap<&str, u32> = HashMap::new();
         for i in &score.innings {

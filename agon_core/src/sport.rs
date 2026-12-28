@@ -2,11 +2,24 @@
 //! a score and who won. Plain serde types with no backend dependency, so the
 //! same code runs in the API, in the browser (wasm) and in mobile builds.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 
 /// One event with the device-clock time it was recorded, which is the
 /// authoritative time for the event.
 pub type TimedEvent<E> = (DateTime<Utc>, E);
+
+/// How two scorers' records of one moment compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlap {
+    /// Both recorded the same thing.
+    Same,
+    /// They saw it differently, such as a point given to different sides.
+    Differs,
+}
+
+/// How far apart two scorers can record one moment of quick play, where the
+/// next point or goal can come within seconds.
+pub const QUICK_PLAY: TimeDelta = TimeDelta::seconds(10);
 
 pub trait Sport {
     /// The sport's score.
@@ -43,6 +56,11 @@ pub trait Sport {
         }
         score
     }
+
+    /// Whether two scorers' events are records of one moment, given that
+    /// neither scorer had seen the other's. `apart` is the time between them.
+    /// `None` for two separate events.
+    fn overlap(a: &Self::LiveEvent, b: &Self::LiveEvent, apart: TimeDelta) -> Option<Overlap>;
 
     /// The winning side, when the score decides one. `side_ids` is the
     /// match's own sides, since a side with nothing scored may be absent

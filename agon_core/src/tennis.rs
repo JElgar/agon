@@ -9,10 +9,10 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::sport::Sport;
+use crate::sport::{Overlap, QUICK_PLAY, Sport};
 
 /// How a match is scored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -356,6 +356,23 @@ impl Sport for Tennis {
         // Otherwise the next set starts with the next point.
         if sets_won >= format.sets_to_win {
             score.winner_side_id = Some(point.side_id.clone());
+        }
+    }
+
+    fn overlap(a: &TennisLiveEvent, b: &TennisLiveEvent, apart: TimeDelta) -> Option<Overlap> {
+        if apart > QUICK_PLAY {
+            return None;
+        }
+        match (a, b) {
+            (TennisLiveEvent::Point(a), TennisLiveEvent::Point(b)) => {
+                Some(if a.side_id == b.side_id {
+                    Overlap::Same
+                } else {
+                    Overlap::Differs
+                })
+            }
+            (TennisLiveEvent::Fault(_), TennisLiveEvent::Fault(_)) => Some(Overlap::Same),
+            _ => None,
         }
     }
 

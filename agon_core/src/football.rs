@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::sport::{Sport, two_side_winner};
+use crate::sport::{Overlap, QUICK_PLAY, Sport, two_side_winner};
 
 /// A football match's result: the goal tally, plus optional richer detail.
 /// Every optional field is populated (`Some`, even if empty) once live
@@ -354,6 +354,35 @@ impl Sport for Football {
     }
 
     /// Level on goals falls back to the penalty-shootout tally.
+    fn overlap(a: &LiveEvent, b: &LiveEvent, apart: TimeDelta) -> Option<Overlap> {
+        // Scorers record these after filling in who was involved.
+        let near = apart <= TimeDelta::seconds(90);
+        let same = match (a, b) {
+            (LiveEvent::Goal(a), LiveEvent::Goal(b)) => {
+                if a.side_id != b.side_id {
+                    return (apart <= QUICK_PLAY).then_some(Overlap::Differs);
+                }
+                near
+            }
+            (LiveEvent::Card(a), LiveEvent::Card(b)) => {
+                near && a.player_id == b.player_id && a.color == b.color
+            }
+            (LiveEvent::Substitution(a), LiveEvent::Substitution(b)) => {
+                near && a.player_in_id == b.player_in_id && a.player_out_id == b.player_out_id
+            }
+            // Each happens once in a match.
+            (LiveEvent::Period(a), LiveEvent::Period(b)) => a.period == b.period,
+            (LiveEvent::PenaltyShootoutKick(a), LiveEvent::PenaltyShootoutKick(b)) => {
+                if apart <= QUICK_PLAY && a != b {
+                    return Some(Overlap::Differs);
+                }
+                apart <= QUICK_PLAY
+            }
+            _ => false,
+        };
+        same.then_some(Overlap::Same)
+    }
+
     fn winner(score: &FootballScore, side_ids: &[String]) -> Option<String> {
         two_side_winner(side_ids, |sid| *score.score.get(sid).unwrap_or(&0) as i64).or_else(|| {
             two_side_winner(side_ids, |sid| {

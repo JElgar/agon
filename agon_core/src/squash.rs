@@ -2,11 +2,11 @@
 //! into a [`RallyScore`] with the scoring shared by every rally-scored sport
 //! (see [`crate::rally`]).
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::rally::{self, RallyPointEvent, RallyRules, RallyScore, RallySport};
-use crate::sport::Sport;
+use crate::sport::{Overlap, Sport};
 
 /// How a match is scored. By default, best of 5 games to 11 points, two clear.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,6 +64,11 @@ impl Sport for Squash {
         let format = format.cloned().unwrap_or_default();
         let SquashLiveEvent::Point(point) = event;
         rally::apply_point::<Self>(score, point, &format);
+    }
+
+    fn overlap(a: &SquashLiveEvent, b: &SquashLiveEvent, apart: TimeDelta) -> Option<Overlap> {
+        let (SquashLiveEvent::Point(a), SquashLiveEvent::Point(b)) = (a, b);
+        rally::overlap(a, b, apart)
     }
 
     fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {

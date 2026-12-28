@@ -2,12 +2,11 @@ import { useMutation } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { fetchClient } from '@/lib/api-client'
 import { readLiveRecord, uploadQueue } from '@/lib/liveQueue'
-import { matchScoreQueryKey } from '@/lib/matchScore'
+import { matchScoreQueryKey, type ShownScore } from '@/lib/matchScore'
 import { useLiveContext } from '@/hooks/useLiveScore'
 import type { components } from '@/types/api'
 
 type Match = components['schemas']['Match']
-type Score = components['schemas']['Score']
 type UpdateMatchInput = components['schemas']['UpdateMatchInput']
 
 /**
@@ -38,7 +37,7 @@ export function useFinishLiveMatch(match: Match) {
       }
       if (!navigator.onLine) throw new Error("You're offline. You can finish the match once you're back online.")
 
-      const score = queryClient.getQueryData<Score | null>(scoreKey)
+      const score = queryClient.getQueryData<ShownScore>(scoreKey)?.score
       const body: UpdateMatchInput = { status: 'completed', score: score ?? undefined }
       const { error, response } = await fetchClient.PATCH('/matches/{match_id}', {
         params: { path: { match_id: match.id } },

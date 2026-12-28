@@ -6,9 +6,10 @@
 
 use std::collections::HashMap;
 
+use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 
-use crate::sport::Sport;
+use crate::sport::{Overlap, QUICK_PLAY, Sport};
 
 /// What a rally-scored sport decides for itself.
 pub trait RallySport: Sport<Score = RallyScore> {
@@ -174,6 +175,15 @@ pub fn apply_point<S: RallySport>(
     };
 }
 
+/// See [`Sport::overlap`].
+pub fn overlap(a: &RallyPointEvent, b: &RallyPointEvent, apart: TimeDelta) -> Option<Overlap> {
+    (apart <= QUICK_PLAY).then_some(if a.side_id == b.side_id {
+        Overlap::Same
+    } else {
+        Overlap::Differs
+    })
+}
+
 /// The side that has won the match, or the one ahead on games when it ended
 /// without a side reaching a target. Level on games is a draw, and a game
 /// nobody has won doesn't count.
@@ -208,6 +218,10 @@ mod tests {
 
         fn new_score(side_ids: &[String]) -> RallyScore {
             RallyScore::new(side_ids)
+        }
+
+        fn overlap(a: &RallyPointEvent, b: &RallyPointEvent, apart: TimeDelta) -> Option<Overlap> {
+            overlap(a, b, apart)
         }
 
         fn apply_event(

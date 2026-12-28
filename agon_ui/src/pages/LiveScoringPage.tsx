@@ -13,6 +13,7 @@ import { useMatchScore } from '@/hooks/useMatchScore'
 import { RecordEventDialog, type EventKind } from '@/components/agon/live/RecordEventDialog'
 import { LiveIndicator } from '@/components/agon/live/LiveIndicator'
 import { LiveQueueStatus } from '@/components/agon/live/LiveQueueStatus'
+import { OverlapNotice } from '@/components/agon/live/OverlapNotice'
 import { UndoLastEventButton } from '@/components/agon/live/UndoLastEventButton'
 import { CricketLiveScoringPage } from './CricketLiveScoringPage'
 import { NetballLiveScoringPage } from './NetballLiveScoringPage'
@@ -78,11 +79,13 @@ export function LiveScoringPage() {
     },
   })
 
-  const score = useMatchScore(matchId, { initialData: saved?.view }).data
+  const score = useMatchScore(matchId, {
+    initialData: saved ? { score: saved.view, seq: saved.baseSeq } : undefined,
+  }).data
   const loadedMatch = matchQuery.data
   const { account, queryClient } = ctx
   useEffect(() => {
-    if (loadedMatch) rememberMatch({ account, queryClient }, loadedMatch, score)
+    if (loadedMatch) rememberMatch({ account, queryClient }, loadedMatch)
   }, [account, queryClient, loadedMatch, score])
   useEffect(() => {
     loadAgonCore().catch(() => {
@@ -111,8 +114,9 @@ export function LiveScoringPage() {
 
   return (
     <>
-      <div className="mx-auto mb-4 max-w-xl empty:hidden">
+      <div className="mx-auto mb-4 flex max-w-xl flex-col gap-2 empty:hidden">
         <LiveQueueStatus matchId={loadedMatch.id} />
+        <OverlapNotice match={loadedMatch} />
       </div>
       <SportLiveScoring match={loadedMatch} />
     </>

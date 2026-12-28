@@ -12,11 +12,13 @@ import init, {
   autoAssign as rawAutoAssign,
   foldEach as rawFoldEach,
   foldEvents as rawFoldEvents,
+  reconcileEvents as rawReconcileEvents,
   scopes as rawScopes,
   type FoldInput,
   type FoldOutput,
   type Level,
   type Method,
+  type Overlapping,
   type PlanInput,
   type PlanOutput,
   type PlanPlayer,
@@ -32,6 +34,7 @@ import type { components } from '@/types/api'
 export type {
   FoldInput,
   FoldOutput,
+  Overlapping,
   PlanInput,
   PlanOutput,
   PlanPlayer,
@@ -122,6 +125,14 @@ export async function scoreAfterEach(match: FoldMatch, events: TimedLiveEvent[])
     match.sides.map((side) => side.id),
   )
   return outputs.map(({ score }) => ({ type: sport, players: {}, ...(toPlain(score) as object) }) as Score)
+}
+
+/** What was recorded in both `ours` and `theirs`, when neither scorer had seen
+ *  the other's. Call it after `loadAgonCore`. */
+export function reconcileEvents(ours: TimedLiveEvent[], theirs: TimedLiveEvent[]): Overlapping[] {
+  if (!ours.length || !theirs.length) return []
+  const input = (events: TimedLiveEvent[]) => foldInput({ sides: [] }, events[0].event.sport, events)
+  return rawReconcileEvents(input(ours), input(theirs))
 }
 
 /** Rust maps cross as `Map`s; the API sends them as objects. */

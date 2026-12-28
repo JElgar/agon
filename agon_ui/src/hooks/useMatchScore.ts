@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { fetchClient } from '@/lib/api-client'
 import { useAuth } from '@/hooks/useAuth'
 import { readLiveRecord } from '@/lib/liveQueue'
-import { matchScoreQueryKey } from '@/lib/matchScore'
+import { fetchMatchScore, matchScoreQueryKey, type ShownScore } from '@/lib/matchScore'
 import type { components } from '@/types/api'
 
 type Score = components['schemas']['Score']
+
+const selectScore = (shown: ShownScore): Score | null => shown.score
 
 /**
  * A match's resolved sport-specific score (`Score`) — the per-innings/
@@ -22,7 +23,7 @@ type Score = components['schemas']['Score']
  */
 export function useMatchScore(
   matchId: string | undefined,
-  options?: { enabled?: boolean; refetchInterval?: number | false; initialData?: Score | null },
+  options?: { enabled?: boolean; refetchInterval?: number | false; initialData?: ShownScore },
 ) {
   const { user } = useAuth()
   return useQuery({
@@ -31,21 +32,16 @@ export function useMatchScore(
     refetchInterval: options?.refetchInterval,
     initialData: options?.initialData,
     initialDataUpdatedAt: 0,
-    queryFn: async (): Promise<Score | null> => {
+    queryFn: async (): Promise<ShownScore> => {
       const queued = () => {
         const record = readLiveRecord(user.id, matchId!)
-        return record?.events.length ? record : null
+        return record?.events.length ? { score: record.view, seq: record.baseSeq } : null
       }
       const before = queued()
-      if (before) return before.view
-      const { data, response } = await fetchClient.GET('/matches/{match_id}/score', {
-        params: { path: { match_id: matchId! } },
-      })
-      const during = queued()
-      if (during) return during.view
-      if (response.status === 404) return null
-      if (!data) throw new Error('Failed to load score')
-      return data
+      if (before) return before
+      const fetched = await fetchMatchScore(matchId!)
+      return queued() ?? fetched
     },
+    select: selectScore,
   })
 }

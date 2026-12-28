@@ -10,6 +10,7 @@ pub mod fold;
 pub mod football;
 pub mod netball;
 pub mod rally;
+pub mod reconcile;
 pub mod scope;
 pub mod sport;
 pub mod squash;

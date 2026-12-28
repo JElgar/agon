@@ -24,7 +24,14 @@ use tracing::{error, info};
 #[derive(ApiResponse)]
 pub(crate) enum GetMatchScoreResponse {
     #[oai(status = 200)]
-    Score(Json<Score>),
+    Score(
+        Json<Score>,
+        /// The live log position the score goes up to: the `last_seq` of the
+        /// append or undo that left it like this. Absent for a score that
+        /// didn't come from live events.
+        #[oai(header = "X-Live-Seq")]
+        Option<u32>,
+    ),
 
     /// The match exists but has no score recorded. See `ErrorMessage`'s
     /// doc comment on why this is JSON, not the `PlainText` every other
@@ -235,8 +242,8 @@ pub(crate) async fn get_match_score(
         .get_match_score(&match_id, sport)
         .await
         .map_err(dao_internal)?;
-    let mut score = match record {
-        Some(record) => match_score_from_record(&record),
+    let (mut score, last_seq) = match record {
+        Some(record) => (match_score_from_record(&record), record.last_seq),
         None => {
             // No persisted record — recover by folding the event log, if
             // there is one (e.g. a live-scored match whose record was
@@ -261,12 +268,12 @@ pub(crate) async fn get_match_score(
             // `derive_live_snapshot`'s doc comment for why the latter can
             // undercount once an undo has removed the log's former tip.
             persist_score(dao, &match_id, &score, Some(agg.match_.live_seq)).await;
-            score
+            (score, Some(agg.match_.live_seq))
         }
     };
 
     hydrate_score_players(dao, &match_id, &mut score).await?;
-    Ok(GetMatchScoreResponse::Score(Json(score)))
+    Ok(GetMatchScoreResponse::Score(Json(score), last_seq))
 }
 
 /// One page of a match's live event log, oldest first.

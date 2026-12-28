@@ -20,7 +20,7 @@ use poem::http::{HeaderMap, StatusCode, header};
 use poem::web::Json as PoemJson;
 use poem::{Endpoint, IntoResponse, Request, Response, handler};
 use poem_openapi::payload::{Json, PlainText};
-use poem_openapi::types::{ParseFromJSON, ToJSON};
+use poem_openapi::types::{ParseFromJSON, ParseFromParameter, ToJSON};
 use rmcp::handler::server::common::schema_for_type;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult,
@@ -34,10 +34,22 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::access::DeviceTouchCache;
-use crate::api::matches::{CreateMatchResponse, GetMatchResponse, create_match, get_match};
+use crate::access::require_uid_scoped;
+use crate::api::live::{
+    GetMatchScoreResponse, ListLiveEventsResponse, get_match_score, list_live_events,
+};
+use crate::api::matches::{
+    CreateMatchResponse, GetMatchResponse, ListMatchesResponse, MatchSearch, UpdateMatchResponse,
+    create_match, get_match, search_matches, update_match,
+};
+use crate::api::users::{
+    GetUserProfileResponse, SearchUsersResponse, get_user_profile, search_users,
+};
 use crate::assets::Assets;
 use crate::auth::{JwtClaims, JwtVerifier};
-use crate::models::CreateMatchInput;
+use crate::models::{CreateMatchInput, MatchStatus, MatchType, SortOrder, UpdateMatchInput};
+use crate::team_stats::StatsStore;
+use crate::user_stats::{UserSummaryResponse, user_summary};
 use agon_core::scope::Scope;
 use agon_services_core::dao;
 
@@ -60,6 +72,123 @@ struct GetMatchArgs {
     match_id: String,
 }
 
+#[derive(Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct SearchMatchesArgs {
+    /// Free text over the match name and its players.
+    q: Option<String>,
+    /// Only matches this player took part in (a user id from `search_players`).
+    participant: Option<String>,
+    /// Only matches involving these teams (a side's team id).
+    team_ids: Option<Vec<String>>,
+    /// Only these sports: football, cricket, netball, tennis, badminton,
+    /// squash, table_tennis, or others the API lists in `match_type`.
+    match_types: Option<Vec<String>>,
+    /// scheduled, in_progress, completed or cancelled.
+    status: Option<String>,
+    /// Only matches in this tournament.
+    tournament_id: Option<String>,
+    /// Only matches starting at or after this time (RFC 3339, UTC).
+    from: Option<String>,
+    /// Only matches starting at or before this time (RFC 3339, UTC).
+    to: Option<String>,
+    /// `desc` (newest first, the default) or `asc` (soonest first).
+    sort: Option<String>,
+    /// `next_cursor` from the previous page.
+    cursor: Option<String>,
+    /// Page size, up to 50 (default 20).
+    limit: Option<u32>,
+}
+
+#[derive(Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct ListMatchEventsArgs {
+    /// The match id.
+    match_id: String,
+    /// `next_cursor` from the previous page.
+    cursor: Option<String>,
+    /// Page size, up to 50 (default 20).
+    limit: Option<u32>,
+}
+
+#[derive(Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct SearchPlayersArgs {
+    /// Part of the player's name.
+    q: String,
+}
+
+#[derive(Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct GetPlayerArgs {
+    /// The player's user id.
+    user_id: String,
+}
+
+#[derive(Deserialize, rmcp::schemars::JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+struct PlayerSummaryArgs {
+    /// The player's user id.
+    user_id: String,
+    /// One sport (as in `search_matches`' `match_types`); omit for all sports together.
+    sport: Option<String>,
+    /// Only count matches starting at or after this time (RFC 3339, UTC).
+    from: Option<String>,
+    /// Only count matches starting at or before this time (RFC 3339, UTC).
+    to: Option<String>,
+}
+
+/// An enum argument as the API names it (`in_progress`, `table_tennis`).
+fn parse_enum<T: ParseFromParameter>(field: &str, value: &str) -> Result<T, String> {
+    T::parse_from_parameter(value).map_err(|_| format!("invalid {field}: `{value}`"))
+}
+
+fn parse_time(field: &str, value: &str) -> Result<chrono::DateTime<chrono::Utc>, String> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .map(|t| t.with_timezone(&chrono::Utc))
+        .map_err(|_| format!("invalid {field}: `{value}` is not an RFC 3339 time"))
+}
+
+impl SearchMatchesArgs {
+    fn into_search(self) -> Result<MatchSearch, String> {
+        Ok(MatchSearch {
+            query: self.q,
+            participant: self.participant,
+            team_ids: self.team_ids.unwrap_or_default(),
+            match_types: self
+                .match_types
+                .unwrap_or_default()
+                .iter()
+                .map(|v| parse_enum::<MatchType>("match_types", v))
+                .collect::<Result<_, _>>()?,
+            status: self
+                .status
+                .as_deref()
+                .map(|v| parse_enum::<MatchStatus>("status", v))
+                .transpose()?,
+            tournament_id: self.tournament_id,
+            from: self
+                .from
+                .as_deref()
+                .map(|v| parse_time("from", v))
+                .transpose()?,
+            to: self
+                .to
+                .as_deref()
+                .map(|v| parse_time("to", v))
+                .transpose()?,
+            sort: self
+                .sort
+                .as_deref()
+                .map(|v| parse_enum::<SortOrder>("sort", v))
+                .transpose()?,
+            cursor: self.cursor,
+            limit: self.limit,
+            ..Default::default()
+        })
+    }
+}
+
 /// The tools and what they need to run. The service factory builds one per
 /// request, so everything here is cheap to clone.
 #[derive(Clone)]
@@ -67,6 +196,7 @@ struct AgonMcp {
     dao: dao::Dao,
     device_touch: DeviceTouchCache,
     assets: Assets,
+    stats: StatsStore,
     tools: Arc<Vec<Tool>>,
 }
 
@@ -83,6 +213,21 @@ impl AgonMcp {
         let Value::Object(create_match_schema) = create_match_schema else {
             unreachable!("json! built an object")
         };
+        let update_match_schema = json!({
+            "type": "object",
+            "properties": {
+                "match_id": { "type": "string", "description": "The match to edit." },
+                "changes": {
+                    "$ref": "#/components/schemas/UpdateMatchInput",
+                    "description": "Only the fields to change; omitted fields are left alone.",
+                },
+            },
+            "required": ["match_id", "changes"],
+            "components": { "schemas": spec["components"]["schemas"].clone() },
+        });
+        let Value::Object(update_match_schema) = update_match_schema else {
+            unreachable!("json! built an object")
+        };
         vec![
             Tool::new(
                 "create_match",
@@ -90,11 +235,58 @@ impl AgonMcp {
                 create_match_schema,
             ),
             Tool::new(
+                "update_match",
+                "Edit a match you organise: name, description, time, location, status (e.g. cancel), roster, sides' names and colours, and score. Send only the fields to change inside `changes`.",
+                update_match_schema,
+            ),
+            Tool::new(
                 "get_match",
-                "Get a match by id.",
+                "Get a match by id: its sides, players, confirmed score, format and social counts.",
                 schema_for_type::<GetMatchArgs>(),
             ),
+            Tool::new(
+                "search_matches",
+                "Search matches by text, player, team, sport, status, tournament and date range. Returns a page of summaries (sides, score, outcome); use get_match for the full details.",
+                schema_for_type::<SearchMatchesArgs>(),
+            ),
+            Tool::new(
+                "get_match_score",
+                "A match's current score: goals and scorers, sets, or the cricket scorecard, depending on the sport.",
+                schema_for_type::<GetMatchArgs>(),
+            ),
+            Tool::new(
+                "list_match_events",
+                "A match's live event log (goals, wickets, deliveries and so on), oldest first, paginated.",
+                schema_for_type::<ListMatchEventsArgs>(),
+            ),
+            Tool::new(
+                "search_players",
+                "Find players by name. Returns their profiles, including the user id the other player tools take.",
+                schema_for_type::<SearchPlayersArgs>(),
+            ),
+            Tool::new(
+                "get_player",
+                "A player's profile by user id.",
+                schema_for_type::<GetPlayerArgs>(),
+            ),
+            Tool::new(
+                "get_player_summary",
+                "A player's stats: win/draw/loss records by kind of match and by sport, recent form, streak, sport-specific counters and bests (with `sport`), and their next match.",
+                schema_for_type::<PlayerSummaryArgs>(),
+            ),
         ]
+    }
+}
+
+impl AgonMcp {
+    /// The caller's user id, if the credential may read matches.
+    async fn matches_reader(&self, claims: &JwtClaims) -> poem::Result<String> {
+        require_uid_scoped(&self.dao, &self.device_touch, claims, Scope::MatchesRead).await
+    }
+
+    /// The caller's user id, if the credential may read players.
+    async fn users_reader(&self, claims: &JwtClaims) -> poem::Result<String> {
+        require_uid_scoped(&self.dao, &self.device_touch, claims, Scope::UsersRead).await
     }
 }
 
@@ -157,6 +349,45 @@ impl ServerHandler for AgonMcp {
                     },
                 )
             }
+            "update_match" => {
+                let Some(match_id) = args.get("match_id").and_then(Value::as_str) else {
+                    return Ok(tool_error("invalid arguments: match_id is required"));
+                };
+                let match_id = match_id.to_string();
+                let changes = match UpdateMatchInput::parse_from_json(args.get("changes").cloned())
+                {
+                    Ok(c) => c,
+                    Err(e) => {
+                        return Ok(tool_error(format!(
+                            "invalid arguments: {}",
+                            e.into_message()
+                        )));
+                    }
+                };
+                Ok(
+                    match update_match(
+                        &self.dao,
+                        &self.assets,
+                        &self.device_touch,
+                        claims,
+                        match_id,
+                        changes,
+                    )
+                    .await
+                    {
+                        Ok(UpdateMatchResponse::Match(Json(m))) => {
+                            tool_ok(m.to_json().unwrap_or(Value::Null))
+                        }
+                        Ok(
+                            UpdateMatchResponse::ValidationError(PlainText(msg))
+                            | UpdateMatchResponse::Forbidden(PlainText(msg))
+                            | UpdateMatchResponse::NotFound(PlainText(msg))
+                            | UpdateMatchResponse::Conflict(PlainText(msg)),
+                        ) => tool_error(msg),
+                        Err(e) => tool_error(e.to_string()),
+                    },
+                )
+            }
             "get_match" => {
                 let args: GetMatchArgs = match serde_json::from_value(args) {
                     Ok(a) => a,
@@ -180,6 +411,143 @@ impl ServerHandler for AgonMcp {
                     },
                 )
             }
+            "search_matches" => {
+                let search = match serde_json::from_value::<SearchMatchesArgs>(args)
+                    .map_err(|e| format!("invalid arguments: {e}"))
+                    .and_then(SearchMatchesArgs::into_search)
+                {
+                    Ok(s) => s,
+                    Err(e) => return Ok(tool_error(e)),
+                };
+                Ok(match self.matches_reader(&claims).await {
+                    Ok(uid) => {
+                        match search_matches(&self.dao, &self.stats, &self.assets, uid, search)
+                            .await
+                        {
+                            Ok(ListMatchesResponse::Matches(Json(page))) => {
+                                tool_ok(page.to_json().unwrap_or(Value::Null))
+                            }
+                            Ok(ListMatchesResponse::ValidationError(Json(e))) => {
+                                tool_error(e.message)
+                            }
+                            Err(e) => tool_error(e.to_string()),
+                        }
+                    }
+                    Err(e) => tool_error(e.to_string()),
+                })
+            }
+            "get_match_score" => {
+                let args: GetMatchArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(tool_error(format!("invalid arguments: {e}"))),
+                };
+                if let Err(e) = self.matches_reader(&claims).await {
+                    return Ok(tool_error(e.to_string()));
+                }
+                Ok(match get_match_score(&self.dao, args.match_id).await {
+                    Ok(GetMatchScoreResponse::Score(Json(s))) => {
+                        tool_ok(s.to_json().unwrap_or(Value::Null))
+                    }
+                    Ok(GetMatchScoreResponse::NotFound(Json(e))) => tool_error(e.message),
+                    Err(e) => tool_error(e.to_string()),
+                })
+            }
+            "list_match_events" => {
+                let args: ListMatchEventsArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(tool_error(format!("invalid arguments: {e}"))),
+                };
+                if let Err(e) = self.matches_reader(&claims).await {
+                    return Ok(tool_error(e.to_string()));
+                }
+                Ok(
+                    match list_live_events(&self.dao, args.match_id, args.cursor, args.limit).await
+                    {
+                        Ok(ListLiveEventsResponse::Events(Json(p))) => {
+                            tool_ok(p.to_json().unwrap_or(Value::Null))
+                        }
+                        Ok(ListLiveEventsResponse::NotFound(Json(e))) => tool_error(e.message),
+                        Err(e) => tool_error(e.to_string()),
+                    },
+                )
+            }
+            "search_players" => {
+                let args: SearchPlayersArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(tool_error(format!("invalid arguments: {e}"))),
+                };
+                let uid = match self.users_reader(&claims).await {
+                    Ok(uid) => uid,
+                    Err(e) => return Ok(tool_error(e.to_string())),
+                };
+                Ok(
+                    match search_users(&self.dao, &self.stats, &uid, args.q).await {
+                        Ok(SearchUsersResponse::Users(Json(u))) => {
+                            tool_ok(u.to_json().unwrap_or(Value::Null))
+                        }
+                        Ok(SearchUsersResponse::ValidationError(PlainText(m))) => tool_error(m),
+                        Err(e) => tool_error(e.to_string()),
+                    },
+                )
+            }
+            "get_player" => {
+                let args: GetPlayerArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(tool_error(format!("invalid arguments: {e}"))),
+                };
+                let uid = match self.users_reader(&claims).await {
+                    Ok(uid) => uid,
+                    Err(e) => return Ok(tool_error(e.to_string())),
+                };
+                Ok(
+                    match get_user_profile(&self.dao, &uid, args.user_id).await {
+                        Ok(GetUserProfileResponse::User(Json(u))) => {
+                            tool_ok(u.to_json().unwrap_or(Value::Null))
+                        }
+                        Ok(GetUserProfileResponse::NotFound(PlainText(m))) => tool_error(m),
+                        Err(e) => tool_error(e.to_string()),
+                    },
+                )
+            }
+            "get_player_summary" => {
+                let args: PlayerSummaryArgs = match serde_json::from_value(args) {
+                    Ok(a) => a,
+                    Err(e) => return Ok(tool_error(format!("invalid arguments: {e}"))),
+                };
+                let parsed = (|| {
+                    Ok::<_, String>((
+                        args.sport
+                            .as_deref()
+                            .map(|v| parse_enum::<MatchType>("sport", v))
+                            .transpose()?,
+                        args.from
+                            .as_deref()
+                            .map(|v| parse_time("from", v))
+                            .transpose()?,
+                        args.to
+                            .as_deref()
+                            .map(|v| parse_time("to", v))
+                            .transpose()?,
+                    ))
+                })();
+                let (sport, from, to) = match parsed {
+                    Ok(p) => p,
+                    Err(e) => return Ok(tool_error(e)),
+                };
+                if let Err(e) = self.users_reader(&claims).await {
+                    return Ok(tool_error(e.to_string()));
+                }
+                Ok(
+                    match user_summary(&self.dao, &self.stats, args.user_id, sport, from, to).await
+                    {
+                        Ok(UserSummaryResponse::Summary(Json(s))) => {
+                            tool_ok(s.to_json().unwrap_or(Value::Null))
+                        }
+                        Ok(UserSummaryResponse::NotFound(PlainText(m))) => tool_error(m),
+                        Err(e) => tool_error(e.to_string()),
+                    },
+                )
+            }
             other => Err(ErrorData::invalid_params(
                 format!("unknown tool: {other}"),
                 None,
@@ -197,12 +565,14 @@ impl McpService {
         dao: dao::Dao,
         device_touch: DeviceTouchCache,
         assets: Assets,
+        stats: StatsStore,
         openapi_spec: &str,
     ) -> Self {
         let server = AgonMcp {
             dao,
             device_touch,
             assets,
+            stats,
             tools: Arc::new(AgonMcp::tools(openapi_spec)),
         };
         // Stateless, answering with plain JSON. Requests arrive through the
@@ -417,6 +787,14 @@ mod tests {
             dao::Dao::from_env("agon-test").await,
             DeviceTouchCache::new(),
             Assets::from_env().await,
+            StatsStore(
+                agon_services_core::opensearch::OpenSearchClient::new(
+                    "http://localhost:9200",
+                    None,
+                    "",
+                )
+                .unwrap(),
+            ),
             spec,
         );
         McpEndpoint::new(service, crate::auth::tests::static_verifier())
@@ -492,7 +870,20 @@ mod tests {
             .iter()
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["create_match", "get_match"]);
+        assert_eq!(
+            names,
+            [
+                "create_match",
+                "update_match",
+                "get_match",
+                "search_matches",
+                "get_match_score",
+                "list_match_events",
+                "search_players",
+                "get_player",
+                "get_player_summary",
+            ]
+        );
     }
 
     #[tokio::test]

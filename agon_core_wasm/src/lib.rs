@@ -24,6 +24,12 @@ pub fn fold_events(input: FoldInput, side_ids: Vec<String>) -> FoldOutput {
     agon_core::fold::fold(input, &side_ids)
 }
 
+/// The score after each event of a sport's ordered live-event log.
+#[wasm_bindgen(js_name = foldEach)]
+pub fn fold_each(input: FoldInput, side_ids: Vec<String>) -> Vec<FoldOutput> {
+    agon_core::fold::fold_each(input, &side_ids)
+}
+
 /// Every scope an app can be approved for, with the wording a consent screen
 /// shows, from the same table the API enforces.
 #[wasm_bindgen(js_name = scopes)]

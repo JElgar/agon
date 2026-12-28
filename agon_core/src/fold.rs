@@ -142,78 +142,97 @@ pub enum FoldOutput {
 
 /// Folds `input`'s events into a score. `side_ids` are the match's own sides.
 pub fn fold(input: FoldInput, side_ids: &[String]) -> FoldOutput {
+    fold_with(input, side_ids, None)
+}
+
+/// The score after each of `input`'s events, in order: what a timeline shows
+/// beside every point. It holds a score per event, so it suits the sports
+/// whose scores stay small however long the match.
+pub fn fold_each(input: FoldInput, side_ids: &[String]) -> Vec<FoldOutput> {
+    let mut scores = Vec::new();
+    fold_with(input, side_ids, Some(&mut scores));
+    scores
+}
+
+fn fold_with(
+    input: FoldInput,
+    side_ids: &[String],
+    each: Option<&mut Vec<FoldOutput>>,
+) -> FoldOutput {
     match input {
         FoldInput::Football {
             score,
             events,
             format,
-        } => {
-            let (score, winner) = fold_sport::<Football>(score, events, format, side_ids);
+        } => fold_sport::<Football>(score, events, format, side_ids, each, |score, winner| {
             FoldOutput::Football { score, winner }
-        }
+        }),
         FoldInput::Cricket {
             score,
             events,
             format,
-        } => {
-            let (score, winner) = fold_sport::<Cricket>(score, events, format, side_ids);
+        } => fold_sport::<Cricket>(score, events, format, side_ids, each, |score, winner| {
             FoldOutput::Cricket { score, winner }
-        }
+        }),
         FoldInput::Netball {
             score,
             events,
             format,
-        } => {
-            let (score, winner) = fold_sport::<Netball>(score, events, format, side_ids);
+        } => fold_sport::<Netball>(score, events, format, side_ids, each, |score, winner| {
             FoldOutput::Netball { score, winner }
-        }
+        }),
         FoldInput::Tennis {
             score,
             events,
             format,
-        } => {
-            let (score, winner) = fold_sport::<Tennis>(score, events, format, side_ids);
+        } => fold_sport::<Tennis>(score, events, format, side_ids, each, |score, winner| {
             FoldOutput::Tennis { score, winner }
-        }
+        }),
         FoldInput::Badminton {
             score,
             events,
             format,
-        } => {
-            let (score, winner) = fold_sport::<Badminton>(score, events, format, side_ids);
+        } => fold_sport::<Badminton>(score, events, format, side_ids, each, |score, winner| {
             FoldOutput::Badminton { score, winner }
-        }
+        }),
         FoldInput::Squash {
             score,
             events,
             format,
-        } => {
-            let (score, winner) = fold_sport::<Squash>(score, events, format, side_ids);
+        } => fold_sport::<Squash>(score, events, format, side_ids, each, |score, winner| {
             FoldOutput::Squash { score, winner }
-        }
+        }),
         FoldInput::TableTennis {
             score,
             events,
             format,
-        } => {
-            let (score, winner) = fold_sport::<TableTennis>(score, events, format, side_ids);
+        } => fold_sport::<TableTennis>(score, events, format, side_ids, each, |score, winner| {
             FoldOutput::TableTennis { score, winner }
-        }
+        }),
     }
 }
 
+/// `each` collects the score after every event, when asked for.
 fn fold_sport<S: Sport>(
     score: Option<S::Score>,
     events: Vec<Timed<S::LiveEvent>>,
     format: Option<S::Format>,
     side_ids: &[String],
-) -> (S::Score, Option<String>) {
+    mut each: Option<&mut Vec<FoldOutput>>,
+    output: fn(S::Score, Option<String>) -> FoldOutput,
+) -> FoldOutput
+where
+    S::Score: Clone,
+{
     let mut score = score.unwrap_or_else(|| S::new_score(side_ids));
     for Timed { occurred_at, event } in &events {
         S::apply_event(&mut score, *occurred_at, event, format.as_ref());
+        if let Some(each) = &mut each {
+            each.push(output(score.clone(), S::winner(&score, side_ids)));
+        }
     }
     let winner = S::winner(&score, side_ids);
-    (score, winner)
+    output(score, winner)
 }
 
 #[cfg(test)]
@@ -427,5 +446,30 @@ mod tests {
             panic!("expected football")
         };
         assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn fold_each_gives_the_score_after_every_event() {
+        let point = |side: &str| {
+            format!(
+                r#"{{"occurred_at":"2023-11-14T22:13:20Z","event":{{"kind":"Point","side_id":"{side}","server_side_id":"a"}}}}"#
+            )
+        };
+        let events = ["a", "b", "b"].map(point).join(",");
+        let input: FoldInput =
+            serde_json::from_str(&format!(r#"{{"sport":"squash","events":[{events}]}}"#)).unwrap();
+        let sides = ["a".to_string(), "b".to_string()];
+        let scores = fold_each(input.clone(), &sides);
+        let points: Vec<_> = scores
+            .iter()
+            .map(|output| {
+                let FoldOutput::Squash { score, .. } = output else {
+                    panic!("expected squash")
+                };
+                (score.games["a"][0], score.games["b"][0])
+            })
+            .collect();
+        assert_eq!(points, [(1, 0), (1, 1), (1, 2)]);
+        assert_eq!(scores.last(), Some(&fold(input, &sides)));
     }
 }

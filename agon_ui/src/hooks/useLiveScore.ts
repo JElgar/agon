@@ -88,12 +88,13 @@ export function usePointsTimeline(
   const events = useMemo(() => {
     if (!log.data) return undefined
     const queued = record?.events ?? []
-    const undone = new Set(queued.filter((e) => e.undone).map((e) => e.clientId))
-    const uploaded = new Set(log.data.map((e) => e.client_id))
+    const undone = new Set(queued.filter((e) => e.undone).map((e) => e.occurredAt))
+    const recordedAt = (e: { occurred_at: string }) => new Date(e.occurred_at).toISOString()
+    const uploaded = new Set(log.data.map(recordedAt))
     return [
-      ...log.data.filter((e) => !e.client_id || !undone.has(e.client_id)),
+      ...log.data.filter((e) => !undone.has(recordedAt(e))),
       ...queued
-        .filter((e) => !e.undone && !uploaded.has(e.clientId))
+        .filter((e) => !e.undone && !uploaded.has(e.occurredAt))
         .map((e) => ({ occurred_at: e.occurredAt, event: e.event })),
     ].map(({ occurred_at, event }) => ({ occurred_at, event }))
   }, [log.data, record])

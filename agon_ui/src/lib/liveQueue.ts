@@ -8,10 +8,11 @@
  * with those events applied by `agon_core`, the code the server uses too.
  *
  * An upload that gets no answer may still have been recorded. Its events stay
- * marked `sent`, and are looked up in the server's log by `clientId` before
- * anything else is sent, so none is lost or recorded twice.
+ * marked `sent`, and are looked up in the server's log by who recorded them and
+ * when, before anything else is sent, so none is lost or recorded twice.
  */
 import type { QueryClient } from '@tanstack/react-query'
+import { currentUserQuery } from '@/hooks/useCurrentUser'
 import { applyLiveEvents } from '@/lib/agonCore'
 import { fetchClient } from '@/lib/api-client'
 import { auth } from '@/lib/auth'
@@ -27,10 +28,12 @@ import type { components } from '@/types/api'
 
 type Match = components['schemas']['Match']
 type Score = components['schemas']['Score']
+type CurrentUser = components['schemas']['User'] | null
 export type LiveEventInput = components['schemas']['LiveEventInput']
 
 interface QueuedEvent {
-  clientId: string
+  /** To the millisecond, as the server keeps it. No two events in the queue
+   *  share one, so it also tells them apart. */
   occurredAt: string
   event: LiveEventInput
   /** An upload was attempted, so the server may already have it. */
@@ -183,6 +186,12 @@ export function rememberMatch(ctx: LiveContext, match: Match, score: Score | nul
   }
 }
 
+/** The time now, or just after the last queued event if that isn't later. */
+function nextOccurredAt(events: QueuedEvent[]): string {
+  const last = events.at(-1)
+  return new Date(Math.max(Date.now(), last ? Date.parse(last.occurredAt) + 1 : 0)).toISOString()
+}
+
 /** Records an event: saves it, shows it in the score, and starts uploading. */
 export async function recordLiveEvent(ctx: LiveContext, match: Match, event: LiveEventInput) {
   const scoreKey = matchScoreQueryKey(match.id)
@@ -200,8 +209,7 @@ export async function recordLiveEvent(ctx: LiveContext, match: Match, event: Liv
       events: [
         ...events,
         {
-          clientId: crypto.randomUUID(),
-          occurredAt: new Date().toISOString(),
+          occurredAt: nextOccurredAt(events),
           event,
           sent: false,
           undone: false,
@@ -225,8 +233,8 @@ export async function undoQueuedEvent(ctx: LiveContext, matchId: string): Promis
   updateLiveRecord(ctx.account, matchId, (record) => ({
     ...record,
     events: last.sent
-      ? record.events.map((e) => (e.clientId === last.clientId ? { ...e, undone: true } : e))
-      : record.events.filter((e) => e.clientId !== last.clientId),
+      ? record.events.map((e) => (e.occurredAt === last.occurredAt ? { ...e, undone: true } : e))
+      : record.events.filter((e) => e.occurredAt !== last.occurredAt),
   }))
   await showScore(ctx, matchId)
   uploadInBackground(ctx, matchId)
@@ -396,8 +404,8 @@ async function sendBatch(ctx: LiveContext, matchId: string): Promise<boolean> {
   // Read after that request: an event can be undone while it runs.
   const batch = readLiveRecord(ctx.account, matchId)?.events.slice(0, MAX_BATCH) ?? []
   if (!batch.length) return true
-  const inBatch = new Set(batch.map((e) => e.clientId))
-  const markSent = (sent: boolean) => (e: QueuedEvent) => (inBatch.has(e.clientId) ? { ...e, sent } : e)
+  const inBatch = new Set(batch.map((e) => e.occurredAt))
+  const markSent = (sent: boolean) => (e: QueuedEvent) => (inBatch.has(e.occurredAt) ? { ...e, sent } : e)
   updateLiveRecord(ctx.account, matchId, (record) => ({
     ...record,
     events: record.events.map(markSent(true)),
@@ -407,7 +415,7 @@ async function sendBatch(ctx: LiveContext, matchId: string): Promise<boolean> {
     params: { path: { match_id: matchId } },
     body: {
       expected_last_seq: expected,
-      events: batch.map((e) => ({ client_id: e.clientId, occurred_at: e.occurredAt, event: e.event })),
+      events: batch.map((e) => ({ occurred_at: e.occurredAt, event: e.event })),
     },
   })
 
@@ -415,12 +423,12 @@ async function sendBatch(ctx: LiveContext, matchId: string): Promise<boolean> {
     updateLiveRecord(ctx.account, matchId, (record) => {
       // The new score includes an event undone while it was uploading. Leave
       // the batch for `settleSentEvents`, which deletes that event first.
-      if (record.events.some((e) => e.undone && inBatch.has(e.clientId))) return record
+      if (record.events.some((e) => e.undone && inBatch.has(e.occurredAt))) return record
       return {
         ...record,
         base: data.score,
         baseSeq: data.last_seq,
-        events: record.events.filter((e) => !inBatch.has(e.clientId)),
+        events: record.events.filter((e) => !inBatch.has(e.occurredAt)),
       }
     })
     ctx.queryClient.setQueryData(undoTargetSeqQueryKey(matchId), data.last_seq)
@@ -437,7 +445,7 @@ async function sendBatch(ctx: LiveContext, matchId: string): Promise<boolean> {
     updateLiveRecord(ctx.account, matchId, (record) => ({
       ...record,
       error: message,
-      events: record.events.filter((e) => !(e.undone && inBatch.has(e.clientId))).map(markSent(false)),
+      events: record.events.filter((e) => !(e.undone && inBatch.has(e.occurredAt))).map(markSent(false)),
     }))
     throw new RefusedError(message)
   }
@@ -448,15 +456,23 @@ async function sendBatch(ctx: LiveContext, matchId: string): Promise<boolean> {
  *  since, and puts the rest back in the queue. */
 async function settleSentEvents(ctx: LiveContext, matchId: string) {
   const log = await fetchLiveEvents(matchId)
-  const seqs = new Map(log.flatMap((e) => (e.client_id ? [[e.client_id, e.seq] as const] : [])))
+  const me =
+    ctx.queryClient.getQueryData<CurrentUser>(currentUserQuery.queryKey) ??
+    (await ctx.queryClient.fetchQuery(currentUserQuery))
+  if (!me) throw new Error('Failed to load the signed-in user')
+  const seqs = new Map(
+    log
+      .filter((e) => e.recorded_by_user_id === me.profile.id)
+      .map((e) => [new Date(e.occurred_at).toISOString(), e.seq] as const),
+  )
 
   // Newest first: the server only deletes the end of the log.
   const undone = (readLiveRecord(ctx.account, matchId)?.events ?? [])
-    .filter((e) => e.undone && seqs.has(e.clientId))
+    .filter((e) => e.undone && seqs.has(e.occurredAt))
     .reverse()
   for (const e of undone) {
     try {
-      await deleteLiveEvent(matchId, seqs.get(e.clientId)!)
+      await deleteLiveEvent(matchId, seqs.get(e.occurredAt)!)
     } catch (error) {
       // Another device recorded something after it, so it stays in the score.
       if (!(error instanceof UndoRefusedError)) throw error
@@ -469,18 +485,18 @@ async function settleSentEvents(ctx: LiveContext, matchId: string) {
   })
   if (!data && response.status !== 404) throw new Error('Failed to load score')
 
-  const handled = new Set(undone.map((e) => e.clientId))
+  const handled = new Set(undone.map((e) => e.occurredAt))
   updateLiveRecord(ctx.account, matchId, (record) => {
     // `data` still includes an event undone since the deletes above. Go round
     // again rather than show it.
-    const missed = (e: QueuedEvent) => e.undone && seqs.has(e.clientId) && !handled.has(e.clientId)
+    const missed = (e: QueuedEvent) => e.undone && seqs.has(e.occurredAt) && !handled.has(e.occurredAt)
     if (record.events.some(missed)) return record
     return {
       ...record,
       base: data ?? null,
       baseSeq: seq,
       events: record.events
-        .filter((e) => !e.sent || !(seqs.has(e.clientId) || e.undone))
+        .filter((e) => !e.sent || !(seqs.has(e.occurredAt) || e.undone))
         .map((e) => ({ ...e, sent: false })),
     }
   })

@@ -181,7 +181,6 @@ async fn score_after_append(
                 recorded_by_user_id: e.recorded_by_user_id.clone(),
                 occurred_at: e.occurred_at.clone(),
                 recorded_at: e.recorded_at.clone(),
-                client_id: e.client_id.clone(),
             }),
     );
     Ok(live_score_from_log(agg, &records))

@@ -764,13 +764,12 @@ mod tests {
     fn create_match_schema_embeds_the_api_schemas() {
         let spec = r##"{"components":{"schemas":{"CreateMatchInput":{"type":"object"}}}}"##;
         let tools = AgonMcp::tools(spec);
-        assert_eq!(tools[0].name, "create_match");
+        let schema = |name: &str| &tools.iter().find(|t| t.name == name).unwrap().input_schema;
         assert_eq!(
-            tools[0].input_schema["components"]["schemas"]["CreateMatchInput"]["type"],
+            schema("create_match")["components"]["schemas"]["CreateMatchInput"]["type"],
             "object"
         );
-        assert_eq!(tools[1].name, "get_match");
-        assert!(tools[1].input_schema["properties"]["match_id"].is_object());
+        assert!(schema("get_match")["properties"]["match_id"].is_object());
     }
 
     #[test]

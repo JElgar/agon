@@ -19,12 +19,9 @@ import { RankedBadge } from '@/components/agon/RankedBadge'
 import { scheduledDateTime } from '@/lib/datetime'
 import { seriesCadenceLabel, seriesEndLabel, seriesGeneratingLabel, seriesStatusLabel } from '@/lib/matchSeries'
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
+import { canManageSeries, SERIES_GENERATING_POLL_MS, useMatchSeries } from '@/hooks/useMatchSeries'
 
 type SeriesAction = 'stop' | 'resume' | 'end'
-
-/** A series' cadence hasn't finished generating occurrences while its
- *  `status` is `generating` — poll until it flips to `active`. */
-const GENERATING_POLL_MS = 3000
 
 /**
  * A recurring match series: its cadence plus every occurrence it's
@@ -34,23 +31,12 @@ export function MatchSeriesPage() {
   const { seriesId } = useParams<{ seriesId: string }>()
   const navigate = useNavigate()
 
-  const seriesQuery = useQuery({
-    queryKey: ['match-series', seriesId],
-    enabled: !!seriesId,
-    refetchInterval: (query) => (query.state.data?.status === 'generating' ? GENERATING_POLL_MS : false),
-    queryFn: async () => {
-      const { data, error } = await fetchClient.GET('/match-series/{series_id}', {
-        params: { path: { series_id: seriesId! } },
-      })
-      if (error || !data) throw new Error('Failed to load this series')
-      return data
-    },
-  })
+  const seriesQuery = useMatchSeries(seriesId)
 
   const occurrencesQuery = useQuery({
     queryKey: ['match-series', seriesId, 'occurrences'],
     enabled: !!seriesId,
-    refetchInterval: () => (seriesQuery.data?.status === 'generating' ? GENERATING_POLL_MS : false),
+    refetchInterval: () => (seriesQuery.data?.status === 'generating' ? SERIES_GENERATING_POLL_MS : false),
     queryFn: async () => {
       const items: components['schemas']['MatchSeriesOccurrence'][] = []
       let cursor: string | undefined
@@ -68,10 +54,7 @@ export function MatchSeriesPage() {
 
   const series = seriesQuery.data
   const currentUserId = useCurrentUserId()
-  const canManageSeries =
-    !!series &&
-    !!currentUserId &&
-    (series.created_by_user_id === currentUserId || series.admin_user_ids.includes(currentUserId))
+  const canManage = canManageSeries(series, currentUserId)
 
   const queryClient = useQueryClient()
   const [pendingAction, setPendingAction] = useState<SeriesAction | null>(null)
@@ -97,7 +80,7 @@ export function MatchSeriesPage() {
           <ChevronLeft className="size-5" />
         </Button>
         <h1 className="font-display text-xl font-extrabold md:text-2xl">Recurring match</h1>
-        {series && canManageSeries && series.status !== 'ended' && (
+        {series && canManage && series.status !== 'ended' && (
           <SeriesMenu
             isStopped={series.status === 'paused'}
             onSelect={(action) => setPendingAction(action)}

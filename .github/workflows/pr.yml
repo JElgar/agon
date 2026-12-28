@@ -55,3 +55,9 @@ jobs:
     if: needs.changes.outputs.tests == 'true'
     # Same-repo relative path so edits to the workflow are tested by the PR.
     uses: ./.github/workflows/compile-tests.yml
+
+  unit-tests:
+    needs: changes
+    if: needs.changes.outputs.service == 'true' || needs.changes.outputs.worker == 'true'
+    # Same-repo relative path so edits to the workflow are tested by the PR.
+    uses: ./.github/workflows/unit-tests.yml

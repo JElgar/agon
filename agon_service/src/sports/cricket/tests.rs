@@ -8,6 +8,7 @@ use crate::mapping::{
     match_format_to_record, parse_ts,
 };
 use crate::match_format::MatchFormat;
+use agon_core::cricket::RECENT_DELIVERIES_LIMIT;
 
 fn ts(seconds: i64) -> DateTime<Utc> {
     Utc.timestamp_opt(1_700_000_000 + seconds, 0).unwrap()
@@ -198,7 +199,7 @@ fn next_ball_context_rotates_strike_on_odd_runs_and_over_boundary() {
         }),
         CricketLiveEvent::Delivery(ball("patel", "sharma", "verma", 1)),
     ];
-    let ctx = score(&events).next_ball_context.unwrap();
+    let ctx = score(&events).inner.next_ball_context.unwrap();
     assert_eq!(ctx.striker_player_id.as_deref(), Some("verma"));
     assert_eq!(ctx.non_striker_player_id.as_deref(), Some("sharma"));
     assert_eq!(ctx.bowler_player_id.as_deref(), Some("patel"));
@@ -211,7 +212,7 @@ fn next_ball_context_rotates_strike_on_odd_runs_and_over_boundary() {
             "patel", "verma", "sharma", 0,
         )));
     }
-    let ctx = score(&all_events).next_ball_context.unwrap();
+    let ctx = score(&all_events).inner.next_ball_context.unwrap();
     assert_eq!(
         ctx.over, 1,
         "over completes after 6 legal balls (with the standard 6-ball-over default)"
@@ -245,7 +246,7 @@ fn a_wicket_vacates_the_dismissed_batters_slot() {
             ..ball("patel", "sharma", "verma", 0)
         }),
     ];
-    let ctx = score(&events).next_ball_context.unwrap();
+    let ctx = score(&events).inner.next_ball_context.unwrap();
     assert!(ctx.striker_player_id.is_none());
     assert_eq!(ctx.non_striker_player_id.as_deref(), Some("verma"));
 }
@@ -491,109 +492,113 @@ fn cricket_score_round_trips_through_dao_mirror() {
     let scores = vec![
         // A manually-entered cricket result: totals only, no per-player detail.
         Score::Cricket(CricketScore {
-            innings: vec![
-                CricketScoreInnings {
-                    batting_side_id: "warriors".into(),
-                    bowling_side_id: "mill_lane".into(),
-                    runs: 180,
-                    wickets: 6,
-                    overs: Overs {
-                        overs: 20,
-                        balls: 0,
+            inner: scoring::CricketScore {
+                innings: vec![
+                    CricketScoreInnings {
+                        batting_side_id: "warriors".into(),
+                        bowling_side_id: "mill_lane".into(),
+                        runs: 180,
+                        wickets: 6,
+                        overs: Overs {
+                            overs: 20,
+                            balls: 0,
+                        },
+                        declared: false,
+                        batting: None,
+                        bowling: None,
+                        fall_of_wickets: None,
+                        extras: None,
                     },
-                    declared: false,
-                    batting: None,
-                    bowling: None,
-                    fall_of_wickets: None,
-                    extras: None,
-                },
-                CricketScoreInnings {
-                    batting_side_id: "mill_lane".into(),
-                    bowling_side_id: "warriors".into(),
-                    runs: 165,
-                    wickets: 10,
-                    overs: Overs {
-                        overs: 19,
-                        balls: 3,
+                    CricketScoreInnings {
+                        batting_side_id: "mill_lane".into(),
+                        bowling_side_id: "warriors".into(),
+                        runs: 165,
+                        wickets: 10,
+                        overs: Overs {
+                            overs: 19,
+                            balls: 3,
+                        },
+                        declared: false,
+                        batting: None,
+                        bowling: None,
+                        fall_of_wickets: None,
+                        extras: None,
                     },
-                    declared: false,
-                    batting: None,
-                    bowling: None,
-                    fall_of_wickets: None,
-                    extras: None,
-                },
-            ],
-            recent_deliveries: None,
-            next_ball_context: None,
-            awaiting_next_innings: None,
+                ],
+                recent_deliveries: None,
+                next_ball_context: None,
+                awaiting_next_innings: None,
+            },
             players: HashMap::new(),
         }),
         // A live-scored cricket result: full per-player detail.
         Score::Cricket(CricketScore {
-            innings: vec![CricketScoreInnings {
-                batting_side_id: "warriors".into(),
-                bowling_side_id: "mill_lane".into(),
-                runs: 45,
-                wickets: 1,
-                overs: Overs { overs: 8, balls: 2 },
-                declared: false,
-                batting: Some(vec![CricketBattingEntry {
-                    player_id: "player_1".into(),
-                    runs: 30,
-                    balls_faced: 20,
-                    fours: 4,
-                    sixes: 1,
-                    dismissal: Some(CricketDismissal {
-                        kind: CricketDismissalKind::Caught,
-                        bowler_player_id: Some("player_5".into()),
-                        fielder_player_id: Some("player_6".into()),
-                    }),
-                    batting_position: Some(1),
-                }]),
-                bowling: Some(vec![CricketBowlingEntry {
-                    player_id: "player_5".into(),
-                    overs: Overs { overs: 4, balls: 0 },
-                    maidens: 1,
-                    runs_conceded: 20,
+            inner: scoring::CricketScore {
+                innings: vec![CricketScoreInnings {
+                    batting_side_id: "warriors".into(),
+                    bowling_side_id: "mill_lane".into(),
+                    runs: 45,
                     wickets: 1,
-                    wides: 0,
-                    no_balls: 0,
+                    overs: Overs { overs: 8, balls: 2 },
+                    declared: false,
+                    batting: Some(vec![CricketBattingEntry {
+                        player_id: "player_1".into(),
+                        runs: 30,
+                        balls_faced: 20,
+                        fours: 4,
+                        sixes: 1,
+                        dismissal: Some(CricketDismissal {
+                            kind: CricketDismissalKind::Caught,
+                            bowler_player_id: Some("player_5".into()),
+                            fielder_player_id: Some("player_6".into()),
+                        }),
+                        batting_position: Some(1),
+                    }]),
+                    bowling: Some(vec![CricketBowlingEntry {
+                        player_id: "player_5".into(),
+                        overs: Overs { overs: 4, balls: 0 },
+                        maidens: 1,
+                        runs_conceded: 20,
+                        wickets: 1,
+                        wides: 0,
+                        no_balls: 0,
+                    }]),
+                    fall_of_wickets: Some(vec![CricketFallOfWicket {
+                        wicket: 1,
+                        runs: 30,
+                        player_id: "player_1".into(),
+                        overs: Some(Overs { overs: 7, balls: 4 }),
+                    }]),
+                    extras: Some(CricketExtras {
+                        byes: 1,
+                        leg_byes: 2,
+                        wides: 3,
+                        no_balls: 0,
+                        penalty: 0,
+                    }),
+                }],
+                recent_deliveries: Some(vec![CricketDelivery {
+                    over: 8,
+                    ball: 3,
+                    bowler_player_id: "player_5".into(),
+                    striker_player_id: "player_1".into(),
+                    non_striker_player_id: "player_2".into(),
+                    runs_off_bat: 1,
+                    extra: None,
+                    wicket: None,
+                    occurred_at: Some(parse_ts("2024-05-01T20:08:03.000Z")),
                 }]),
-                fall_of_wickets: Some(vec![CricketFallOfWicket {
-                    wicket: 1,
-                    runs: 30,
-                    player_id: "player_1".into(),
-                    overs: Some(Overs { overs: 7, balls: 4 }),
-                }]),
-                extras: Some(CricketExtras {
-                    byes: 1,
-                    leg_byes: 2,
-                    wides: 3,
-                    no_balls: 0,
-                    penalty: 0,
+                next_ball_context: Some(NextBallContext {
+                    striker_player_id: Some("player_2".into()),
+                    non_striker_player_id: Some("player_1".into()),
+                    bowler_player_id: Some("player_5".into()),
+                    over: 8,
+                    ball: 4,
+                    previous_over_bowler_player_id: None,
+                    runs_conceded_this_over: 1,
                 }),
-            }],
-            recent_deliveries: Some(vec![CricketDelivery {
-                over: 8,
-                ball: 3,
-                bowler_player_id: "player_5".into(),
-                striker_player_id: "player_1".into(),
-                non_striker_player_id: "player_2".into(),
-                runs_off_bat: 1,
-                extra: None,
-                wicket: None,
-                occurred_at: Some(parse_ts("2024-05-01T20:08:03.000Z")),
-            }]),
-            next_ball_context: Some(NextBallContext {
-                striker_player_id: Some("player_2".into()),
-                non_striker_player_id: Some("player_1".into()),
-                bowler_player_id: Some("player_5".into()),
-                over: 8,
-                ball: 4,
-                previous_over_bowler_player_id: None,
-                runs_conceded_this_over: 1,
-            }),
-            awaiting_next_innings: Some(false),
+                awaiting_next_innings: Some(false),
+            },
             players: HashMap::new(),
         }),
     ];

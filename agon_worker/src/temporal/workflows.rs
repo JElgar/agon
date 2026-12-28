@@ -578,6 +578,7 @@ impl MaterializeSeries {
                     name: series.name.clone(),
                     description: series.description.clone(),
                     location: series.location.clone(),
+                    header_photos: series.header_photos.clone(),
                     sides: series.sides.clone(),
                     ranked: series.ranked,
                     admin_user_ids: series

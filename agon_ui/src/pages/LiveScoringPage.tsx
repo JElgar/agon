@@ -1,14 +1,18 @@
-import { useEffect, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams, Link } from 'react-router-dom'
 import { ChevronLeft, CircleDot, Flag, Repeat2, TimerReset } from 'lucide-react'
+import { loadAgonCore } from '@/lib/agonCore'
 import { fetchClient } from '@/lib/api-client'
+import { readLiveRecord, rememberMatch } from '@/lib/liveQueue'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
-import { useAppendFootballEvent, useLiveSeq, useUndoTargetSeq } from '@/hooks/useLiveScore'
-import { matchScoreQueryKey, useMatchScore } from '@/hooks/useMatchScore'
+import { useFinishLiveMatch } from '@/hooks/useFinishLiveMatch'
+import { useAppendFootballEvent, useLiveContext } from '@/hooks/useLiveScore'
+import { useMatchScore } from '@/hooks/useMatchScore'
 import { RecordEventDialog, type EventKind } from '@/components/agon/live/RecordEventDialog'
 import { LiveIndicator } from '@/components/agon/live/LiveIndicator'
+import { LiveQueueStatus } from '@/components/agon/live/LiveQueueStatus'
 import { UndoLastEventButton } from '@/components/agon/live/UndoLastEventButton'
 import { CricketLiveScoringPage } from './CricketLiveScoringPage'
 import { NetballLiveScoringPage } from './NetballLiveScoringPage'
@@ -37,8 +41,6 @@ import {
 import { sideDisplayName } from '@/lib/members'
 
 type Match = components['schemas']['Match']
-type UpdateMatchInput = components['schemas']['UpdateMatchInput']
-type Score = components['schemas']['Score']
 
 function sideName(match: Match, index: number, fallback: string): string {
   return sideDisplayName(match.sides[index]) ?? fallback
@@ -54,10 +56,19 @@ function sideName(match: Match, index: number, fallback: string): string {
  */
 export function LiveScoringPage() {
   const { matchId } = useParams()
+  const ctx = useLiveContext()
 
+  // What this device saved the last time it scored this match, so the page
+  // opens without a connection.
+  const saved = useMemo(
+    () => (matchId ? readLiveRecord(ctx.account, matchId) : null),
+    [ctx.account, matchId],
+  )
   const matchQuery = useQuery({
     queryKey: ['match', matchId],
     enabled: !!matchId,
+    initialData: saved?.match,
+    initialDataUpdatedAt: 0,
     queryFn: async (): Promise<Match> => {
       const { data, error } = await fetchClient.GET('/matches/{match_id}', {
         params: { path: { match_id: matchId! } },
@@ -67,6 +78,18 @@ export function LiveScoringPage() {
     },
   })
 
+  const score = useMatchScore(matchId, { initialData: saved?.view }).data
+  const loadedMatch = matchQuery.data
+  const { account, queryClient } = ctx
+  useEffect(() => {
+    if (loadedMatch) rememberMatch({ account, queryClient }, loadedMatch, score)
+  }, [account, queryClient, loadedMatch, score])
+  useEffect(() => {
+    loadAgonCore().catch(() => {
+      // Offline before it was ever downloaded: scores update once uploaded.
+    })
+  }, [])
+
   if (matchQuery.isLoading) {
     return (
       <div className="mx-auto max-w-xl">
@@ -75,7 +98,7 @@ export function LiveScoringPage() {
     )
   }
 
-  if (matchQuery.isError || !matchQuery.data) {
+  if (!loadedMatch) {
     return (
       <div className="py-16 text-center">
         <p className="mb-4 text-muted-foreground">Couldn't load this match.</p>
@@ -86,7 +109,17 @@ export function LiveScoringPage() {
     )
   }
 
-  const match = matchQuery.data
+  return (
+    <>
+      <div className="mx-auto mb-4 max-w-xl empty:hidden">
+        <LiveQueueStatus matchId={loadedMatch.id} />
+      </div>
+      <SportLiveScoring match={loadedMatch} />
+    </>
+  )
+}
+
+function SportLiveScoring({ match }: { match: Match }) {
   if (match.match_type === 'cricket') {
     return <CricketLiveScoringPage match={match} />
   }
@@ -114,12 +147,9 @@ const CLOCK_TICK_MS = 1_000
  */
 function FootballLiveScoringPage({ match }: { match: Match }) {
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
 
   const scoreQuery = useMatchScore(match.id, { refetchInterval: 8000 })
-  const seq = useLiveSeq(match.id)
-  const undoSeq = useUndoTargetSeq(match.id)
-  const append = useAppendFootballEvent(match.id)
+  const append = useAppendFootballEvent(match)
 
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
@@ -130,51 +160,9 @@ function FootballLiveScoringPage({ match }: { match: Match }) {
   const prefs = loadTrackPrefs(match.id)
   const [dialogKind, setDialogKind] = useState<EventKind | null>(null)
 
-  // Concludes the match once it's decided (full-time, extra-time full-time,
-  // or the penalty shootout is done): flips the match to `completed`,
-  // sending the score built from this device's own view of the live detail.
-  // The server independently derives the same score from the match's
-  // persisted live detail and 409s if the two disagree (e.g. a goal landed
-  // between this device's last poll and the tap). That's surfaced, not
-  // silently resolved: the live detail is refetched (so the score shown
-  // above updates to what's actually current) and the button stays
-  // "Finish match" so the user reviews it and taps again themselves, rather
-  // than the app resubmitting on their behalf without them seeing what
-  // changed. Still enters the normal confirmation flow rather than being
-  // auto-confirmed, same as a manual "Add result" would.
-  const finishMatch = useMutation({
-    mutationFn: async () => {
-      const state = footballScoreFrom(
-        queryClient.getQueryData<Score | null>(matchScoreQueryKey(match.id)),
-      )
-      const body: UpdateMatchInput = {
-        status: 'completed',
-        score: state ?? undefined,
-      }
-      const { error, response } = await fetchClient.PATCH('/matches/{match_id}', {
-        params: { path: { match_id: match.id } },
-        body,
-      })
-      if (response.status === 409) {
-        await queryClient.refetchQueries({ queryKey: matchScoreQueryKey(match.id) })
-        throw new Error('The live score just changed — check the updated score above, then finish again')
-      }
-      if (error) throw new Error('Failed to finish the match')
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['match', match.id] })
-      queryClient.invalidateQueries({ queryKey: ['feed'] })
-      queryClient.invalidateQueries({ queryKey: ['tournament'] })
-      // A round of a rotating tournament goes straight on to the next one.
-      navigate(
-        match.tournament?.format === 'rotating'
-          ? `/tournaments/${match.tournament.tournament_id}?tab=rounds&addRound=1`
-          : `/matches/${match.id}`,
-      )
-    },
-  })
+  const finishMatch = useFinishLiveMatch(match)
 
-  if (scoreQuery.isLoading || seq.isLoading) {
+  if (scoreQuery.isLoading) {
     return (
       <div className="mx-auto max-w-xl">
         <div className="h-64 animate-pulse rounded-xl border bg-card" aria-hidden />
@@ -294,7 +282,7 @@ function FootballLiveScoringPage({ match }: { match: Match }) {
           <ChevronLeft className="size-4" /> Back
         </Button>
         <div className="flex items-center gap-1">
-          <UndoLastEventButton matchId={match.id} seq={undoSeq.data} />
+          <UndoLastEventButton matchId={match.id} />
           {phase !== 'not_started' && <LiveIndicator />}
         </div>
       </div>
@@ -496,10 +484,7 @@ function FootballLiveScoringPage({ match }: { match: Match }) {
         submitting={append.isPending}
         onSubmit={(event) => {
           append.mutate(event, {
-            onSuccess: () => {
-              setDialogKind(null)
-              queryClient.invalidateQueries({ queryKey: ['feed'] })
-            },
+            onSuccess: () => setDialogKind(null),
           })
         }}
       />

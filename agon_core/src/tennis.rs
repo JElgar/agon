@@ -85,11 +85,6 @@ pub struct TennisPointEvent {
     /// discriminator would otherwise share this key.
     #[cfg_attr(feature = "wasm", tsify(optional))]
     pub point_kind: Option<TennisPointKind>,
-    /// When the point was recorded: always overwritten from the live event
-    /// envelope.
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
-    #[cfg_attr(feature = "wasm", tsify(optional))]
-    pub occurred_at: Option<DateTime<Utc>>,
 }
 
 /// A first serve that missed: the next serve is a second serve.
@@ -104,11 +99,6 @@ pub struct TennisFaultEvent {
     /// The serving player, when the scorer says.
     #[cfg_attr(feature = "wasm", tsify(optional))]
     pub player_id: Option<String>,
-    /// When the fault was recorded: always overwritten from the live event
-    /// envelope.
-    #[cfg_attr(feature = "wasm", tsify(type = "string"))]
-    #[cfg_attr(feature = "wasm", tsify(optional))]
-    pub occurred_at: Option<DateTime<Utc>>,
 }
 
 /// Tennis live-scoring events, discriminated by `kind`.
@@ -126,6 +116,30 @@ pub enum TennisLiveEvent {
     /// A first serve missed. A fault while already on a second serve is
     /// ignored: that is a double fault, recorded as a point to the receiver.
     Fault(TennisFaultEvent),
+}
+
+/// How often each kind of point went down to one player.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
+#[cfg_attr(feature = "openapi", oai(rename = "TennisPlayerStats"))]
+#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
+#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
+pub struct TennisPlayerStats {
+    pub aces: u32,
+    pub double_faults: u32,
+    pub winners: u32,
+    pub unforced_errors: u32,
+}
+
+impl TennisPlayerStats {
+    fn add(&mut self, kind: TennisPointKind) {
+        *match kind {
+            TennisPointKind::Ace => &mut self.aces,
+            TennisPointKind::DoubleFault => &mut self.double_faults,
+            TennisPointKind::Winner => &mut self.winners,
+            TennisPointKind::UnforcedError => &mut self.unforced_errors,
+        } += 1;
+    }
 }
 
 /// A tennis match's score, derived from its points.
@@ -152,8 +166,10 @@ pub struct TennisScore {
     pub tiebreak: bool,
     /// Points won over the whole match, per side.
     pub points_won: HashMap<String, u32>,
-    /// Every point recorded, in order.
-    pub points: Vec<TennisPointEvent>,
+    /// Counts per player, from the points that name both a player and how
+    /// they ended.
+    #[serde(default)]
+    pub player_stats: HashMap<String, TennisPlayerStats>,
     /// Whether the next serve is a second serve: a fault has been recorded
     /// since the last point.
     #[serde(default)]
@@ -175,7 +191,7 @@ impl TennisScore {
             game_points: HashMap::new(),
             tiebreak: false,
             points_won: HashMap::new(),
-            points: Vec::new(),
+            player_stats: HashMap::new(),
             second_serve: false,
             server_side_id: None,
             winner_side_id: None,
@@ -226,7 +242,7 @@ impl Sport for Tennis {
 
     fn apply_event(
         score: &mut TennisScore,
-        occurred_at: DateTime<Utc>,
+        _occurred_at: DateTime<Utc>,
         event: &TennisLiveEvent,
         format: Option<&TennisFormat>,
     ) {
@@ -249,9 +265,13 @@ impl Sport for Tennis {
         let format = format.unwrap_or(&default);
         let side = point.side_id.as_str();
 
-        let mut recorded = point.clone();
-        recorded.occurred_at = Some(occurred_at);
-        score.points.push(recorded);
+        if let (Some(player), Some(kind)) = (&point.player_id, point.point_kind) {
+            score
+                .player_stats
+                .entry(player.clone())
+                .or_default()
+                .add(kind);
+        }
         *score.points_won.entry(point.side_id.clone()).or_insert(0) += 1;
         score.sets.entry(point.side_id.clone()).or_default();
 
@@ -368,7 +388,6 @@ mod tests {
             side_id: side.into(),
             player_id: None,
             point_kind: None,
-            occurred_at: None,
         })
     }
 
@@ -376,7 +395,6 @@ mod tests {
         TennisLiveEvent::Fault(TennisFaultEvent {
             side_id: side.into(),
             player_id: None,
-            occurred_at: None,
         })
     }
 
@@ -386,7 +404,7 @@ mod tests {
         let s = Tennis::from_events(&[(at(), fault("a"))], Some(&f), &[]);
         assert!(s.second_serve);
         assert_eq!(s.server_side_id.as_deref(), Some("a"));
-        assert!(s.points.is_empty());
+        assert!(s.points_won.is_empty());
         let s = Tennis::from_events(&[(at(), fault("a")), (at(), point("a"))], Some(&f), &[]);
         assert!(!s.second_serve);
         assert_eq!(s.server_side_id, None);
@@ -528,10 +546,10 @@ mod tests {
         let s = play(&f, &pts);
         assert_eq!(s.winner_side_id.as_deref(), Some("a"));
         assert_eq!(s.sets["a"], vec![6, 6]);
-        let before = s.points.len();
+        let before = s.clone();
         pts.push("b");
         let s = play(&f, &pts);
-        assert_eq!(s.points.len(), before);
+        assert_eq!(s, before);
         assert_eq!(
             Tennis::winner(&s, &["a".into(), "b".into()]).as_deref(),
             Some("a")
@@ -575,7 +593,6 @@ mod tests {
             side_id: "a".into(),
             player_id: Some("p1".into()),
             point_kind: Some(TennisPointKind::Ace),
-            occurred_at: None,
         });
         let json = serde_json::to_value(&event).unwrap();
         assert_eq!(json["kind"], "Point");
@@ -587,12 +604,49 @@ mod tests {
     }
 
     #[test]
-    fn points_are_stamped_and_counted() {
+    fn points_are_counted_per_side() {
         let f = TennisFormat::default();
         let s = play(&f, &["a", "b", "a"]);
         assert_eq!(s.points_won["a"], 2);
         assert_eq!(s.points_won["b"], 1);
-        assert_eq!(s.points[0].occurred_at, Some(at()));
+    }
+
+    #[test]
+    fn point_kinds_are_counted_per_player() {
+        let point = |side: &str, player: Option<&str>, kind| {
+            let event = TennisLiveEvent::Point(TennisPointEvent {
+                side_id: side.into(),
+                player_id: player.map(Into::into),
+                point_kind: kind,
+            });
+            (at(), event)
+        };
+        let s = Tennis::from_events(
+            &[
+                point("a", Some("p1"), Some(TennisPointKind::Ace)),
+                point("b", Some("p1"), Some(TennisPointKind::DoubleFault)),
+                point("a", Some("p1"), Some(TennisPointKind::Ace)),
+                point("b", Some("p2"), Some(TennisPointKind::Winner)),
+                // Neither says enough to count.
+                point("a", Some("p3"), None),
+                point("a", None, Some(TennisPointKind::Ace)),
+            ],
+            None,
+            &[],
+        );
+        let p1 = TennisPlayerStats {
+            aces: 2,
+            double_faults: 1,
+            ..Default::default()
+        };
+        let p2 = TennisPlayerStats {
+            winners: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            s.player_stats,
+            [("p1".into(), p1), ("p2".into(), p2)].into()
+        );
     }
 
     #[test]

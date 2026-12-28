@@ -124,13 +124,6 @@ async fn main() {
             // Object storage: presigned S3 uploads + CloudFront serving URLs.
             let assets = Assets::from_env().await;
             let device_touch = DeviceTouchCache::new();
-            let mcp_service = mcp::McpService::new(
-                dao.clone(),
-                device_touch.clone(),
-                assets.clone(),
-                &openapi_spec,
-            );
-
             // The web app's public base URL, for the share/unfurl pages below to
             // build the SPA URL a real visitor is bounced on to (see
             // `share::UiBaseUrl`). Same env var and trailing-slash trim as
@@ -154,6 +147,14 @@ async fn main() {
                     error!("OpenSearch is required, refusing to start: {e}");
                     std::process::exit(1);
                 }),
+            );
+
+            let mcp_service = mcp::McpService::new(
+                dao.clone(),
+                device_touch.clone(),
+                assets.clone(),
+                stats_store.clone(),
+                &openapi_spec,
             );
 
             // Temporal, for `POST`/`GET /admin/opensearch/backfill` — starts

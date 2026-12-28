@@ -14,7 +14,7 @@ type Match = components['schemas']['Match']
  */
 export function TennisLiveScoringPage({ match }: { match: Match }) {
   const scoreQuery = useMatchScore(match.id, { refetchInterval: 15_000 })
-  const append = useAppendTennisEvent(match.id)
+  const append = useAppendTennisEvent(match)
   const score = tennisScoreFrom(scoreQuery.data)
   const format = tennisFormat(match.format)
   const sides = racketSides(match)
@@ -39,7 +39,7 @@ export function TennisLiveScoringPage({ match }: { match: Match }) {
       subtitle={`${formatSummary(format)} · point by point`}
       rows={[row(0), row(1)]}
       winnerSideId={score?.winner_side_id}
-      started={(score?.points.length ?? 0) > 0}
+      started={Object.keys(score?.points_won ?? {}).length > 0}
       note={score?.tiebreak ? 'Tiebreak' : undefined}
       append={append}
       onPoint={(sideId) => append.mutate({ kind: 'Point', side_id: sideId })}

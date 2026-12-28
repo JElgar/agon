@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { ChevronLeft } from 'lucide-react'
-import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
-import { useAppendCricketEvent, useLiveSeq, useUndoTargetSeq } from '@/hooks/useLiveScore'
-import { matchScoreQueryKey, useMatchScore } from '@/hooks/useMatchScore'
+import { useFinishLiveMatch } from '@/hooks/useFinishLiveMatch'
+import { useAppendCricketEvent } from '@/hooks/useLiveScore'
+import { useMatchScore } from '@/hooks/useMatchScore'
 import { LiveIndicator } from '@/components/agon/live/LiveIndicator'
 import { UndoLastEventButton } from '@/components/agon/live/UndoLastEventButton'
 import { SidePicker, PlayerPicker, sideName } from '@/components/agon/live/Pickers'
@@ -36,8 +35,6 @@ type Match = components['schemas']['Match']
 type CricketDelivery = components['schemas']['CricketDelivery']
 type CricketDeliveryWicket = components['schemas']['CricketDeliveryWicket']
 type InningsEndReason = components['schemas']['InningsEndReason']
-type UpdateMatchInput = components['schemas']['UpdateMatchInput']
-type Score = components['schemas']['Score']
 
 const END_REASONS: { value: InningsEndReason; label: string }[] = [
   { value: 'all_out', label: 'All out' },
@@ -55,12 +52,9 @@ const END_REASONS: { value: InningsEndReason; label: string }[] = [
  */
 export function CricketLiveScoringPage({ match }: { match: Match }) {
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
 
   const scoreQuery = useMatchScore(match.id, { refetchInterval: 8000 })
-  const seq = useLiveSeq(match.id)
-  const undoSeq = useUndoTargetSeq(match.id)
-  const appendEvent = useAppendCricketEvent(match.id)
+  const appendEvent = useAppendCricketEvent(match)
   const state = cricketScoreFrom(scoreQuery.data)
   const innings = state ? currentInnings(state) : null
   const format = cricketFormat(match.format)
@@ -196,47 +190,9 @@ export function CricketLiveScoringPage({ match }: { match: Match }) {
     if (!oversQuotaReached) setOversContinued(false)
   }, [oversQuotaReached])
 
-  // Concludes the match: flips it to `completed`, sending the score built
-  // from this device's own view of the live detail (per-innings totals plus
-  // batting/bowling detail). The server independently derives the same
-  // score from the match's persisted live detail — the authoritative source,
-  // and the only one with the full log to fold — and 409s if the two
-  // disagree (e.g. a delivery landed between this device's last poll and the
-  // tap). That's surfaced, not silently resolved: the live detail is
-  // refetched (so the summary above updates to what's actually current) and
-  // the button stays "Finish match" so the user reviews it and taps again
-  // themselves, rather than the app resubmitting on their behalf without
-  // them seeing what changed. Still enters the normal confirmation flow
-  // rather than being auto-confirmed, same as a manual "Add result" would.
-  const finishMatch = useMutation({
-    mutationFn: async () => {
-      if (!state) throw new Error('No score recorded yet')
+  const finishMatch = useFinishLiveMatch(match)
 
-      const fresh = cricketScoreFrom(
-        queryClient.getQueryData<Score | null>(matchScoreQueryKey(match.id)),
-      )
-      const body: UpdateMatchInput = {
-        status: 'completed',
-        score: fresh ?? undefined,
-      }
-      const { error, response } = await fetchClient.PATCH('/matches/{match_id}', {
-        params: { path: { match_id: match.id } },
-        body,
-      })
-      if (response.status === 409) {
-        await queryClient.refetchQueries({ queryKey: matchScoreQueryKey(match.id) })
-        throw new Error('The live score just changed — check the updated score above, then finish again')
-      }
-      if (error) throw new Error('Failed to finish the match')
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['match', match.id] })
-      queryClient.invalidateQueries({ queryKey: ['feed'] })
-      navigate(`/matches/${match.id}`)
-    },
-  })
-
-  if (scoreQuery.isLoading || seq.isLoading) {
+  if (scoreQuery.isLoading) {
     return (
       <div className="mx-auto max-w-xl">
         <div className="h-64 animate-pulse rounded-xl border bg-card" aria-hidden />
@@ -250,7 +206,7 @@ export function CricketLiveScoringPage({ match }: { match: Match }) {
         <ChevronLeft className="size-4" /> Back
       </Button>
       <div className="flex items-center gap-1">
-        <UndoLastEventButton matchId={match.id} seq={undoSeq.data} />
+        <UndoLastEventButton matchId={match.id} />
         <LiveIndicator />
       </div>
     </div>

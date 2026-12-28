@@ -49,7 +49,10 @@ let ready: Promise<unknown> | null = null
 
 /** Load (once) and initialise the wasm module. */
 export function loadAgonCore(): Promise<unknown> {
-  ready ??= init()
+  ready ??= init().catch((error: unknown) => {
+    ready = null
+    throw error
+  })
   return ready
 }
 
@@ -84,8 +87,29 @@ const CORE_SPORT: Record<LiveEvent['sport'], FoldInput['sport']> = {
 type FoldMatch = { sides: { id: string }[]; format?: unknown }
 type TimedLiveEvent = { occurred_at: string; event: LiveEvent }
 
-function foldInput(match: FoldMatch, sport: LiveEvent['sport'], events: TimedLiveEvent[]): FoldInput {
-  return { sport: CORE_SPORT[sport], events, format: match.format ?? undefined } as unknown as FoldInput
+function foldInput(match: FoldMatch, sport: LiveEvent['sport'], events: TimedLiveEvent[], score?: Score): FoldInput {
+  return { sport: CORE_SPORT[sport], score, events, format: match.format ?? undefined } as unknown as FoldInput
+}
+
+/** The score after `events`, starting from `score`, in the API's own shape.
+ *  The API folds with the same code, so this is what it will answer once it
+ *  has the events. */
+export async function applyLiveEvents(
+  match: FoldMatch,
+  score: Score | null,
+  events: TimedLiveEvent[],
+): Promise<Score | null> {
+  const sport = events[0]?.event.sport
+  if (!sport) return score
+  // A result entered by hand can be of another type, which a live log
+  // replaces rather than continues.
+  const from = score?.type === sport ? score : undefined
+  const output = await foldEvents(
+    foldInput(match, sport, events, from),
+    match.sides.map((side) => side.id),
+  )
+  const players = from && 'players' in from ? from.players : {}
+  return { type: sport, players, ...(toPlain(output.score) as object) } as Score
 }
 
 /** The score after each event of a whole log, in the API's own shape. */

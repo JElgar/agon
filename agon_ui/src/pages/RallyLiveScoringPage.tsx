@@ -19,7 +19,7 @@ const MAX_GAME_COLUMNS = 5
  */
 export function RallyLiveScoringPage({ match, sport }: { match: Match; sport: RallySport }) {
   const scoreQuery = useMatchScore(match.id, { refetchInterval: 15_000 })
-  const append = useAppendRallyEvent(match.id, sport)
+  const append = useAppendRallyEvent(match, sport)
   const score = rallyScoreFrom(scoreQuery.data)
   const sides = racketSides(match)
   const format = rallyFormat(sport, match.format)

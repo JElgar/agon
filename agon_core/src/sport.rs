@@ -16,8 +16,9 @@ pub trait Sport {
     /// One live-scoring event.
     type LiveEvent;
 
-    /// The score before any live event has been recorded.
-    fn new_score() -> Self::Score;
+    /// The score before any live event has been recorded, for a match between
+    /// `side_ids`.
+    fn new_score(side_ids: &[String]) -> Self::Score;
 
     /// Folds one live event into `score`. `occurred_at` is the recording
     /// device's clock.
@@ -34,8 +35,9 @@ pub trait Sport {
     fn from_events(
         events: &[TimedEvent<Self::LiveEvent>],
         format: Option<&Self::Format>,
+        side_ids: &[String],
     ) -> Self::Score {
-        let mut score = Self::new_score();
+        let mut score = Self::new_score(side_ids);
         for (occurred_at, event) in events {
             Self::apply_event(&mut score, *occurred_at, event, format);
         }

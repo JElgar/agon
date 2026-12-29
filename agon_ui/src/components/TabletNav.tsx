@@ -1,5 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Bell, Home, Search, User } from 'lucide-react'
+import { Bell, CalendarDays, Home, Search, User, Users } from 'lucide-react'
+import { isMatchesTab } from '@/lib/navTabs'
 import { cn } from '@/lib/utils'
 import { Avatar } from '@/components/agon/Avatar'
 import { Logo } from '@/components/agon/Logo'
@@ -55,24 +56,31 @@ export function TabletHeader({ unread }: { unread: number | undefined }) {
 
 const FLOATING_NAV_ITEMS = [
   { to: '/feed', label: 'Home', icon: Home },
+  { to: '/teams', label: 'Teams', icon: Users },
+  { to: '/matches', label: 'Matches', icon: CalendarDays },
   { to: '/profile', label: 'You', icon: User },
 ]
 
 /**
  * Floating capsule nav pinned to the bottom-center at the tablet breakpoint,
- * matching the "TabletHome" board — home / new-match / profile, unlike the
- * full-width bar mobile uses below `md`.
+ * matching the "TabletHome" board — home / teams / create / matches /
+ * profile, unlike the full-width bar mobile uses below `md`.
  */
 export function TabletFloatingNav() {
   const location = useLocation()
   const navigate = useNavigate()
 
-  const isActive = (to: string) => location.pathname === to
+  const isActive = (to: string) =>
+    to === '/matches'
+      ? isMatchesTab(location.pathname)
+      : to === '/teams'
+        ? location.pathname.startsWith('/teams')
+        : location.pathname === to
 
   return (
     <nav className="fixed inset-x-0 bottom-6 z-20 hidden justify-center md:flex xl:hidden">
       <div className="flex items-center gap-2 rounded-full border bg-card p-2 shadow-lg">
-        {FLOATING_NAV_ITEMS.slice(0, 1).map((item) => (
+        {FLOATING_NAV_ITEMS.slice(0, 2).map((item) => (
           <Link
             key={item.to}
             to={item.to}
@@ -105,7 +113,7 @@ export function TabletFloatingNav() {
           </svg>
           Create
         </button>
-        {FLOATING_NAV_ITEMS.slice(1).map((item) => (
+        {FLOATING_NAV_ITEMS.slice(2).map((item) => (
           <Link
             key={item.to}
             to={item.to}

@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use super::SportRecord;
-use crate::dao::records::GenericSportStatsRecord;
 
 /// Netball's stored score: the `ScoreRecord::Netball` variant. Its stored shape is
 /// guarded by `agon_services_core/tests/netball_score_record_roundtrip.rs`.
@@ -131,26 +130,6 @@ pub enum NetballPeriodRecord {
     ExtraTimeEnd,
 }
 
-/// Lifetime netball stats (`stats.netball` on the user's profile): the
-/// common counters plus goals scored, derived from every confirmed match's
-/// goal log.
-///
-/// Wire-compatible with the `GenericSportStatsRecord` shape `stats.netball`
-/// used before this type existed — the common counters are flattened in at
-/// the same keys and `goals` defaults to `0` when absent — guarded by
-/// `agon_services_core/tests/netball_stats_record_roundtrip.rs`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-pub struct NetballStatsRecord {
-    #[serde(flatten)]
-    pub common: GenericSportStatsRecord,
-    /// Goals scored (career total) — a count of successful shots, so a
-    /// two-point-zone goal counts once here even though it's worth two on
-    /// the scoreboard. Sparse like every other counter: absent until the
-    /// player's first goal.
-    #[serde(default)]
-    pub goals: u64,
-}
-
 /// Netball: the marker type its sport traits are implemented for.
 pub struct Netball;
 
@@ -160,19 +139,22 @@ impl SportRecord for Netball {
     type ScoreRecord = NetballScoreRecord;
     type FormatRecord = NetballFormatRecord;
     type LiveEventRecord = NetballLiveEventRecord;
-    type StatsRecord = NetballStatsRecord;
 
-    /// Counts the goals this player scored across a confirmed netball
-    /// score's goal log. Nothing to count for a quarter-only-scored or
-    /// manually-entered result with no goal-by-goal detail — the player still
-    /// gets their played/won/drawn/lost from the outcome, just no goals.
-    fn contribution(
-        rec: &NetballScoreRecord,
+    /// Netball keeps no personal bests.
+    type BestsRecord = NetballBestsRecord;
+
+    type MatchStatsRecord = NetballMatchStatsRecord;
+    const MATCH_STATS_FIELDS: &'static [&'static str] = &["goals"];
+
+    /// Counts the goals this player scored in the score's goal log. A result
+    /// with no goal-by-goal detail has none.
+    fn match_stats(
+        score: &NetballScoreRecord,
         player_ids: &[&str],
         _format: Option<&NetballFormatRecord>,
-        _match_id: &str,
-    ) -> NetballStatsRecord {
-        let goals = rec
+        _side: &NetballSideResultRecord,
+    ) -> NetballMatchStatsRecord {
+        let goals = score
             .goals
             .iter()
             .flatten()
@@ -182,23 +164,7 @@ impl SportRecord for Netball {
                     .is_some_and(|id| player_ids.contains(&id))
             })
             .count() as u64;
-        NetballStatsRecord {
-            goals,
-            ..NetballStatsRecord::default()
-        }
-    }
-
-    /// Netball keeps no personal bests.
-    type BestsRecord = NetballBestsRecord;
-
-    type MatchStatsRecord = NetballMatchStatsRecord;
-    const MATCH_STATS_FIELDS: &'static [&'static str] = &["goals"];
-
-    fn match_stats(
-        c: &NetballStatsRecord,
-        _side: &NetballSideResultRecord,
-    ) -> NetballMatchStatsRecord {
-        NetballMatchStatsRecord { goals: c.goals }
+        NetballMatchStatsRecord { goals }
     }
 
     fn add_match_stats(totals: &mut NetballMatchStatsRecord, o: &NetballMatchStatsRecord) {
@@ -244,17 +210,15 @@ pub struct NetballBestsRecord {}
 /// for one player or summed for a side.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct NetballMatchStatsRecord {
-    /// Goals scored, counted as in [`NetballStatsRecord::goals`].
+    /// Successful shots, so a two-point-zone goal counts once here even
+    /// though it's worth two on the scoreboard.
     #[serde(default)]
     pub goals: u64,
 }
 
-crate::personal_bests!(NetballStatsRecord {});
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sports::SportContribution;
 
     fn goal(scorer: Option<&str>, two_points: bool) -> NetballGoalEventRecord {
         NetballGoalEventRecord {
@@ -286,24 +250,19 @@ mod tests {
             goal(Some("p2"), false),
             goal(None, false),
         ]));
-        let stats = Netball::contribution(&s, &["p1"], None, "m1");
-        assert_eq!(stats.goals, 2);
-        let c = SportContribution::from_stats(&stats);
-        assert_eq!(c.counters, HashMap::from([("goals".to_string(), 2)]));
-        assert!(c.bests.is_empty());
+        assert_eq!(stats_for_p1(&s).goals, 2);
     }
 
     #[test]
-    fn a_player_with_no_goals_contributes_no_goals_counter() {
-        let stats = Netball::contribution(
-            &score(Some(vec![goal(Some("p2"), false)])),
-            &["p1"],
-            None,
-            "m1",
-        );
-        assert!(SportContribution::from_stats(&stats).counters.is_empty());
+    fn a_player_with_no_goals_has_none() {
+        let s = score(Some(vec![goal(Some("p2"), false)]));
+        assert_eq!(stats_for_p1(&s).goals, 0);
         // Quarter-only / manual result: no goal log at all.
-        let stats = Netball::contribution(&score(None), &["p1"], None, "m1");
-        assert!(SportContribution::from_stats(&stats).counters.is_empty());
+        assert_eq!(stats_for_p1(&score(None)).goals, 0);
+    }
+
+    fn stats_for_p1(score: &NetballScoreRecord) -> NetballMatchStatsRecord {
+        let side = Netball::side_result(score, "kestrels");
+        Netball::match_stats(score, &["p1"], None, &side)
     }
 }

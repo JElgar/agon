@@ -87,20 +87,19 @@ macro_rules! define_sport_records {
             $( $variant(<crate::sports::$key::$variant as SportRecord>::LiveEventRecord), )+
         }
 
-        /// A user's lifetime stats, one field per sport — `None` for a sport
+        /// A user's lifetime record, one field per sport — `None` for a sport
         /// they've never played a confirmed match in. Stored inline on
         /// `UserRecord::stats`, so each sport is a nested map attribute
         /// (`stats.cricket`, `stats.football`, ...).
         ///
-        /// The DAO's write path (`Dao::stats_delta`/`update_best_figures`)
-        /// doesn't use this type: it addresses `stats.<sport>.<counter>` with
-        /// raw `UpdateItem` expressions built from the sport tag and counter
-        /// names, so it is sport-agnostic.
+        /// The DAO's write path (`Dao::stats_delta`) doesn't use this type: it
+        /// addresses `stats.<sport>.<counter>` with raw `UpdateItem`
+        /// expressions built from the sport tag, so it is sport-agnostic.
         #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
         pub struct UserStatsRecord {
             $(
                 #[serde(default, skip_serializing_if = "Option::is_none")]
-                pub $key: Option<<crate::sports::$key::$variant as SportRecord>::StatsRecord>,
+                pub $key: Option<GenericSportStatsRecord>,
             )+
             $(
                 #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -598,7 +597,8 @@ fn default_series_timezone() -> String {
 /// generation state. Every occurrence is generated as its own independent
 /// `MatchRecord` (own id, own roster, own score), linked back only by
 /// `MatchRecord::series_id` — this record is never read by, nor joined
-/// against, the matches it produced.
+/// against, the matches it produced, so changing the template only affects
+/// occurrences generated afterwards.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SeriesRecord {
     pub id: String,
@@ -614,6 +614,9 @@ pub struct SeriesRecord {
     /// Template value each generated occurrence starts from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub location: Option<LocationRecord>,
+    /// Template value each generated occurrence starts from.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub header_photos: Vec<HeaderPhotoRecord>,
     /// How often an occurrence recurs: "weekly" | "fortnightly" | "monthly" |
     /// "yearly".
     pub frequency: String,
@@ -944,6 +947,32 @@ pub struct TournamentRecord {
 }
 
 impl TournamentRecord {
+    /// Sort-key time of the tournament's own feed entry: when its first
+    /// round is due to start.
+    pub fn feed_starts_at(&self) -> &str {
+        &self.first_round_starts_at
+    }
+
+    /// Whether one of this tournament's matches is shown inside the
+    /// tournament's own feed tile rather than getting a tile of its own:
+    /// every round of a rotating tournament, and any other match that starts
+    /// on the same (UTC) day as the first round. A match on a later day is
+    /// its own feed entry, carrying a tournament strip.
+    pub fn folds_match_into_feed(&self, match_starts_at: &str) -> bool {
+        if matches!(self.format, TournamentFormatRecord::Rotating) {
+            return true;
+        }
+        let day = |t: &str| {
+            chrono::DateTime::parse_from_rfc3339(t)
+                .map(|d| d.with_timezone(&chrono::Utc).date_naive())
+                .ok()
+        };
+        match (day(&self.first_round_starts_at), day(match_starts_at)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
     /// One squad's stored name/colour (see `squad_labels`), by its squad
     /// index — the one lookup every path that turns a squad into a match
     /// side goes through (`start_tournament` and a manually added
@@ -2035,12 +2064,8 @@ pub struct FeedItemRecord {
     pub viewer_can_join_side_ids: Vec<String>,
 }
 
-/// Lifetime counters common to every sport. Also the full shape for a sport
-/// with no richer per-player box score to derive extras from (tennis,
-/// badminton, squash, table tennis, "other") — each fully-modeled sport's own
-/// stats record (`crate::sports::<sport>`) flattens this in and adds its own
-/// fields on top, the DAO-side mirror of the API's `GenericPlayerStats`/
-/// `#[oai(flatten)]`.
+/// Lifetime played/won/drawn/lost in one sport, the DAO-side mirror of the
+/// API's `GenericPlayerStats`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct GenericSportStatsRecord {
     // Every counter below is `#[serde(default)]`: `stats_delta` only ever
@@ -2060,30 +2085,14 @@ pub struct GenericSportStatsRecord {
     // Win percentage is derived (wins / matches_played) at the API layer.
 }
 
-/// A personal-best single-match value for one counter, plus the match it was
-/// set in. See `Dao::update_best_figures` for why this only ever ratchets up.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct BestFigureRecord {
-    pub value: u64,
-    pub match_id: String,
-}
-
-impl crate::sports::PersonalBest for BestFigureRecord {
-    const RANK_FIELD: &'static str = "value";
-    fn rank(&self) -> u64 {
-        self.value
-    }
-}
-
 /// `MATCH#<mid>` / `STATCONTRIB#<uid>` — what a single match currently
-/// contributes to one participant's per-sport stats. The stats reconciler
+/// contributes to one participant's lifetime record. The stats reconciler
 /// stores this after applying it, then on any later match change diffs the new
 /// desired contribution against this to compute the delta to apply. Absent =>
 /// the match has never contributed for this user (treated as zero) — except
 /// while `heart_rate` is `Some`, see its own doc comment.
 ///
-/// `match_type`/`played`/`won`/`drawn`/`lost` default on deserialize (not
-/// just `counters`) so that an item created early by a heart-rate update
+/// `match_type`/`played`/`won`/`drawn`/`lost` default on deserialize so that an item created early by a heart-rate update
 /// (see below), before the reconciler has ever written one for this match,
 /// still reads back cleanly as "hasn't contributed to the box score yet".
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2107,14 +2116,9 @@ pub struct StatContributionRecord {
     /// and it wasn't a draw; 0 otherwise.
     #[serde(default)]
     pub lost: u64,
-    /// Sport-specific counters this match contributed for this user (e.g.
-    /// cricket runs/wickets, football goals/assists) — empty when `played`
-    /// is 0 or the sport has no per-player box score to derive them from.
-    #[serde(default)]
-    pub counters: HashMap<String, u64>,
     /// This match's running heart-rate contribution for this player, updated
     /// incrementally by `Dao::append_metric_batch` as `heart_rate`-metric
-    /// batches arrive live during the match — unlike `counters`, which
+    /// batches arrive live during the match — unlike `played`/`won`/..., which
     /// `Dao::reconcile_match_contribution` fully recomputes from the match's
     /// confirmed score, there's no "current state" to recompute a live
     /// wearable stream from, only an accumulating total. The reconciler
@@ -2327,6 +2331,29 @@ mod tests {
     use super::*;
     use aws_sdk_dynamodb::types::AttributeValue;
 
+    fn tournament_for_fold_tests(format: TournamentFormatRecord) -> TournamentRecord {
+        serde_json::from_value(serde_json::json!({
+            "id": "t", "created_by_user_id": "u", "name": "Cup", "match_type": "football",
+            "format": serde_json::to_value(format).unwrap(), "status": "in_progress",
+            "entry_audience": "teams", "min_teams": 2, "frequency": "weekly", "weekday": 6,
+            "first_round_starts_at": "2026-11-14T10:00:00+00:00", "seeding": "random",
+            "created_at": "2026-11-01T00:00:00+00:00"
+        }))
+        .unwrap()
+    }
+
+    /// A tournament's tile covers its first day; a later day's match gets its
+    /// own entry, and every round of a rotating tournament folds in.
+    #[test]
+    fn tournament_folds_first_day_matches_only() {
+        let knockout = tournament_for_fold_tests(TournamentFormatRecord::Knockout);
+        assert!(knockout.folds_match_into_feed("2026-11-14T16:30:00+00:00"));
+        assert!(!knockout.folds_match_into_feed("2026-11-15T14:00:00+00:00"));
+        assert!(!knockout.folds_match_into_feed("not a date"));
+        let rotating = tournament_for_fold_tests(TournamentFormatRecord::Rotating);
+        assert!(rotating.folds_match_into_feed("2026-12-30T14:00:00+00:00"));
+    }
+
     /// `occupies_slot` is the one rule for who takes a spot: in with no
     /// invitation, an accepted invitee, or a pending invitee whose invite
     /// reserved a spot — never an ordinary pending or a declined one.
@@ -2466,14 +2493,10 @@ mod tests {
     }
 
     /// `stats.<sport>` is only ever populated with the counters that have
-    /// actually been incremented (see `Dao::stats_delta`/`ensure_stats_sport`),
-    /// so a player who has only ever bowled (no `runs`, `fours`, `sixes`,
-    /// `balls_faced`, `dismissals`, `wins`/`draws`/`losses` beyond whichever
-    /// outcome actually happened, ...) has a sparse `stats.cricket` map, not
-    /// one with every counter present at `0`. This must deserialize rather
-    /// than 500 with "missing field" (the bug behind this test).
+    /// actually been incremented (see `Dao::stats_delta`), so it's sparse, and
+    /// may hold attributes this type doesn't read.
     #[test]
-    fn sparse_cricket_stats_deserializes() {
+    fn sparse_sport_stats_deserialize() {
         let stats_av = AttributeValue::M(HashMap::from([(
             "cricket".to_string(),
             AttributeValue::M(HashMap::from([
@@ -2484,14 +2507,10 @@ mod tests {
         )]));
         let rec: UserStatsRecord = serde_dynamo::from_attribute_value(stats_av).unwrap();
         let cricket = rec.cricket.expect("cricket stats present");
-        assert_eq!(cricket.common.matches_played, 3);
-        assert_eq!(cricket.common.wins, 3);
-        assert_eq!(cricket.common.draws, 0);
-        assert_eq!(cricket.common.losses, 0);
-        assert_eq!(cricket.wickets, 5);
-        assert_eq!(cricket.runs, 0);
-        assert_eq!(cricket.balls_faced, 0);
-        assert_eq!(cricket.balls_bowled, 0);
+        assert_eq!(cricket.matches_played, 3);
+        assert_eq!(cricket.wins, 3);
+        assert_eq!(cricket.draws, 0);
+        assert_eq!(cricket.losses, 0);
     }
 
     /// A `StatContributionRecord` created purely by
@@ -2516,7 +2535,6 @@ mod tests {
         assert_eq!(rec.won, 0);
         assert_eq!(rec.drawn, 0);
         assert_eq!(rec.lost, 0);
-        assert!(rec.counters.is_empty());
         let hr = rec.heart_rate.expect("heart_rate present");
         assert_eq!(hr.max_bpm, 171);
         assert_eq!(hr.sum_bpm, 860);
@@ -2535,7 +2553,6 @@ mod tests {
             won: 1,
             drawn: 0,
             lost: 0,
-            counters: HashMap::new(),
             heart_rate: None,
             distance_m: None,
             gps: None,

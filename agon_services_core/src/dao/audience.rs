@@ -98,6 +98,13 @@ impl Dao {
 
         let mut audience: HashMap<String, AudienceMember> = HashMap::new();
 
+        // A tournament's matches share the tournament's audience.
+        if let Some(tournament_id) = &agg.match_.tournament_id {
+            for (viewer_id, member) in self.resolve_tournament_audience(tournament_id).await? {
+                audience.entry(viewer_id).or_insert(member);
+            }
+        }
+
         // Participating users (players linked to an account) + their followers.
         for player in &agg.players {
             if let Some(user_id) = &player.user_id {
@@ -159,6 +166,67 @@ impl Dao {
             }
         }
 
+        Ok(audience)
+    }
+
+    /// Resolve a tournament's fan-out audience: everyone who administers it,
+    /// every entrant (a player entry, or an accepted member of a team entry),
+    /// and the followers of those players and teams. Empty if the tournament
+    /// doesn't exist. Built from the entry list, so it needs no matches and
+    /// works while the tournament is still open.
+    #[tracing::instrument(skip(self))]
+    pub async fn resolve_tournament_audience(
+        &self,
+        tournament_id: &str,
+    ) -> DaoResult<HashMap<String, AudienceMember>> {
+        let Some(tournament) = self.get_tournament(tournament_id).await? else {
+            return Ok(HashMap::new());
+        };
+        let mut audience: HashMap<String, AudienceMember> = HashMap::new();
+        if tournament.authority.is_empty() {
+            audience
+                .entry(tournament.created_by_user_id.clone())
+                .or_default();
+        }
+        for user_id in tournament.authority.keys() {
+            audience.entry(user_id.clone()).or_default();
+        }
+
+        let teams = matches!(
+            tournament.entry_audience,
+            super::records::TournamentEntryAudienceRecord::Teams
+        );
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = self
+                .list_tournament_entries(tournament_id, cursor.as_deref(), FOLLOWER_PAGE)
+                .await?;
+            for entry in page.items.iter().filter(|e| e.status == "accepted") {
+                if teams {
+                    self.collect_team_followers(&entry.entrant_id, &mut audience)
+                        .await?;
+                    if let Some(team) = self.get_team(&entry.entrant_id).await? {
+                        for member in &team.members {
+                            let accepted = member
+                                .invitation
+                                .as_ref()
+                                .is_none_or(|inv| inv.status == "accepted");
+                            if let (Some(user_id), true) = (&member.user_id, accepted) {
+                                audience.entry(user_id.clone()).or_default();
+                            }
+                        }
+                    }
+                } else if entry.display_name.is_none() {
+                    audience.entry(entry.entrant_id.clone()).or_default();
+                    self.collect_user_followers(&entry.entrant_id, &mut audience)
+                        .await?;
+                }
+            }
+            match page.next_cursor {
+                Some(c) => cursor = Some(c),
+                None => break,
+            }
+        }
         Ok(audience)
     }
 

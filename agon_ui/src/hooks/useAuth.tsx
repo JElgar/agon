@@ -3,6 +3,7 @@ import { detachPush } from '@/lib/pushRegistration'
 import { setHasProfileCache } from '@/lib/profileGateCache'
 import { createContext, useContext, useEffect, useState } from 'react'
 import { auth, type AuthSession, type AuthUser } from '@/lib/auth'
+import { TransientApiError } from '@/lib/api-client'
 import { resetPosthogUser } from '@/lib/posthog'
 
 interface AuthContextType {
@@ -84,7 +85,23 @@ function clearLocalState(account: string) {
 // An old mutation may finish after sign-out. It only holds the previous
 // client, so it cannot repopulate the next account's cache.
 function AccountQueries({ children }: { children: React.ReactNode }) {
-  const [client] = useState(() => new QueryClient())
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            // Retry with backoff when there was no usable answer (no network,
+            // timeout, gateway error). A normal API error is final.
+            retry: (failures, error) =>
+              failures < 4 &&
+              (error instanceof TypeError ||
+                error instanceof TransientApiError ||
+                (error instanceof DOMException && error.name === 'TimeoutError')),
+            retryDelay: (failures) => 1000 * 2 ** failures,
+          },
+        },
+      }),
+  )
   useEffect(() => () => client.clear(), [client])
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>
 }

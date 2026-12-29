@@ -1,6 +1,15 @@
 use crate::support::assertions::eventually;
 use openapi::apis::configuration::Configuration;
 use openapi::apis::default_api::*;
+use openapi::models::FeedItem;
+
+/// The id of the match or tournament a feed item stands for.
+pub(crate) fn feed_item_id(item: &FeedItem) -> &str {
+    match item {
+        FeedItem::Match(m) => &m.id,
+        FeedItem::Tournament(t) => &t.id,
+    }
+}
 
 /// Whether `match_id` is currently anywhere in the viewer's paged feed.
 pub(crate) async fn feed_contains(config: &Configuration, match_id: &str) -> bool {
@@ -9,7 +18,7 @@ pub(crate) async fn feed_contains(config: &Configuration, match_id: &str) -> boo
         let page = feed_get(config, cursor.as_deref(), Some(50), None, None, None, None)
             .await
             .expect("list feed");
-        if page.items.iter().any(|item| item.id == match_id) {
+        if page.items.iter().any(|item| feed_item_id(item) == match_id) {
             return true;
         }
         match page.next_cursor {

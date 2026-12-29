@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { format as formatDate } from 'date-fns'
 import { ChevronLeft, Clock } from 'lucide-react'
@@ -27,12 +27,15 @@ import { FormatPresets } from '@/components/agon/logmatch/FormatPresets'
 import { RacketPlayers, type RacketFormat } from '@/components/agon/logmatch/RacketPlayers'
 import { TeamSideCard, type SideKind } from '@/components/agon/logmatch/TeamSideCard'
 import { SetsScoreEditor } from '@/components/agon/logmatch/SetsScoreEditor'
+import { racketFormatSummary } from '@/lib/racket'
 import { formatDefaultHint, playedSets, type SetRow } from '@/lib/logMatch'
 import { cn } from '@/lib/utils'
 import { ROSTER_IDENTITY_MAX_PLAYERS, rosterIdentityName } from '@/lib/members'
 import { MAX_START_HOURS_IN_PAST, isTooFarInPast, shortDate, toDateTimeLocal } from '@/lib/datetime'
 import { countOccurrencesThrough, occurrenceDate } from '@/lib/seriesOccurrences'
 import { addPendingMatch } from '@/hooks/usePendingMatches'
+import { OppositionShortcuts } from '@/components/agon/logmatch/OppositionShortcuts'
+import { useTeamSummary } from '@/lib/teamSummary'
 import { currentUserQuery } from '@/hooks/useCurrentUser'
 
 type CreateMatchInput = components['schemas']['CreateMatchInput']
@@ -135,7 +138,7 @@ function formatSummary(format: MatchFormat | null): string | undefined {
   if (!format) return undefined
   if (format.sport === 'Football') return `${format.num_halves} × ${format.half_length_minutes} min`
   if (format.sport === 'Cricket') return cricketFormatLabel(format)
-  if (format.sport === 'Tennis') return `Best of ${format.sets_to_win * 2 - 1} sets`
+  if (format.sport !== 'Netball') return racketFormatSummary(format)
   return `${format.num_quarters} × ${format.quarter_length_minutes} min`
 }
 
@@ -153,6 +156,25 @@ export function LogMatchPage() {
   const queryClient = useQueryClient()
 
   const [step, setStep] = useState(0)
+
+  // `?team=<id>`: a new match for one team (from its page's "+ New match").
+  // Its side is seeded with the team, the sport with the team's most-played
+  // one, and the opposition offers its recent opponents and in-house.
+  const [searchParams] = useSearchParams()
+  const forTeamId = searchParams.get('team') ?? undefined
+  const forTeamQuery = useQuery({
+    queryKey: ['team', forTeamId],
+    enabled: !!forTeamId,
+    queryFn: async (): Promise<components['schemas']['Team']> => {
+      const { data, error } = await fetchClient.GET('/teams/{team_id}', {
+        params: { path: { team_id: forTeamId! } },
+      })
+      if (error || !data) throw new Error('Failed to load team')
+      return data
+    },
+  })
+  const forTeam = forTeamQuery.data
+  const forTeamSummary = useTeamSummary(forTeamId).data
 
   const [sport, setSport] = useState<MatchType | null>(null)
   const [format, setFormat] = useState<MatchFormat | null>(null)
@@ -271,10 +293,36 @@ export function LogMatchPage() {
     setSport(next)
     setFormat(null)
     if (isSetsSport(next)) {
-      setSideA((p) => p.slice(0, racketCap))
-      setSideB((p) => p.slice(0, racketCap))
+      // Padel is a doubles game; the other racket sports start as singles.
+      const nextFormat: RacketFormat = next === 'padel' ? 'doubles' : 'singles'
+      setRacketFormat(nextFormat)
+      const cap = nextFormat === 'singles' ? 1 : 2
+      setSideA((p) => p.slice(0, cap))
+      setSideB((p) => p.slice(0, cap))
     }
   }
+
+  const [seededTeam, setSeededTeam] = useState(false)
+  useEffect(() => {
+    if (seededTeam || !forTeam) return
+    setSideAKind('team')
+    setSideATeam({
+      id: forTeam.id,
+      name: forTeam.name,
+      logo: forTeam.logo,
+      follower_count: forTeam.follower_count,
+      is_followed_by_me: forTeam.is_followed_by_me,
+    })
+    setSideBKind('team')
+    setSeededTeam(true)
+  }, [forTeam, seededTeam])
+  const [seededSport, setSeededSport] = useState(false)
+  useEffect(() => {
+    if (seededSport || sport || !forTeamSummary) return
+    setSport(forTeamSummary.sport)
+    if (forTeamSummary.sport === 'padel') setRacketFormat('doubles')
+    setSeededSport(true)
+  }, [forTeamSummary, seededSport, sport])
 
   const changeRacketFormat = (next: RacketFormat) => {
     setRacketFormat(next)
@@ -657,7 +705,8 @@ export function LogMatchPage() {
   const startsDate = new Date(startsAt)
   const whenLabel = Number.isNaN(startsDate.getTime()) ? '' : formatDate(startsDate, 'EEE d MMM · HH:mm')
 
-  const goBack = () => (step === 0 ? navigate('/feed') : setStep(step - 1))
+  const goBack = () =>
+    step === 0 ? navigate(forTeamId ? `/teams/${forTeamId}` : '/feed') : setStep(step - 1)
   const submitLabel = repeatEnabled
     ? 'Create series'
     : mode === 'completed'
@@ -700,8 +749,25 @@ export function LogMatchPage() {
         >
           <ChevronLeft className="size-[22px]" />
         </button>
-        <h1 className="font-display text-[22px] font-extrabold">Log a match</h1>
+        <h1 className="font-display text-[22px] font-extrabold">
+          {forTeamId ? 'New match' : 'Log a match'}
+        </h1>
       </header>
+
+      {forTeam && (
+        <div className="flex items-center gap-2.5 rounded-2xl border border-banner-tint-border bg-banner-tint px-3.5 py-2.5">
+          <Avatar
+            name={forTeam.name}
+            imageUrl={forTeam.logo?.image_url}
+            size="lg"
+            className="size-8 rounded-[10px] text-xs"
+            imagePx={32}
+          />
+          <span className="min-w-0 truncate text-sm">
+            <b>For {forTeam.name}</b>
+          </span>
+        </div>
+      )}
 
       <Stepper labels={['Sport & time', 'Players', lastStepLabel]} current={step} />
 
@@ -884,6 +950,17 @@ export function LogMatchPage() {
                 seriesMode={repeatEnabled}
                 ranked={ranked}
               />
+              {forTeam && sideATeam?.id === forTeam.id && (
+                <OppositionShortcuts
+                  team={sideATeam}
+                  recent={forTeamSummary?.recent_results ?? []}
+                  current={sideBKind === 'team' ? sideBTeam : null}
+                  onPick={(t) => {
+                    setSideBKind('team')
+                    setSideBTeam(t)
+                  }}
+                />
+              )}
               <TeamSideCard
                 title="Opposition"
                 idPrefix="side-b"

@@ -47,13 +47,70 @@ function roundTitle(tile: FeedTournament): string | null {
   return tile.tournament.format === 'rotating' ? `Round ${round + 1}` : `Matchday ${round + 1}`
 }
 
-/** The winner of a finished knockout's final, if it has one. */
+/** Who won a finished tournament: the final's winner in a knockout, or a
+ *  league's clear leader. A rotating tournament names nobody. */
 function champion(tile: FeedTournament): string | null {
-  if (tile.tournament.format !== 'knockout' || tile.tournament.status !== 'completed') return null
+  if (tile.tournament.status !== 'completed') return null
+  if (tile.tournament.format === 'league') {
+    const [first, second] = tile.standings
+    if (!first) return null
+    const level = second && second.points === first.points && second.won === first.won
+    return level ? null : first.name
+  }
+  if (tile.tournament.format !== 'knockout') return null
   const final = tile.matches[tile.matches.length - 1]
   const winner = final?.confirmed_score?.winner_side_id
   if (!final || !winner) return null
   return sideDisplayName(final.sides.find((s) => s.id === winner)) ?? null
+}
+
+/** The most results a finished knockout lists on its tile. */
+const RESULTS_LIMIT = 7
+
+/** A finished knockout's results by round, the final first. */
+function resultsByRound(tile: FeedTournament) {
+  const newestFirst = [...tile.matches].reverse().slice(0, RESULTS_LIMIT)
+  const rounds = [...new Set(newestFirst.map((m) => m.round))]
+  return rounds.map((round) => {
+    const matches = newestFirst.filter((m) => m.round === round).reverse()
+    const label = roundLabel(round, tile.round_count)
+    return { round, matches, label: matches.length > 1 && label.endsWith('final') ? `${label}s` : label }
+  })
+}
+
+function StandingsBox({ tile }: { tile: FeedTournament }) {
+  if (tile.standings.length === 0) return null
+  const league = tile.tournament.format === 'league'
+  const columns = league ? (['P', 'W', 'D', 'L', 'Pts'] as const) : (['P', 'W', 'L'] as const)
+  const value = { P: 'played', W: 'won', D: 'drawn', L: 'lost', Pts: 'points' } as const
+  const more = tile.standings_count - tile.standings.length
+  return (
+    <div className="flex flex-col gap-0.5 rounded-2xl bg-background px-3.5 py-2">
+      <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+        <span className="min-w-0 flex-1">Final table</span>
+        {columns.map((c) => (
+          <span key={c} className="w-6 text-center">
+            {c}
+          </span>
+        ))}
+      </div>
+      {tile.standings.map((row, i) => (
+        <div key={row.entrant_id} className="flex items-center gap-2 py-1.5 text-sm">
+          <span className="w-4 shrink-0 text-xs font-bold text-muted-foreground">{i + 1}</span>
+          <span className="min-w-0 flex-1 truncate font-bold">{row.name}</span>
+          {columns.map((c) => (
+            <span
+              key={c}
+              className={cn('w-6 text-center', c === 'Pts' ? 'font-extrabold' : 'text-muted-foreground')}
+            >
+              {row[value[c]]}
+            </span>
+          ))}
+        </div>
+      ))}
+      {more > 0 && <span className="pb-1 text-xs text-muted-foreground">+{more} more</span>}
+    </div>
+  )
 }
 
 /** Time until `iso`, as "47m" / "3h" / "2d". */
@@ -343,7 +400,20 @@ export function TournamentFeedCard({
                 </span>
               </div>
             )}
-            <FixtureBox rules={rules} label={title ?? 'Last round'} matches={tile.matches} />
+            {t.format === 'knockout' ? (
+              <>
+                {resultsByRound(tile).map((r) => (
+                  <FixtureBox key={r.round} rules={rules} label={r.label} matches={r.matches} />
+                ))}
+                {tile.matches.length > RESULTS_LIMIT && (
+                  <span className="-mt-2 text-xs text-muted-foreground">
+                    +{tile.matches.length - RESULTS_LIMIT} earlier games
+                  </span>
+                )}
+              </>
+            ) : (
+              <StandingsBox tile={tile} />
+            )}
           </>
         )}
 

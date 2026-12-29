@@ -1,4 +1,5 @@
 use crate::access::{AuthSchema, require_uid};
+use crate::api::tournaments::tournament_standings;
 use crate::assets::Assets;
 use crate::hydrate::hydrate_side_team;
 use crate::hydrate::{
@@ -10,7 +11,10 @@ use crate::mapping::{
     tournament_from_record, tournament_match_summary_from_record, user_profile_from_record,
 };
 use crate::media::sign_feed_match_headers;
-use crate::models::{FeedItem, FeedMatch, FeedPage, FeedTournament, MatchStatus, MatchType};
+use crate::models::{
+    FeedItem, FeedMatch, FeedPage, FeedStandingsRow, FeedTournament, MatchStatus, MatchType,
+    TournamentStandingsRow,
+};
 use crate::pagination::{feed_page_limit, within_range};
 use agon_services_core::dao;
 use poem::Result;
@@ -339,6 +343,13 @@ async fn build_tournament_tiles(
                 hydrate_side_team(side, &team_metas);
             }
         }
+        if tournament.status == "completed"
+            && tournament.format != dao::records::TournamentFormatRecord::Knockout
+        {
+            let rows = tournament_standings(dao, &tournament).await?;
+            tile.standings_count = rows.len() as u32;
+            tile.standings = feed_standings(dao, &tournament, rows).await?;
+        }
         tiles.insert(id, tile);
     }
     Ok(tiles)
@@ -350,8 +361,53 @@ const TILE_MATCH_LIMIT: u32 = 200;
 /// The most fixtures listed under "later" on a tile.
 const TILE_UPCOMING_LIMIT: usize = 3;
 
+/// The top of a table, with each row's team or player named.
+async fn feed_standings(
+    dao: &dao::Dao,
+    tournament: &dao::records::TournamentRecord,
+    mut rows: Vec<TournamentStandingsRow>,
+) -> Result<Vec<FeedStandingsRow>> {
+    rows.truncate(TILE_STANDINGS_LIMIT);
+    let ids: Vec<String> = rows.iter().map(|r| r.entrant_id.clone()).collect();
+    // A rotating tournament's rows are players; a league's are teams.
+    let names: std::collections::HashMap<String, String> =
+        if tournament.format == dao::records::TournamentFormatRecord::Rotating {
+            dao.batch_get_users(&ids)
+                .await
+                .map_err(dao_internal)?
+                .into_iter()
+                .map(|(id, u)| (id, user_profile_from_record(&u, false).name))
+                .collect()
+        } else {
+            batch_team_metas(dao, &ids)
+                .await?
+                .into_iter()
+                .map(|(id, t)| (id, t.name))
+                .collect()
+        };
+    Ok(rows
+        .into_iter()
+        .map(|r| FeedStandingsRow {
+            name: r
+                .display_name
+                .or_else(|| names.get(&r.entrant_id).cloned())
+                .unwrap_or_else(|| "Unknown".into()),
+            entrant_id: r.entrant_id,
+            played: r.played,
+            won: r.won,
+            drawn: r.drawn,
+            lost: r.lost,
+            points: r.points,
+        })
+        .collect())
+}
+
+/// The most table rows listed on a tile.
+const TILE_STANDINGS_LIMIT: usize = 4;
+
 /// Pick what a tournament's tile shows from its matches: the round being
-/// played, and for a knockout the round after it.
+/// played, and for a knockout the round after it. A completed knockout shows
+/// every match.
 fn tournament_tile(
     tournament: &dao::records::TournamentRecord,
     matches: &[dao::records::MatchRecord],
@@ -385,7 +441,13 @@ fn tournament_tile(
             .map(tournament_match_summary_from_record)
             .collect::<Vec<_>>()
     };
-    let current_matches = current.map(in_round).unwrap_or_default();
+    let current_matches = if tournament.status == "completed"
+        && tournament.format == TournamentFormatRecord::Knockout
+    {
+        rounds.iter().flat_map(|r| in_round(*r)).collect()
+    } else {
+        current.map(in_round).unwrap_or_default()
+    };
     let upcoming = match (tournament.format, current) {
         (TournamentFormatRecord::Knockout, Some(round)) => rounds
             .iter()
@@ -407,5 +469,7 @@ fn tournament_tile(
         round_count: rounds.len() as u32,
         total_matches: matches.len() as u32,
         completed_matches: matches.iter().filter(|m| m.status == "completed").count() as u32,
+        standings: Vec::new(),
+        standings_count: 0,
     }
 }

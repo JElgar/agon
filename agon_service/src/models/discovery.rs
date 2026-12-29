@@ -24,8 +24,8 @@ pub(crate) struct FeedTournament {
     pub(crate) id: String,
     pub(crate) tournament: Tournament,
     /// The round being played: the earliest with an unfinished match, else
-    /// the last one (so a finished knockout shows its final). Empty while the
-    /// tournament is still open.
+    /// the last one. A completed knockout lists every match, in round order.
+    /// Empty while the tournament is still open.
     pub(crate) matches: Vec<TournamentMatchSummary>,
     /// The round after `matches`, at most 3 fixtures, for a knockout.
     pub(crate) upcoming: Vec<TournamentMatchSummary>,
@@ -35,6 +35,25 @@ pub(crate) struct FeedTournament {
     pub(crate) round_count: u32,
     pub(crate) total_matches: u32,
     pub(crate) completed_matches: u32,
+    /// The top of the final table, best first. Only for a completed league
+    /// or rotating tournament.
+    pub(crate) standings: Vec<FeedStandingsRow>,
+    /// How many rows the whole table has.
+    pub(crate) standings_count: u32,
+}
+
+/// One row of the table on a completed tournament's tile.
+#[derive(Object)]
+pub(crate) struct FeedStandingsRow {
+    /// As `TournamentStandingsRow::entrant_id`.
+    pub(crate) entrant_id: String,
+    /// The team's or player's name.
+    pub(crate) name: String,
+    pub(crate) played: u32,
+    pub(crate) won: u32,
+    pub(crate) drawn: u32,
+    pub(crate) lost: u32,
+    pub(crate) points: u32,
 }
 
 /// A match as it appears in the feed — everything [`Match`] has except the

@@ -15,9 +15,8 @@ pub(crate) enum FeedItem {
 }
 
 /// A tournament as it appears in the feed: one tile standing in for the
-/// tournament's matches that start on its first day (and for every round of a
-/// rotating tournament). Matches on later days are separate `FeedMatch`
-/// items carrying a `tournament` strip. Built on read from the tournament and
+/// tournament's matches that start within 24 hours of its first round. Later
+/// matches are separate `FeedMatch` items carrying a `tournament` strip. Built on read from the tournament and
 /// its matches, so it is never stale.
 #[derive(Object)]
 pub(crate) struct FeedTournament {
@@ -25,8 +24,8 @@ pub(crate) struct FeedTournament {
     pub(crate) id: String,
     pub(crate) tournament: Tournament,
     /// The round being played: the earliest with an unfinished match, else
-    /// the last one (so a finished knockout shows its final). Empty while the
-    /// tournament is still open.
+    /// the last one. A completed knockout lists every match, in round order.
+    /// Empty while the tournament is still open.
     pub(crate) matches: Vec<TournamentMatchSummary>,
     /// The round after `matches`, at most 3 fixtures, for a knockout.
     pub(crate) upcoming: Vec<TournamentMatchSummary>,
@@ -36,6 +35,49 @@ pub(crate) struct FeedTournament {
     pub(crate) round_count: u32,
     pub(crate) total_matches: u32,
     pub(crate) completed_matches: u32,
+    /// The top three of the table, best first, then the viewer's row if it's
+    /// lower. Only for a league or rotating tournament that has started.
+    pub(crate) standings: Vec<FeedStandingsRow>,
+    /// How many rows share first place.
+    pub(crate) leaders_count: u32,
+    /// Only for a completed football tournament with scorers recorded.
+    pub(crate) top_scorer: Option<FeedTopScorer>,
+    /// Who has entered so far (team or player names). Only while open.
+    pub(crate) entrant_names: Vec<String>,
+    /// The viewer's team, if it has entered. Only while open.
+    pub(crate) viewer_team_name: Option<String>,
+    /// The sides of `matches` and `upcoming` the viewer plays on.
+    pub(crate) viewer_side_ids: Vec<String>,
+    /// First names of those on the viewer's squad. Only for a teamless
+    /// tournament.
+    pub(crate) viewer_squad_mates: Vec<String>,
+}
+
+/// The most goals scored by one player in a tournament.
+#[derive(Object)]
+pub(crate) struct FeedTopScorer {
+    pub(crate) name: String,
+    pub(crate) goals: u32,
+}
+
+/// One row of the table on a completed tournament's tile.
+#[derive(Object)]
+pub(crate) struct FeedStandingsRow {
+    /// As `TournamentStandingsRow::entrant_id`.
+    pub(crate) entrant_id: String,
+    /// The team's or player's name.
+    pub(crate) name: String,
+    /// Place in the table; rows level on points and wins share one.
+    pub(crate) rank: u32,
+    /// The viewer's own row: themselves, or the team they played for.
+    pub(crate) is_viewer: bool,
+    /// Only for a league in a sport with a goal tally.
+    pub(crate) goal_difference: Option<i32>,
+    pub(crate) played: u32,
+    pub(crate) won: u32,
+    pub(crate) drawn: u32,
+    pub(crate) lost: u32,
+    pub(crate) points: u32,
 }
 
 /// A match as it appears in the feed — everything [`Match`] has except the

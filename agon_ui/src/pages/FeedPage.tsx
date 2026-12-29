@@ -28,7 +28,7 @@ type Match = components['schemas']['Match']
 type FeedCardItem = FeedMatch | Match
 
 /** One tile in the feed list: a match, or a tournament standing in for its
- *  matches on its first day. `starts_at` is its place in the day grouping. */
+ *  opening matches. `starts_at` is its place in the day grouping. */
 type FeedEntry =
   | { kind: 'match'; item: FeedCardItem; starts_at: string }
   | { kind: 'tournament'; item: FeedTournament; starts_at: string }

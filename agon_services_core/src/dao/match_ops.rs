@@ -312,6 +312,7 @@ impl Dao {
             if let (Some(uid), true) = (&player.user_id, joined) {
                 let feed_item = self.feed_item(
                     uid,
+                    super::feed::REF_MATCH,
                     &match_.id,
                     &match_.starts_at,
                     &match_.created_at,
@@ -944,6 +945,7 @@ impl Dao {
         if let Some(uid) = &player.user_id {
             let feed_item = self.feed_item(
                 uid,
+                super::feed::REF_MATCH,
                 match_id,
                 starts_at,
                 now,

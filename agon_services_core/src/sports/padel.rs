@@ -1,9 +1,9 @@
-//! Padel: its `SportRecord` impl. Scored as tennis is, so its stored types are
-//! tennis's (see [`super::tennis`]).
+//! Padel: its marker type. Scored as every racket sport is, so the rest is
+//! shared (see [`super::racket`]).
 
-use super::tennis::tennis_sport_record;
+use super::racket::racket_sport_record;
 
 /// Padel: the marker type its sport traits are implemented for.
 pub struct Padel;
 
-tennis_sport_record!(Padel, "Padel");
+racket_sport_record!(Padel, "Padel");

@@ -1,5 +1,5 @@
 import type { components } from '@/types/api'
-import { finishedGames, rallyScoreFrom } from '@/lib/rallyScore'
+import { finishedGames, isSingleGame, racketFormat, racketScoreFrom, racketSport, scoredInSets } from '@/lib/racket'
 
 type Match = components['schemas']['Match']
 type Score = components['schemas']['Score']
@@ -63,12 +63,31 @@ export function headlineBySide(score: Score): Record<string, number> {
   if (score.type === 'Football') return { ...score.score }
   if (score.type === 'Netball') return { ...score.score }
   if (score.type === 'Cricket') return {}
-  if (score.type === 'Tennis' || score.type === 'Padel') return { ...score.sets_won }
   if (score.type === 'Sets') return setsWonBySide(score.entries)
+  if (scoredInSets(score)) return { ...score.sets_won }
   const finished = finishedGames(score)
   return setsWonBySide(
     Object.fromEntries(Object.entries(score.games).map(([sideId, games]) => [sideId, games.slice(0, finished)])),
   )
+}
+
+/** The figure a side shows for a match: `headlineBySide`, except that a racket
+ *  match of one game shows that game's points. */
+export function matchHeadline(match: Pick<Match, 'match_type' | 'format'>, score: Score): Record<string, number> {
+  const points = singleGamePoints(match, score)
+  return points ?? headlineBySide(score)
+}
+
+/** Each side's points in a racket match of one game; `null` otherwise. */
+export function singleGamePoints(
+  match: Pick<Match, 'match_type' | 'format'>,
+  score: Score,
+): Record<string, number> | null {
+  const sport = racketSport(match.match_type)
+  if (!sport || !isSingleGame(racketFormat(sport, match.format))) return null
+  const games = setsBySide(score)
+  if (!games) return null
+  return Object.fromEntries(Object.entries(games).map(([sideId, points]) => [sideId, points[0] ?? 0]))
 }
 
 /** How many sets each side won: a side wins a set at index i if its games
@@ -98,24 +117,13 @@ function setsWonBySide(bySide: Record<string, number[]>): Record<string, number>
 }
 
 /** A racket sport's per-set numbers by side id, index-aligned across sides,
- *  whether the result was typed in or scored live: games per set for tennis
- *  and padel,
- *  points per game for badminton, squash and table tennis. `null` for any
- *  other score. */
+ *  whether the result was typed in or scored live: games per set in a match
+ *  with sets, else points per game. `null` for any other score. */
 export function setsBySide(score: Score | null | undefined): Record<string, number[]> | null {
-  switch (score?.type) {
-    case 'Sets':
-      return score.entries
-    case 'Tennis':
-    case 'Padel':
-      return score.sets
-    case 'Badminton':
-    case 'Squash':
-    case 'TableTennis':
-      return startedGames(score.games)
-    default:
-      return null
-  }
+  if (score?.type === 'Sets') return score.entries
+  const racket = racketScoreFrom(score)
+  if (!racket) return null
+  return scoredInSets(racket) ? racket.sets : startedGames(racket.games)
 }
 
 /** `games` without a last one that hasn't had a point yet. */
@@ -128,9 +136,11 @@ function startedGames(games: Record<string, number[]>): Record<string, number[]>
 /** How many of a racket score's sets are decided, so not counting one that is
  *  still being played or was left unfinished. */
 export function decidedSets(score: Score | null | undefined): number {
-  const rally = rallyScoreFrom(score)
-  if (rally) return finishedGames(rally)
-  if (score?.type === 'Tennis' || score?.type === 'Padel') return Object.values(score.sets_won).reduce((sum, n) => sum + n, 0)
+  const racket = racketScoreFrom(score)
+  if (racket) {
+    if (!scoredInSets(racket)) return finishedGames(racket)
+    return Object.values(racket.sets_won).reduce((sum, n) => sum + n, 0)
+  }
   return Math.max(0, ...Object.values(setsBySide(score) ?? {}).map((sets) => sets.length))
 }
 

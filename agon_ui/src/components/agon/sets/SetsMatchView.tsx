@@ -1,3 +1,4 @@
+import { racketScoreFrom, scoredInSets } from '@/lib/racket'
 import { headlineBySide, setsBySide } from '@/lib/score'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
@@ -13,10 +14,13 @@ function sideLabel(match: Match, idx: number): string {
   return sideDisplayName(match.sides[idx]) ?? (idx === 0 ? 'Side A' : 'Side B')
 }
 
-/** "Set by set": games per set for each side, the set winner in bold. */
+/** "Set by set" or "Game by game": each side's games per set or points per
+ *  game, the winner of each in bold. */
 export function SetsCard({ match, score }: { match: Match; score: Score }) {
   const sets = setsBySide(score)
   if (!sets) return null
+  const racket = racketScoreFrom(score)
+  const unit = racket && !scoredInSets(racket) ? 'Game' : 'Set'
   const [a, b] = match.sides
   const sa = sets[a?.id ?? ''] ?? []
   const sb = sets[b?.id ?? ''] ?? []
@@ -53,16 +57,16 @@ export function SetsCard({ match, score }: { match: Match; score: Score }) {
 
   return (
     <section className={cn(cardClass, 'flex flex-col pb-2')}>
-      <span className="pb-2.5 text-[15px] font-bold">Set by set</span>
+      <span className="pb-2.5 text-[15px] font-bold">{`${unit} by ${unit.toLowerCase()}`}</span>
       <div className="overflow-x-auto">
         <div style={grid} className="grid items-center gap-x-1 pb-2 text-[11px] font-bold tracking-[0.4px] text-muted-foreground">
           <span />
           {Array.from({ length: count }, (_, i) => (
             <span key={i} className="text-center">
-              S{i + 1}
+              {`${unit[0]}${i + 1}`}
             </span>
           ))}
-          <span className="text-right">Sets</span>
+          <span className="text-right">{unit}s</span>
         </div>
         {row(0, sa, sb, setsA, setsB)}
         {row(1, sb, sa, setsB, setsA)}

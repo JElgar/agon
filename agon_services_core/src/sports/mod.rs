@@ -14,8 +14,9 @@
 //!    registry, so an index created before the sport existed rejects its
 //!    documents. The deploy then needs a backfill (see `docs/opensearch.md`).
 //!
-//! A sport scored by the rally can call `rally_sport_record!`
-//! ([`rally`]) and `agon_service`'s `rally_sport!` for steps 1 and 2.
+//! A racket sport says how it is usually scored in `agon_core` and calls
+//! `racket_sport_record!` ([`racket`]) and `agon_service`'s `racket_sport!`
+//! for steps 1 and 2.
 //!
 //! Every sport-shaped enum, struct field and dispatcher in both crates
 //! (`ScoreRecord`, `MatchFormatRecord`, `LiveEventPayloadRecord`,
@@ -36,7 +37,7 @@ pub mod cricket;
 pub mod football;
 pub mod netball;
 pub mod padel;
-pub mod rally;
+pub mod racket;
 pub mod squash;
 pub mod table_tennis;
 pub mod tennis;

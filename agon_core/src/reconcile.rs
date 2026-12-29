@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn a_run_of_points_pairs_in_step() {
-        for sport in ["badminton", "squash", "table_tennis"] {
+        for sport in ["tennis", "padel", "badminton", "squash", "table_tennis"] {
             let ours = [(0, POINT_A), (12, POINT_A), (24, POINT_B), (36, POINT_A)];
             let theirs = [(2, POINT_A), (13, POINT_A), (27, POINT_B)];
             assert_eq!(

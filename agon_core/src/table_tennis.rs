@@ -1,102 +1,24 @@
-//! Table tennis: the format and event types and the sport's rules. Points fold
-//! into a [`RallyScore`] with the scoring shared by every rally-scored sport
-//! (see [`crate::rally`]).
+//! Table tennis: how it is usually scored (see [`crate::racket`]).
 
-use chrono::{DateTime, TimeDelta, Utc};
-use serde::{Deserialize, Serialize};
+use crate::racket::{RacketFormat, RacketPointEvent, RacketScore, RacketSport};
 
-use crate::rally::{self, RallyPointEvent, RallyRules, RallyScore, RallySport};
-use crate::sport::{Overlap, Sport, point_overlap};
-
-/// How a match is scored. By default, best of 5 games to 11 points, two clear.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
-#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
-pub struct TableTennisFormat {
-    /// Games a side must win to take the match: 3 for best of five. Leave
-    /// out to play until the scorer ends the match, won by whoever has more
-    /// games.
-    #[cfg_attr(feature = "wasm", tsify(optional))]
-    pub games_to_win: Option<u32>,
-    /// Points a side needs to win a game, two clear. Normally 11.
-    pub points_per_game: u32,
-}
-
-impl Default for TableTennisFormat {
-    fn default() -> Self {
-        Self {
-            games_to_win: Some(3),
-            points_per_game: 11,
-        }
-    }
-}
-
-/// Table tennis live-scoring events, discriminated by `kind`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(poem_openapi::Union))]
-#[cfg_attr(feature = "openapi", oai(one_of, discriminator_name = "kind"))]
-#[cfg_attr(feature = "wasm", derive(tsify_next::Tsify))]
-#[cfg_attr(feature = "wasm", tsify(into_wasm_abi, from_wasm_abi))]
-#[serde(tag = "kind")]
-pub enum TableTennisLiveEvent {
-    Point(RallyPointEvent),
-}
-
-/// Table tennis's [`Sport`] implementation.
+/// TableTennis's [`Sport`](crate::sport::Sport) implementation.
 pub struct TableTennis;
 
-impl Sport for TableTennis {
-    type Score = RallyScore;
-    type Format = TableTennisFormat;
-    type LiveEvent = TableTennisLiveEvent;
-
-    fn new_score(side_ids: &[String]) -> RallyScore {
-        RallyScore::new(side_ids)
+impl RacketSport for TableTennis {
+    /// Best of five games to 11, two clear.
+    fn default_format() -> RacketFormat {
+        RacketFormat::games(11, Some(3))
     }
-
-    fn apply_event(
-        score: &mut RallyScore,
-        _occurred_at: DateTime<Utc>,
-        event: &TableTennisLiveEvent,
-        format: Option<&TableTennisFormat>,
-    ) {
-        let format = format.cloned().unwrap_or_default();
-        let TableTennisLiveEvent::Point(point) = event;
-        rally::apply_point::<Self>(score, point, &format);
-    }
-
-    fn overlap(
-        a: &TableTennisLiveEvent,
-        b: &TableTennisLiveEvent,
-        apart: TimeDelta,
-    ) -> Option<Overlap> {
-        let (TableTennisLiveEvent::Point(a), TableTennisLiveEvent::Point(b)) = (a, b);
-        point_overlap(&a.side_id, &b.side_id, apart)
-    }
-
-    fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {
-        rally::winner(score, side_ids)
-    }
-}
-
-impl RallySport for TableTennis {
-    fn rules(format: &TableTennisFormat) -> RallyRules {
-        RallyRules {
-            games_to_win: format.games_to_win,
-            points_per_game: format.points_per_game,
-            point_cap: None,
-        }
-    }
-
     /// The serve changes sides every two points, then every point once both
     /// sides are one short of the target. Whoever served second in one game
     /// serves first in the next.
     fn serve_changes(
-        score: &RallyScore,
-        point: &RallyPointEvent,
-        format: &TableTennisFormat,
-    ) -> bool {
+        score: &RacketScore,
+        point: &RacketPointEvent,
+        _server_side_id: &str,
+        format: &RacketFormat,
+    ) -> Option<bool> {
         // A game at nil-nil has just been opened by winning the one before.
         let current = score.games_finished();
         let game_over = score.games.values().all(|points| points[current] == 0);
@@ -118,12 +40,12 @@ impl RallySport for TableTennis {
         } else {
             changes_by(winner, loser, format)
         };
-        before % 2 != after % 2
+        Some(before % 2 != after % 2)
     }
 }
 
 /// How many times the serve has changed sides in a game at `a` points to `b`.
-fn changes_by(a: u32, b: u32, format: &TableTennisFormat) -> u32 {
+fn changes_by(a: u32, b: u32, format: &RacketFormat) -> u32 {
     let deuce = format.points_per_game.saturating_sub(1);
     if a >= deuce && b >= deuce {
         a + b - deuce
@@ -137,20 +59,24 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
+    use crate::racket::RacketLiveEvent;
+    use crate::sport::Sport;
+    use chrono::Utc;
 
     /// Folds a character per point won, with `first` serving the first and
     /// every other point served by the score's own `server_side_id`. The second
     /// value is who serves each point, then the one after: `-` is nobody.
-    fn play(points: &str, first: &str, format: &TableTennisFormat) -> (RallyScore, String) {
+    fn play(points: &str, first: &str, format: &RacketFormat) -> (RacketScore, String) {
         let at = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
         let mut score = TableTennis::new_score(&["a".into(), "b".into()]);
         let mut server = first.to_string();
         let mut servers = server.clone();
         for side in points.chars() {
-            let point = TableTennisLiveEvent::Point(RallyPointEvent {
+            let point = RacketLiveEvent::Point(RacketPointEvent {
                 side_id: side.into(),
-                server_side_id: server.clone(),
+                server_side_id: Some(server.clone()),
                 player_id: None,
+                point_kind: None,
             });
             TableTennis::apply_event(&mut score, at, &point, Some(format));
             match &score.server_side_id {
@@ -163,7 +89,7 @@ mod tests {
     }
 
     fn servers(points: &str) -> String {
-        play(points, "a", &TableTennisFormat::default()).1
+        play(points, "a", &RacketFormat::games(11, Some(3))).1
     }
 
     #[test]
@@ -181,10 +107,7 @@ mod tests {
 
     #[test]
     fn a_shorter_game_reaches_every_point_serving_sooner() {
-        let format = TableTennisFormat {
-            points_per_game: 5,
-            ..Default::default()
-        };
+        let format = RacketFormat::games(5, Some(3));
         let (_, served) = play("abababbab", "a", &format);
         // 3-4, 4-4, 4-5 and 5-5.
         assert_eq!(&served[7..], "bab");
@@ -199,23 +122,27 @@ mod tests {
         // The same after a game that went past ten all.
         let long = format!("{}aa", "ab".repeat(10));
         assert_eq!(&servers(&long)[22..], "b");
-        assert_eq!(&play(&long, "b", &Default::default()).1[22..], "a");
+        assert_eq!(
+            &play(&long, "b", &TableTennis::default_format()).1[22..],
+            "a"
+        );
     }
 
     #[test]
     fn a_game_opened_by_the_other_side_carries_on_from_there() {
-        let mut score = play(&"a".repeat(11), "a", &Default::default()).0;
+        let mut score = play(&"a".repeat(11), "a", &TableTennis::default_format()).0;
         assert_eq!(score.server_side_id.as_deref(), Some("b"));
         let mut server = "a".to_string();
         let mut served = String::new();
         for _ in 0..4 {
             served += &server;
-            let point = RallyPointEvent {
+            let point = RacketPointEvent {
                 side_id: "a".into(),
-                server_side_id: server,
+                server_side_id: Some(server),
                 player_id: None,
+                point_kind: None,
             };
-            rally::apply_point::<TableTennis>(&mut score, &point, &Default::default());
+            TableTennis::apply_event(&mut score, Utc::now(), &RacketLiveEvent::Point(point), None);
             server = score.server_side_id.clone().unwrap();
         }
         assert_eq!(served, "aabb");

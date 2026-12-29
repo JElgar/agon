@@ -1,16 +1,14 @@
-//! Table Tennis: its API types and `Sport` impl. Scored by the rally, so all but
-//! the types is shared (see [`super::rally`]).
+//! Table Tennis: its API type names. Scored as every racket sport is, so the rest
+//! is shared (see [`super::racket`]).
 
-use agon_core::table_tennis::{TableTennisFormat, TableTennisLiveEvent};
-use agon_services_core::sports::table_tennis::{TableTennis, TableTennisFormatRecord};
+use agon_services_core::sports::table_tennis::TableTennis;
 
-use super::rally::rally_sport;
+use super::racket::racket_sport;
 
-rally_sport!(
+racket_sport!(
     TableTennis,
-    core: table_tennis,
+    core: agon_core::table_tennis::TableTennis,
     score: TableTennisScore,
     format: TableTennisFormat,
-    event: TableTennisLiveEvent,
-    record: TableTennisFormatRecord { games_to_win, points_per_game }
+    event: TableTennisLiveEvent
 );

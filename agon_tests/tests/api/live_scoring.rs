@@ -215,8 +215,7 @@ async fn manual_score_conflicting_with_live_football_detail_is_rejected_even_mid
     assert!(matches!(overridden.status, models::MatchStatus::Completed));
 }
 
-/// Padel is scored as tennis is, with a golden point at deuce unless the
-/// match's format says otherwise.
+/// Padel is usually scored in tennis games, with a golden point at deuce.
 #[tokio::test]
 async fn a_padel_game_is_decided_by_a_golden_point() {
     let (owner_config, _owner) = new_user().await;
@@ -247,6 +246,45 @@ async fn a_padel_game_is_decided_by_a_golden_point() {
         models::Score::Padel(s) => {
             assert_eq!(s.sets.get(&side_a), Some(&vec![1]));
             assert!(s.game_points.is_empty());
+        }
+        other => panic!("expected a padel score, got {other:?}"),
+    }
+}
+
+/// Any racket sport can be scored another way, such as one game to 7 points.
+#[tokio::test]
+async fn a_padel_match_can_be_a_single_game_to_seven() {
+    let (owner_config, _owner) = new_user().await;
+    let (_invitee_config, invitee) = new_user().await;
+
+    let mut input = netball_match_input(&invitee.profile.id);
+    input.match_type = models::MatchType::Padel;
+    let mut format = models::PadelFormat::new(7);
+    format.games_to_win = Some(1);
+    input.format = Some(Box::new(models::MatchFormat::Padel(Box::new(
+        models::MatchFormatPadelFormat {
+            points_per_game: format.points_per_game,
+            games_to_win: format.games_to_win,
+            ..Default::default()
+        },
+    ))));
+    let created = matches_post(&owner_config, input)
+        .await
+        .expect("create match");
+    let side_a = created.sides[0].id.clone();
+
+    let points = (0..7)
+        .map(|_| serde_json::json!({ "sport": "Padel", "kind": "Point", "side_id": side_a }))
+        .collect();
+    append_live_events_raw(&owner_config, &created.id, 0, points).await;
+
+    let score = matches_match_id_score_get(&owner_config, &created.id)
+        .await
+        .expect("get score");
+    match score {
+        models::Score::Padel(s) => {
+            assert_eq!(s.games.get(&side_a), Some(&vec![7]));
+            assert_eq!(s.winner_side_id.as_ref(), Some(&side_a));
         }
         other => panic!("expected a padel score, got {other:?}"),
     }

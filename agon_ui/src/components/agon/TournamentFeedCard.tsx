@@ -1,5 +1,8 @@
-import { ChevronRight, MapPin, Trophy } from 'lucide-react'
+import { useState } from 'react'
+import { Check, ChevronRight, MapPin, Share2, Trophy } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
 import type { components } from '@/types/api'
+import { Avatar } from '@/components/agon/Avatar'
 import { cn } from '@/lib/utils'
 import { sideDisplayName } from '@/lib/members'
 import { matchHeadline, singleGamePoints } from '@/lib/score'
@@ -47,13 +50,178 @@ function roundTitle(tile: FeedTournament): string | null {
   return tile.tournament.format === 'rotating' ? `Round ${round + 1}` : `Matchday ${round + 1}`
 }
 
-/** The winner of a finished knockout's final, if it has one. */
-function champion(tile: FeedTournament): string | null {
-  if (tile.tournament.format !== 'knockout' || tile.tournament.status !== 'completed') return null
+type Headline = { label: string; name: string; note?: string }
+
+/** Who a finished tournament is about: the final's winner in a knockout, else
+ *  whoever leads the table, naming everyone level at the top. */
+function headline(tile: FeedTournament): Headline | null {
+  const t = tile.tournament
+  if (t.status !== 'completed') return null
+  const champions = t.entry_audience === 'players' && t.format === 'knockout' ? 'CHAMPION' : 'CHAMPIONS'
+  if (t.format === 'knockout') {
+    const final = tile.matches[tile.matches.length - 1]
+    const winner = final?.confirmed_score?.winner_side_id
+    const name = winner ? sideDisplayName(final.sides.find((s) => s.id === winner)) : null
+    return name ? { label: champions, name } : null
+  }
+  const [first, second] = tile.standings
+  if (!first) return null
+  const rotating = t.format === 'rotating'
+  if (tile.leaders_count > 1) {
+    const two = tile.leaders_count === 2 && second
+    return {
+      label: rotating ? 'TIED ON WINS' : 'TIED ON POINTS',
+      name: two ? `${first.name} and ${second.name}` : `${tile.leaders_count}-way tie`,
+      note: rotating ? `${first.won} wins each` : `${first.points} points each`,
+    }
+  }
+  return rotating
+    ? { label: 'MOST WINS', name: first.name, note: `${first.won} wins from ${first.played} rounds` }
+    : { label: champions, name: first.name, note: `${first.points} points from ${first.played} games` }
+}
+
+/** The champion's matches, the final first. Just the final without one. */
+function roadToTitle(tile: FeedTournament): TournamentMatchSummary[] {
   const final = tile.matches[tile.matches.length - 1]
-  const winner = final?.confirmed_score?.winner_side_id
-  if (!final || !winner) return null
-  return sideDisplayName(final.sides.find((s) => s.id === winner)) ?? null
+  if (!final) return []
+  const winner = final.sides.find((s) => s.id === final.confirmed_score?.winner_side_id)
+  if (!winner) return [final]
+  // Sides are new in every match, so the champion is followed by team or name.
+  const champion = winner.team_id ?? sideDisplayName(winner)
+  return tile.matches.filter((m) => m.sides.some((s) => (s.team_id ?? sideDisplayName(s)) === champion)).reverse()
+}
+
+/** "Final", "Semi", "QF", else the round's number. */
+function roundTag(round: number, totalRounds: number): string {
+  const label = roundLabel(round, totalRounds)
+  if (label === 'Semi-final') return 'Semi'
+  if (label === 'Quarter-final') return 'QF'
+  return label === 'Final' ? label : `R${round + 1}`
+}
+
+/** The top of a finished league or rotating tournament's table, with the
+ *  viewer's row below it if they're further down. */
+function StandingsBox({ tile }: { tile: FeedTournament }) {
+  if (tile.standings.length === 0) return null
+  type Row = FeedTournament['standings'][number]
+  const rotating = tile.tournament.format === 'rotating'
+  const goals = !rotating && tile.standings.some((r) => r.goal_difference != null)
+  const signed = (n: number) => (n > 0 ? `+${n}` : String(n).replace('-', '−'))
+  const columns: { title: string; value: (row: Row) => string | number }[] = rotating
+    ? [
+        { title: 'P', value: (r) => r.played },
+        { title: 'W', value: (r) => r.won },
+        { title: '%', value: (r) => (r.played ? Math.round((r.won / r.played) * 100) : 0) },
+      ]
+    : [
+        { title: 'P', value: (r) => r.played },
+        goals
+          ? { title: 'GD', value: (r) => signed(r.goal_difference ?? 0) }
+          : { title: 'W', value: (r) => r.won },
+        { title: 'PTS', value: (r) => r.points },
+      ]
+  return (
+    <div className="flex flex-col gap-0.5 rounded-2xl bg-background px-1 py-2">
+      <div className="flex gap-2 px-2.5 pb-0.5 text-[11px] font-bold tracking-wide text-muted-foreground">
+        <span className="min-w-0 flex-1">FINAL TABLE</span>
+        {columns.map((c) => (
+          <span key={c.title} className="w-8 text-right">
+            {c.title}
+          </span>
+        ))}
+      </div>
+      {tile.standings.map((row, i) => (
+        <div key={row.entrant_id} className="contents">
+          {row.is_viewer && i >= 3 && <span className="text-center text-xs text-muted-foreground">···</span>}
+          <div className={cn('flex items-center gap-2 rounded-[10px] px-2.5 py-2', row.is_viewer && 'bg-primary/10')}>
+            <span className="w-3.5 shrink-0 text-[13px] font-bold text-muted-foreground">{row.rank}</span>
+            <span className="min-w-0 flex-1 truncate text-[15px] font-bold">
+              {row.is_viewer && rotating ? 'You' : row.name}
+            </span>
+            {columns.map((c, col) => (
+              <span
+                key={c.title}
+                className={cn(
+                  'w-8 text-right',
+                  col === columns.length - 1 ? 'text-[15px] font-extrabold' : 'text-[13px] text-muted-foreground',
+                )}
+              >
+                {c.value(row)}
+              </span>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** "Zak top scorer · 5 goals · 7 games played". */
+function GamesLine({ tile }: { tile: FeedTournament }) {
+  const scorer = tile.top_scorer
+  const games = `${tile.completed_matches} ${tile.completed_matches === 1 ? 'game' : 'games'} played`
+  if (!scorer) return <span className="text-[13px] text-muted-foreground">{games}</span>
+  return (
+    <span className="flex items-center gap-2 text-[13px] text-muted-foreground">
+      <Avatar name={scorer.name} size="sm" />
+      <span className="min-w-0">
+        <b className="font-bold text-foreground">{scorer.name}</b> top scorer · {scorer.goals}{' '}
+        {scorer.goals === 1 ? 'goal' : 'goals'} · {games}
+      </span>
+    </span>
+  )
+}
+
+/** Links into the finished tournament, and share. */
+function CompleteFooter({ tile }: { tile: FeedTournament }) {
+  const navigate = useNavigate()
+  const [copied, setCopied] = useState(false)
+  const format = tile.tournament.format
+  const links = [
+    { tab: 'table', label: format === 'knockout' ? 'Bracket' : 'Table' },
+    format === 'rotating' ? { tab: 'rounds', label: 'Rounds' } : { tab: 'matches', label: 'Matches' },
+  ]
+  const share = async () => {
+    const url = `${window.location.origin}/tournaments/${tile.id}`
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: tile.tournament.name, url })
+        return
+      } catch {
+        // Dismissed or failed: copy the link instead.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    } catch {
+      window.prompt('Copy this tournament link:', url)
+    }
+  }
+  return (
+    <div className="mx-4 flex items-center gap-1 border-t py-1">
+      {links.map((l) => (
+        <button
+          key={l.tab}
+          type="button"
+          onClick={() => navigate(`/tournaments/${tile.id}?tab=${l.tab}`)}
+          className="flex h-11 items-center gap-0.5 px-2.5 text-sm font-semibold hover:text-primary"
+        >
+          {l.label} <ChevronRight className="size-4" aria-hidden />
+        </button>
+      ))}
+      <span className="flex-1" />
+      <button
+        type="button"
+        onClick={share}
+        className="flex size-11 items-center justify-center rounded-full hover:text-primary"
+        aria-label="Share tournament"
+      >
+        {copied ? <Check className="size-5 text-primary" /> : <Share2 className="size-5" />}
+      </button>
+    </div>
+  )
 }
 
 /** Time until `iso`, as "47m" / "3h" / "2d". */
@@ -122,7 +290,18 @@ function inProgress(rules: Rules, score: Score, a: string, b: string): string | 
 }
 
 /** One fixture as a compact line: status, home, score, away. */
-function FixtureLine({ match, rules }: { match: TournamentMatchSummary; rules: Rules }) {
+function FixtureLine({
+  match,
+  rules,
+  tag,
+  highlight,
+}: {
+  match: TournamentMatchSummary
+  rules: Rules
+  /** Shown in place of the status. */
+  tag?: string
+  highlight?: boolean
+}) {
   const [a, b] = match.sides
   const isLive = match.status === 'in_progress'
   // A game in progress keeps its score on the live record: `confirmed_score`
@@ -135,7 +314,9 @@ function FixtureLine({ match, rules }: { match: TournamentMatchSummary; rules: R
     minute: '2-digit',
     hour12: false,
   })
-  const status = isLive
+  const status = tag
+    ? tag
+    : isLive
     ? 'LIVE'
     : match.status === 'completed'
       ? 'FT'
@@ -145,7 +326,7 @@ function FixtureLine({ match, rules }: { match: TournamentMatchSummary; rules: R
   const name = (s: typeof a) => sideDisplayName(s) ?? 'TBC'
   const current = isLive && score && a && b ? inProgress(rules, score, a.id, b.id) : null
   return (
-    <div className="flex items-center gap-1.5 rounded-[10px] px-2.5 py-2 text-sm">
+    <div className={cn('flex items-center gap-1.5 rounded-[10px] px-2.5 py-2 text-sm', highlight && 'bg-primary/10')}>
       <span
         className={cn(
           'w-12 shrink-0 whitespace-nowrap text-xs font-bold',
@@ -204,9 +385,9 @@ function FixtureBox({
 
 /**
  * A tournament in the feed: one tile standing in for the tournament's matches
- * on its first day (and for every round of a rotating one), through its
- * states — taking entries, about to start, live, between games and complete.
- * Matches on later days are separate match cards with a tournament strip.
+ * within 24 hours of its first round, through its states — taking entries,
+ * about to start, live, between games and complete. Later matches are
+ * separate match cards with a tournament strip.
  */
 export function TournamentFeedCard({
   tile,
@@ -224,7 +405,7 @@ export function TournamentFeedCard({
   const liveCount = tile.matches.filter((m) => m.status === 'in_progress').length
   const title = roundTitle(tile)
   const played = tile.matches.filter((m) => m.status === 'completed').length
-  const crowned = champion(tile)
+  const crowned = headline(tile)
 
   const pill =
     state === 'open' ? (
@@ -255,7 +436,9 @@ export function TournamentFeedCard({
             <span className="truncate text-base font-bold">{t.name}</span>
             <span className="truncate text-[13px] text-muted-foreground">
               {tournamentFormatLabel(t.format)} · {sportLabel(t.match_type)}
-              {state !== 'open' && t.format !== 'rotating' ? ` · ${t.entry_count} teams` : ''}
+              {state !== 'open' && (t.format !== 'rotating' || state === 'complete')
+                ? ` · ${t.entry_count} ${t.entry_audience === 'players' ? 'players' : 'teams'}`
+                : ''}
             </span>
           </span>
           {pill}
@@ -337,13 +520,32 @@ export function TournamentFeedCard({
                 <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-warning text-warning-foreground">
                   <Trophy className="size-6" aria-hidden />
                 </span>
-                <span className="flex flex-col">
-                  <span className="text-xs font-bold tracking-wide text-muted-foreground">CHAMPIONS</span>
-                  <span className="font-display text-2xl font-extrabold">{crowned}</span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="text-xs font-bold tracking-wide text-muted-foreground">{crowned.label}</span>
+                  <span className="font-display text-2xl font-extrabold">{crowned.name}</span>
+                  {crowned.note && <span className="text-[13px] text-muted-foreground">{crowned.note}</span>}
                 </span>
               </div>
             )}
-            <FixtureBox rules={rules} label={title ?? 'Last round'} matches={tile.matches} />
+            {t.format === 'knockout' ? (
+              <div className="flex flex-col gap-0.5 rounded-2xl bg-background px-1 py-2">
+                <span className="px-2.5 pb-0.5 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+                  {crowned ? 'Road to the title' : 'Final'}
+                </span>
+                {roadToTitle(tile).map((m, i) => (
+                  <FixtureLine
+                    key={m.id}
+                    match={m}
+                    rules={rules}
+                    tag={roundTag(m.round, tile.round_count)}
+                    highlight={i === 0}
+                  />
+                ))}
+              </div>
+            ) : (
+              <StandingsBox tile={tile} />
+            )}
+            {t.format !== 'rotating' && <GamesLine tile={tile} />}
           </>
         )}
 
@@ -354,10 +556,13 @@ export function TournamentFeedCard({
           </div>
         )}
 
-        <span className="flex items-center gap-0.5 text-sm font-semibold text-primary">
-          View tournament <ChevronRight className="size-4" aria-hidden />
-        </span>
+        {state !== 'complete' && (
+          <span className="flex items-center gap-0.5 text-sm font-semibold text-primary">
+            View tournament <ChevronRight className="size-4" aria-hidden />
+          </span>
+        )}
       </button>
+      {state === 'complete' && <CompleteFooter tile={tile} />}
     </div>
   )
 }

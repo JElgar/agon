@@ -429,147 +429,10 @@ impl TournamentsApi {
                 "standings only apply to a league or rotating tournament".into(),
             )));
         }
-        let rotating = tournament.format == dao::records::TournamentFormatRecord::Rotating;
-
-        let mut rows: HashMap<String, TournamentStandingsRow> = HashMap::new();
-        // Guests in a rotating tournament, by match player id.
-        let mut guest_names: HashMap<String, String> = HashMap::new();
-        let mut cursor: Option<String> = None;
-        loop {
-            let page = dao
-                .list_tournament_matches(&tournament_id, cursor.as_deref(), 50)
-                .await
-                .map_err(dao_internal)?;
-            for m in &page.items {
-                let Some(confirmed) = &m.confirmed_score else {
-                    continue;
-                };
-                // A league standing is per team. A rotating tournament has
-                // no teams, so each row is a player (`entrant_id` is their
-                // user id) credited with their side's result in every round
-                // they played.
-                let team_ids: Vec<(String, String)> = if rotating {
-                    dao.get_match(&m.id)
-                        .await
-                        .map_err(dao_internal)?
-                        .map(|agg| {
-                            agg.players
-                                .iter()
-                                .filter(|p| p.has_joined())
-                                .filter_map(|p| {
-                                    let key = match &p.user_id {
-                                        Some(user_id) => user_id.clone(),
-                                        None => {
-                                            guest_names.insert(
-                                                p.player_id.clone(),
-                                                p.display_name.clone().unwrap_or_default(),
-                                            );
-                                            p.player_id.clone()
-                                        }
-                                    };
-                                    Some((p.side_id.clone()?, key))
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                } else {
-                    m.sides
-                        .values()
-                        .filter_map(|s| s.team_id.as_ref().map(|t| (s.side_id.clone(), t.clone())))
-                        .collect()
-                };
-                for (_, team_id) in &team_ids {
-                    rows.entry(team_id.clone())
-                        .or_insert(TournamentStandingsRow {
-                            entrant_id: team_id.clone(),
-                            display_name: guest_names.get(team_id).cloned(),
-                            played: 0,
-                            won: 0,
-                            drawn: 0,
-                            lost: 0,
-                            points: 0,
-                        });
-                }
-                match &confirmed.winner_side_id {
-                    Some(winner_side_id) => {
-                        for (side_id, team_id) in &team_ids {
-                            let row = rows.get_mut(team_id).unwrap();
-                            row.played += 1;
-                            if side_id == winner_side_id {
-                                row.won += 1;
-                                row.points += tournament.points_win;
-                            } else {
-                                row.lost += 1;
-                                row.points += tournament.points_loss;
-                            }
-                        }
-                    }
-                    None => {
-                        for (_, team_id) in &team_ids {
-                            let row = rows.get_mut(team_id).unwrap();
-                            row.played += 1;
-                            row.drawn += 1;
-                            row.points += tournament.points_draw;
-                        }
-                    }
-                }
-            }
-            match page.next_cursor {
-                Some(c) => cursor = Some(c),
-                None => break,
-            }
-        }
-
-        // Everyone in a rotating tournament's pool is on the table, even
-        // before their first round.
-        if rotating {
-            let mut cursor: Option<String> = None;
-            loop {
-                let page = dao
-                    .list_tournament_entries(&tournament_id, cursor.as_deref(), 50)
-                    .await
-                    .map_err(dao_internal)?;
-                for e in page.items.iter().filter(|e| e.status == "accepted") {
-                    let row = rows
-                        .entry(e.entrant_id.clone())
-                        .or_insert(TournamentStandingsRow {
-                            entrant_id: e.entrant_id.clone(),
-                            display_name: None,
-                            played: 0,
-                            won: 0,
-                            drawn: 0,
-                            lost: 0,
-                            points: 0,
-                        });
-                    if e.display_name.is_some() {
-                        row.display_name = e.display_name.clone();
-                    }
-                }
-                match page.next_cursor {
-                    Some(c) => cursor = Some(c),
-                    None => break,
-                }
-            }
-        }
-
-        let mut rows: Vec<TournamentStandingsRow> = rows.into_values().collect();
-        // Rows come out of a HashMap, so ties need a full tie-break to keep
-        // the table in the same order on every read.
-        rows.sort_by(|a, b| {
-            b.points
-                .cmp(&a.points)
-                .then(b.won.cmp(&a.won))
-                .then(a.played.cmp(&b.played))
-                .then_with(|| {
-                    let name = |r: &TournamentStandingsRow| {
-                        r.display_name.clone().unwrap_or_default().to_lowercase()
-                    };
-                    name(a).cmp(&name(b))
-                })
-                .then_with(|| a.entrant_id.cmp(&b.entrant_id))
-        });
         Ok(GetTournamentStandingsResponse::Standings(Json(
-            TournamentStandings { rows },
+            TournamentStandings {
+                rows: tournament_standings(dao, &tournament).await?,
+            },
         )))
     }
 
@@ -890,4 +753,152 @@ async fn create_rotating_tournament(
     Ok(CreateTournamentResponse::Tournament(Json(
         tournament_from_record(&tournament),
     )))
+}
+
+/// A league or rotating tournament's table, best first.
+pub(crate) async fn tournament_standings(
+    dao: &dao::Dao,
+    tournament: &dao::records::TournamentRecord,
+) -> Result<Vec<TournamentStandingsRow>> {
+    let tournament_id = tournament.id.as_str();
+    let rotating = tournament.format == dao::records::TournamentFormatRecord::Rotating;
+
+    let mut rows: HashMap<String, TournamentStandingsRow> = HashMap::new();
+    // Guests in a rotating tournament, by match player id.
+    let mut guest_names: HashMap<String, String> = HashMap::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let page = dao
+            .list_tournament_matches(tournament_id, cursor.as_deref(), 50)
+            .await
+            .map_err(dao_internal)?;
+        for m in &page.items {
+            let Some(confirmed) = &m.confirmed_score else {
+                continue;
+            };
+            // A league standing is per team. A rotating tournament has
+            // no teams, so each row is a player (`entrant_id` is their
+            // user id) credited with their side's result in every round
+            // they played.
+            let team_ids: Vec<(String, String)> = if rotating {
+                dao.get_match(&m.id)
+                    .await
+                    .map_err(dao_internal)?
+                    .map(|agg| {
+                        agg.players
+                            .iter()
+                            .filter(|p| p.has_joined())
+                            .filter_map(|p| {
+                                let key = match &p.user_id {
+                                    Some(user_id) => user_id.clone(),
+                                    None => {
+                                        guest_names.insert(
+                                            p.player_id.clone(),
+                                            p.display_name.clone().unwrap_or_default(),
+                                        );
+                                        p.player_id.clone()
+                                    }
+                                };
+                                Some((p.side_id.clone()?, key))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                m.sides
+                    .values()
+                    .filter_map(|s| s.team_id.as_ref().map(|t| (s.side_id.clone(), t.clone())))
+                    .collect()
+            };
+            for (_, team_id) in &team_ids {
+                rows.entry(team_id.clone())
+                    .or_insert(TournamentStandingsRow {
+                        entrant_id: team_id.clone(),
+                        display_name: guest_names.get(team_id).cloned(),
+                        played: 0,
+                        won: 0,
+                        drawn: 0,
+                        lost: 0,
+                        points: 0,
+                    });
+            }
+            match &confirmed.winner_side_id {
+                Some(winner_side_id) => {
+                    for (side_id, team_id) in &team_ids {
+                        let row = rows.get_mut(team_id).unwrap();
+                        row.played += 1;
+                        if side_id == winner_side_id {
+                            row.won += 1;
+                            row.points += tournament.points_win;
+                        } else {
+                            row.lost += 1;
+                            row.points += tournament.points_loss;
+                        }
+                    }
+                }
+                None => {
+                    for (_, team_id) in &team_ids {
+                        let row = rows.get_mut(team_id).unwrap();
+                        row.played += 1;
+                        row.drawn += 1;
+                        row.points += tournament.points_draw;
+                    }
+                }
+            }
+        }
+        match page.next_cursor {
+            Some(c) => cursor = Some(c),
+            None => break,
+        }
+    }
+
+    // Everyone in a rotating tournament's pool is on the table, even
+    // before their first round.
+    if rotating {
+        let mut cursor: Option<String> = None;
+        loop {
+            let page = dao
+                .list_tournament_entries(tournament_id, cursor.as_deref(), 50)
+                .await
+                .map_err(dao_internal)?;
+            for e in page.items.iter().filter(|e| e.status == "accepted") {
+                let row = rows
+                    .entry(e.entrant_id.clone())
+                    .or_insert(TournamentStandingsRow {
+                        entrant_id: e.entrant_id.clone(),
+                        display_name: None,
+                        played: 0,
+                        won: 0,
+                        drawn: 0,
+                        lost: 0,
+                        points: 0,
+                    });
+                if e.display_name.is_some() {
+                    row.display_name = e.display_name.clone();
+                }
+            }
+            match page.next_cursor {
+                Some(c) => cursor = Some(c),
+                None => break,
+            }
+        }
+    }
+
+    let mut rows: Vec<TournamentStandingsRow> = rows.into_values().collect();
+    // Rows come out of a HashMap, so ties need a full tie-break to keep
+    // the table in the same order on every read.
+    rows.sort_by(|a, b| {
+        b.points
+            .cmp(&a.points)
+            .then(b.won.cmp(&a.won))
+            .then(a.played.cmp(&b.played))
+            .then_with(|| {
+                let name = |r: &TournamentStandingsRow| {
+                    r.display_name.clone().unwrap_or_default().to_lowercase()
+                };
+                name(a).cmp(&name(b))
+            })
+            .then_with(|| a.entrant_id.cmp(&b.entrant_id))
+    });
+    Ok(rows)
 }

@@ -12,6 +12,7 @@ use crate::mapping::{
 use crate::media::sign_feed_match_headers;
 use crate::models::{FeedItem, FeedMatch, FeedPage, FeedTournament, MatchStatus, MatchType};
 use crate::pagination::{feed_page_limit, within_range};
+use crate::tournament_summary::tournament_summary;
 use agon_services_core::dao;
 use poem::Result;
 use poem::web::Data;
@@ -180,10 +181,9 @@ impl FeedApi {
         let tournaments =
             tournaments_for_matches(dao, summaries.values().map(|s| &s.match_)).await?;
 
-        // Tournaments whose tile this viewer has: their first-day matches are
-        // shown inside it, so those matches get no tile of their own. Without
-        // the tile (a tournament not written since tiles existed) they keep
-        // theirs. A `status` filter asks for the matches themselves.
+        // Tournaments whose tile this viewer has: the matches that fold into
+        // it get no tile of their own. Without the tile (a tournament not
+        // written since tiles existed) they keep theirs. A `status` filter asks for the matches themselves.
         let mut tiled = std::collections::HashSet::new();
         if status.is_none() {
             for t in tournaments.values().filter(|t| t.status != "cancelled") {
@@ -267,7 +267,7 @@ impl FeedApi {
         hydrate_confirmed_pending_score_players(dao, &mut score_refs).await?;
 
         let mut tiles =
-            build_tournament_tiles(dao, &tournament_entries, status, match_type).await?;
+            build_tournament_tiles(dao, &uid, &tournament_entries, status, match_type).await?;
         let mut built: std::collections::HashMap<String, FeedMatch> =
             built.into_iter().map(|m| (m.id.clone(), m)).collect();
         let items = order
@@ -297,6 +297,7 @@ enum FeedEntryRef {
 /// an open tournament, `in_progress` a running one, `completed` a finished one.
 async fn build_tournament_tiles(
     dao: &dao::Dao,
+    viewer_id: &str,
     ids: &[String],
     status: Option<MatchStatus>,
     match_type: Option<MatchType>,
@@ -340,6 +341,12 @@ async fn build_tournament_tiles(
                 hydrate_side_team(side, &team_metas);
             }
         }
+        if tournament.status == "completed" {
+            let summary = tournament_summary(dao, &tournament, &page.items, viewer_id).await?;
+            tile.standings = summary.standings;
+            tile.leaders_count = summary.leaders_count;
+            tile.top_scorer = summary.top_scorer;
+        }
         tiles.insert(id, tile);
     }
     Ok(tiles)
@@ -352,7 +359,8 @@ const TILE_MATCH_LIMIT: u32 = 200;
 const TILE_UPCOMING_LIMIT: usize = 3;
 
 /// Pick what a tournament's tile shows from its matches: the round being
-/// played, and for a knockout the round after it.
+/// played, and for a knockout the round after it. A completed knockout shows
+/// every match.
 fn tournament_tile(
     tournament: &dao::records::TournamentRecord,
     matches: &[dao::records::MatchRecord],
@@ -386,7 +394,13 @@ fn tournament_tile(
             .map(tournament_match_summary_from_record)
             .collect::<Vec<_>>()
     };
-    let current_matches = current.map(in_round).unwrap_or_default();
+    let current_matches = if tournament.status == "completed"
+        && tournament.format == TournamentFormatRecord::Knockout
+    {
+        rounds.iter().flat_map(|r| in_round(*r)).collect()
+    } else {
+        current.map(in_round).unwrap_or_default()
+    };
     let upcoming = match (tournament.format, current) {
         (TournamentFormatRecord::Knockout, Some(round)) => rounds
             .iter()
@@ -408,5 +422,8 @@ fn tournament_tile(
         round_count: rounds.len() as u32,
         total_matches: matches.len() as u32,
         completed_matches: matches.iter().filter(|m| m.status == "completed").count() as u32,
+        standings: Vec::new(),
+        leaders_count: 0,
+        top_scorer: None,
     }
 }

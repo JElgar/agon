@@ -39,6 +39,18 @@ pub struct FootballScoreRecord {
     pub penalty_shootout_score: Option<HashMap<String, u32>>,
 }
 
+impl FootballScoreRecord {
+    /// The match player id behind each goal with a known scorer, own goals
+    /// aside.
+    pub fn scorer_ids(&self) -> impl Iterator<Item = &str> {
+        self.goals
+            .iter()
+            .flatten()
+            .filter(|g| !g.own_goal)
+            .filter_map(|g| g.scorer_player_id.as_deref())
+    }
+}
+
 /// Stored form of `agon_service::sports::football::FootballFormat`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct FootballFormatRecord {

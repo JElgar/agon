@@ -12,7 +12,6 @@ use agon_services_core::sports::tennis::{
     TennisSideResultRecord,
 };
 
-use crate::sports::Sport;
 use agon_core::sport::Sport as CoreSport;
 use agon_core::tennis as scoring;
 
@@ -21,194 +20,214 @@ pub use agon_core::tennis::{
     TennisPointKind,
 };
 
-impl Sport for Tennis {
-    type Score = TennisScore;
-    type Format = TennisFormat;
-    type LiveEvent = TennisLiveEvent;
-    type MatchStats = TennisMatchStats;
-    type Bests = TennisBests;
-    type SideResult = TennisSideResult;
+/// Declares the `Sport` impl of a sport scored as tennis is (tennis itself
+/// and padel): `core` is its `agon_core` marker type. The score, stats and
+/// stored types are tennis's; the sport brings its own score wrapper, format
+/// and event types, as the API needs distinct ones.
+macro_rules! tennis_sport {
+    (
+        $sport:ident, core: $core:ty, score: $score:ident, format: $format:ident,
+        event: $event:ident
+    ) => {
+        impl $crate::sports::Sport for $sport {
+            type Score = $score;
+            type Format = $format;
+            type LiveEvent = $event;
+            type MatchStats = TennisMatchStats;
+            type Bests = TennisBests;
+            type SideResult = TennisSideResult;
 
-    fn new_score(side_ids: &[String]) -> TennisScore {
-        TennisScore {
-            inner: <scoring::Tennis as CoreSport>::new_score(side_ids),
-            players: HashMap::new(),
-        }
-    }
+            fn new_score(side_ids: &[String]) -> $score {
+                $score {
+                    inner: <$core as CoreSport>::new_score(side_ids),
+                    players: HashMap::new(),
+                }
+            }
 
-    fn apply_event(
-        score: &mut TennisScore,
-        occurred_at: DateTime<Utc>,
-        event: &TennisLiveEvent,
-        format: Option<&TennisFormat>,
-    ) {
-        <scoring::Tennis as CoreSport>::apply_event(&mut score.inner, occurred_at, event, format);
-    }
+            fn apply_event(
+                score: &mut $score,
+                occurred_at: DateTime<Utc>,
+                event: &$event,
+                format: Option<&$format>,
+            ) {
+                <$core as CoreSport>::apply_event(&mut score.inner, occurred_at, event, format);
+            }
 
-    fn winner(score: &TennisScore, side_ids: &[String]) -> Option<String> {
-        <scoring::Tennis as CoreSport>::winner(&score.inner, side_ids)
-    }
+            fn winner(score: &$score, side_ids: &[String]) -> Option<String> {
+                <$core as CoreSport>::winner(&score.inner, side_ids)
+            }
 
-    fn side_ids(score: &TennisScore) -> Vec<&str> {
-        score.sets.keys().map(|k| k.as_str()).collect()
-    }
+            fn side_ids(score: &$score) -> Vec<&str> {
+                score.sets.keys().map(|k| k.as_str()).collect()
+            }
 
-    fn player_ids(score: &TennisScore) -> Vec<String> {
-        score.player_stats.keys().cloned().collect()
-    }
+            fn player_ids(score: &$score) -> Vec<String> {
+                score.player_stats.keys().cloned().collect()
+            }
 
-    fn resolve_ids(
-        s: &TennisScore,
-        side_ids: &HashMap<String, String>,
-        player_ids: &HashMap<String, String>,
-    ) -> Option<TennisScore> {
-        let map = |client_id: &str| side_ids.get(client_id).cloned();
-        let by_side = |m: &HashMap<String, u32>| -> Option<HashMap<String, u32>> {
-            m.iter().map(|(k, v)| Some((map(k)?, *v))).collect()
-        };
-        let sets = s
-            .sets
-            .iter()
-            .map(|(k, v)| Some((map(k)?, v.clone())))
-            .collect::<Option<HashMap<_, _>>>()?;
-        let player_stats = s
-            .player_stats
-            .iter()
-            .map(|(id, stats)| Some((player_ids.get(id)?.clone(), stats.clone())))
-            .collect::<Option<HashMap<_, _>>>()?;
-        Some(TennisScore {
-            inner: scoring::TennisScore {
-                sets,
-                sets_won: by_side(&s.sets_won)?,
-                game_points: by_side(&s.game_points)?,
-                tiebreak: s.tiebreak,
-                points_won: by_side(&s.points_won)?,
-                player_stats,
-                second_serve: s.second_serve,
-                server_side_id: match &s.server_side_id {
-                    Some(id) => Some(map(id)?),
-                    None => None,
-                },
-                winner_side_id: match &s.winner_side_id {
-                    Some(id) => Some(map(id)?),
-                    None => None,
-                },
-            },
-            players: HashMap::new(),
-        })
-    }
-
-    fn set_players(
-        score: &mut TennisScore,
-        resolved: HashMap<String, crate::models::RosterPreviewPlayer>,
-    ) {
-        score.players = resolved;
-    }
-
-    fn score_to_record(s: &TennisScore) -> TennisScoreRecord {
-        TennisScoreRecord {
-            sets: s.sets.clone(),
-            sets_won: s.sets_won.clone(),
-            game_points: s.game_points.clone(),
-            tiebreak: s.tiebreak,
-            points_won: s.points_won.clone(),
-            player_stats: s
-                .player_stats
-                .iter()
-                .map(|(id, stats)| (id.clone(), player_stats_to_record(stats)))
-                .collect(),
-            second_serve: s.second_serve,
-            server_side_id: s.server_side_id.clone(),
-            winner_side_id: s.winner_side_id.clone(),
-        }
-    }
-
-    fn score_from_record(rec: &TennisScoreRecord) -> TennisScore {
-        TennisScore {
-            inner: scoring::TennisScore {
-                sets: rec.sets.clone(),
-                sets_won: rec.sets_won.clone(),
-                game_points: rec.game_points.clone(),
-                tiebreak: rec.tiebreak,
-                points_won: rec.points_won.clone(),
-                player_stats: rec
+            fn resolve_ids(
+                s: &$score,
+                side_ids: &HashMap<String, String>,
+                player_ids: &HashMap<String, String>,
+            ) -> Option<$score> {
+                let map = |client_id: &str| side_ids.get(client_id).cloned();
+                let by_side = |m: &HashMap<String, u32>| -> Option<HashMap<String, u32>> {
+                    m.iter().map(|(k, v)| Some((map(k)?, *v))).collect()
+                };
+                let sets = s
+                    .sets
+                    .iter()
+                    .map(|(k, v)| Some((map(k)?, v.clone())))
+                    .collect::<Option<HashMap<_, _>>>()?;
+                let player_stats = s
                     .player_stats
                     .iter()
-                    .map(|(id, stats)| (id.clone(), player_stats_from_record(stats)))
-                    .collect(),
-                second_serve: rec.second_serve,
-                server_side_id: rec.server_side_id.clone(),
-                winner_side_id: rec.winner_side_id.clone(),
-            },
-            // Not stored — `crate::hydrate::hydrate_score_players` fills this afterward.
-            players: HashMap::new(),
-        }
-    }
+                    .map(|(id, stats)| Some((player_ids.get(id)?.clone(), stats.clone())))
+                    .collect::<Option<HashMap<_, _>>>()?;
+                Some($score {
+                    inner: scoring::TennisScore {
+                        sets,
+                        sets_won: by_side(&s.sets_won)?,
+                        game_points: by_side(&s.game_points)?,
+                        tiebreak: s.tiebreak,
+                        points_won: by_side(&s.points_won)?,
+                        player_stats,
+                        second_serve: s.second_serve,
+                        server_side_id: match &s.server_side_id {
+                            Some(id) => Some(map(id)?),
+                            None => None,
+                        },
+                        winner_side_id: match &s.winner_side_id {
+                            Some(id) => Some(map(id)?),
+                            None => None,
+                        },
+                    },
+                    players: HashMap::new(),
+                })
+            }
 
-    fn format_to_record(f: &TennisFormat) -> TennisFormatRecord {
-        TennisFormatRecord {
-            sets_to_win: f.sets_to_win,
-            games_per_set: f.games_per_set,
-            no_ad: f.no_ad,
-            tiebreak_points: f.tiebreak_points,
-            final_set_match_tiebreak: f.final_set_match_tiebreak,
-            match_tiebreak_points: f.match_tiebreak_points,
-        }
-    }
+            fn set_players(
+                score: &mut $score,
+                resolved: HashMap<String, crate::models::RosterPreviewPlayer>,
+            ) {
+                score.players = resolved;
+            }
 
-    fn format_from_record(f: &TennisFormatRecord) -> TennisFormat {
-        TennisFormat {
-            sets_to_win: f.sets_to_win,
-            games_per_set: f.games_per_set,
-            no_ad: f.no_ad,
-            tiebreak_points: f.tiebreak_points,
-            final_set_match_tiebreak: f.final_set_match_tiebreak,
-            match_tiebreak_points: f.match_tiebreak_points,
-        }
-    }
+            fn score_to_record(s: &$score) -> TennisScoreRecord {
+                TennisScoreRecord {
+                    sets: s.sets.clone(),
+                    sets_won: s.sets_won.clone(),
+                    game_points: s.game_points.clone(),
+                    tiebreak: s.tiebreak,
+                    points_won: s.points_won.clone(),
+                    player_stats: s
+                        .player_stats
+                        .iter()
+                        .map(|(id, stats)| (id.clone(), player_stats_to_record(stats)))
+                        .collect(),
+                    second_serve: s.second_serve,
+                    server_side_id: s.server_side_id.clone(),
+                    winner_side_id: s.winner_side_id.clone(),
+                }
+            }
 
-    fn live_event_to_record(event: &TennisLiveEvent) -> TennisLiveEventRecord {
-        match event {
-            TennisLiveEvent::Point(p) => TennisLiveEventRecord::Point(point_to_record(p)),
-            TennisLiveEvent::Fault(f) => TennisLiveEventRecord::Fault(TennisFaultEventRecord {
-                side_id: f.side_id.clone(),
-                player_id: f.player_id.clone(),
-            }),
-        }
-    }
+            fn score_from_record(rec: &TennisScoreRecord) -> $score {
+                $score {
+                    inner: scoring::TennisScore {
+                        sets: rec.sets.clone(),
+                        sets_won: rec.sets_won.clone(),
+                        game_points: rec.game_points.clone(),
+                        tiebreak: rec.tiebreak,
+                        points_won: rec.points_won.clone(),
+                        player_stats: rec
+                            .player_stats
+                            .iter()
+                            .map(|(id, stats)| (id.clone(), player_stats_from_record(stats)))
+                            .collect(),
+                        second_serve: rec.second_serve,
+                        server_side_id: rec.server_side_id.clone(),
+                        winner_side_id: rec.winner_side_id.clone(),
+                    },
+                    // Not stored — `crate::hydrate::hydrate_score_players` fills this afterward.
+                    players: HashMap::new(),
+                }
+            }
 
-    fn live_event_from_record(rec: &TennisLiveEventRecord) -> TennisLiveEvent {
-        match rec {
-            TennisLiveEventRecord::Point(p) => TennisLiveEvent::Point(point_from_record(p)),
-            TennisLiveEventRecord::Fault(f) => TennisLiveEvent::Fault(TennisFaultEvent {
-                side_id: f.side_id.clone(),
-                player_id: f.player_id.clone(),
-            }),
-        }
-    }
+            fn format_to_record(f: &$format) -> TennisFormatRecord {
+                TennisFormatRecord {
+                    sets_to_win: f.sets_to_win,
+                    games_per_set: f.games_per_set,
+                    no_ad: f.no_ad,
+                    tiebreak_points: f.tiebreak_points,
+                    final_set_match_tiebreak: f.final_set_match_tiebreak,
+                    match_tiebreak_points: f.match_tiebreak_points,
+                }
+            }
 
-    fn bests_from_record(_: &TennisBestsRecord) -> TennisBests {
-        TennisBests {}
-    }
+            fn format_from_record(f: &TennisFormatRecord) -> $format {
+                $format {
+                    sets_to_win: f.sets_to_win,
+                    games_per_set: f.games_per_set,
+                    no_ad: f.no_ad,
+                    tiebreak_points: f.tiebreak_points,
+                    final_set_match_tiebreak: f.final_set_match_tiebreak,
+                    match_tiebreak_points: f.match_tiebreak_points,
+                }
+            }
 
-    fn match_stats_from_record(rec: &TennisMatchStatsRecord) -> TennisMatchStats {
-        TennisMatchStats {
-            aces: rec.aces,
-            double_faults: rec.double_faults,
-            winners: rec.winners,
-            unforced_errors: rec.unforced_errors,
-        }
-    }
+            fn live_event_to_record(event: &$event) -> TennisLiveEventRecord {
+                match event {
+                    $event::Point(p) => TennisLiveEventRecord::Point(point_to_record(p)),
+                    $event::Fault(f) => TennisLiveEventRecord::Fault(TennisFaultEventRecord {
+                        side_id: f.side_id.clone(),
+                        player_id: f.player_id.clone(),
+                    }),
+                }
+            }
 
-    fn side_result_from_record(rec: &TennisSideResultRecord) -> TennisSideResult {
-        TennisSideResult {
-            sets_for: rec.sets_for,
-            sets_against: rec.sets_against,
-            games_for: rec.games_for,
-            games_against: rec.games_against,
+            fn live_event_from_record(rec: &TennisLiveEventRecord) -> $event {
+                match rec {
+                    TennisLiveEventRecord::Point(p) => $event::Point(point_from_record(p)),
+                    TennisLiveEventRecord::Fault(f) => $event::Fault(TennisFaultEvent {
+                        side_id: f.side_id.clone(),
+                        player_id: f.player_id.clone(),
+                    }),
+                }
+            }
+
+            fn bests_from_record(_: &TennisBestsRecord) -> TennisBests {
+                TennisBests {}
+            }
+
+            fn match_stats_from_record(rec: &TennisMatchStatsRecord) -> TennisMatchStats {
+                TennisMatchStats {
+                    aces: rec.aces,
+                    double_faults: rec.double_faults,
+                    winners: rec.winners,
+                    unforced_errors: rec.unforced_errors,
+                }
+            }
+
+            fn side_result_from_record(rec: &TennisSideResultRecord) -> TennisSideResult {
+                TennisSideResult {
+                    sets_for: rec.sets_for,
+                    sets_against: rec.sets_against,
+                    games_for: rec.games_for,
+                    games_against: rec.games_against,
+                }
+            }
         }
-    }
+    };
 }
+pub(crate) use tennis_sport;
+
+tennis_sport!(
+    Tennis,
+    core: scoring::Tennis,
+    score: TennisScore,
+    format: TennisFormat,
+    event: TennisLiveEvent
+);
 
 // ---- API types ----------------------------------------------------------
 
@@ -220,7 +239,7 @@ impl Sport for Tennis {
 pub(crate) struct TennisScore {
     #[oai(flatten)]
     pub(crate) inner: scoring::TennisScore,
-    players: HashMap<String, crate::models::RosterPreviewPlayer>,
+    pub(crate) players: HashMap<String, crate::models::RosterPreviewPlayer>,
 }
 
 impl std::ops::Deref for TennisScore {
@@ -260,7 +279,7 @@ pub struct TennisSideResult {
 
 // ---- Record mapping helpers ---------------------------------------------
 
-fn kind_to_record(kind: &TennisPointKind) -> TennisPointKindRecord {
+pub(crate) fn kind_to_record(kind: &TennisPointKind) -> TennisPointKindRecord {
     match kind {
         TennisPointKind::Ace => TennisPointKindRecord::Ace,
         TennisPointKind::DoubleFault => TennisPointKindRecord::DoubleFault,
@@ -269,7 +288,7 @@ fn kind_to_record(kind: &TennisPointKind) -> TennisPointKindRecord {
     }
 }
 
-fn kind_from_record(rec: &TennisPointKindRecord) -> TennisPointKind {
+pub(crate) fn kind_from_record(rec: &TennisPointKindRecord) -> TennisPointKind {
     match rec {
         TennisPointKindRecord::Ace => TennisPointKind::Ace,
         TennisPointKindRecord::DoubleFault => TennisPointKind::DoubleFault,
@@ -278,7 +297,7 @@ fn kind_from_record(rec: &TennisPointKindRecord) -> TennisPointKind {
     }
 }
 
-fn player_stats_to_record(s: &TennisPlayerStats) -> TennisMatchStatsRecord {
+pub(crate) fn player_stats_to_record(s: &TennisPlayerStats) -> TennisMatchStatsRecord {
     TennisMatchStatsRecord {
         aces: s.aces.into(),
         double_faults: s.double_faults.into(),
@@ -287,7 +306,7 @@ fn player_stats_to_record(s: &TennisPlayerStats) -> TennisMatchStatsRecord {
     }
 }
 
-fn player_stats_from_record(rec: &TennisMatchStatsRecord) -> TennisPlayerStats {
+pub(crate) fn player_stats_from_record(rec: &TennisMatchStatsRecord) -> TennisPlayerStats {
     let count = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
     TennisPlayerStats {
         aces: count(rec.aces),
@@ -297,7 +316,7 @@ fn player_stats_from_record(rec: &TennisMatchStatsRecord) -> TennisPlayerStats {
     }
 }
 
-fn point_to_record(p: &TennisPointEvent) -> TennisPointEventRecord {
+pub(crate) fn point_to_record(p: &TennisPointEvent) -> TennisPointEventRecord {
     TennisPointEventRecord {
         side_id: p.side_id.clone(),
         player_id: p.player_id.clone(),
@@ -305,7 +324,7 @@ fn point_to_record(p: &TennisPointEvent) -> TennisPointEventRecord {
     }
 }
 
-fn point_from_record(rec: &TennisPointEventRecord) -> TennisPointEvent {
+pub(crate) fn point_from_record(rec: &TennisPointEventRecord) -> TennisPointEvent {
     TennisPointEvent {
         side_id: rec.side_id.clone(),
         player_id: rec.player_id.clone(),
@@ -316,6 +335,7 @@ fn point_from_record(rec: &TennisPointEventRecord) -> TennisPointEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sports::Sport;
     use chrono::TimeZone;
 
     fn point(side: &str, player: Option<&str>, kind: Option<TennisPointKind>) -> TennisLiveEvent {

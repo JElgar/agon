@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, Flame, MailOpen, MessageCircle, Share2 } from 'lucide-react'
 import type { components } from '@/types/api'
-import { isLiveScoredSport } from '@/lib/sports'
+import { isLiveScoredSport, isTennisScored } from '@/lib/sports'
 import { racketLiveExtras } from '@/lib/tennisScore'
 import { cn } from '@/lib/utils'
 import { useToggleLike } from '@/hooks/useToggleLike'
@@ -405,7 +405,7 @@ export function MatchCard({
             startsAt={match.starts_at}
             onOpen={onOpen}
           />
-        ) : match.match_type === 'tennis' || (match.match_type === 'badminton' && !badmintonAsPills) ? (
+        ) : isTennisScored(match.match_type) || (match.match_type === 'badminton' && !badmintonAsPills) ? (
           <TennisFeedCardBody
             match={orderedMatch}
             sideA={sideA}

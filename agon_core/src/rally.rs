@@ -6,10 +6,9 @@
 
 use std::collections::HashMap;
 
-use chrono::TimeDelta;
 use serde::{Deserialize, Serialize};
 
-use crate::sport::{Overlap, QUICK_PLAY, Sport};
+use crate::sport::Sport;
 
 /// What a rally-scored sport decides for itself.
 pub trait RallySport: Sport<Score = RallyScore> {
@@ -175,15 +174,6 @@ pub fn apply_point<S: RallySport>(
     };
 }
 
-/// See [`Sport::overlap`].
-pub fn overlap(a: &RallyPointEvent, b: &RallyPointEvent, apart: TimeDelta) -> Option<Overlap> {
-    (apart <= QUICK_PLAY).then_some(if a.side_id == b.side_id {
-        Overlap::Same
-    } else {
-        Overlap::Differs
-    })
-}
-
 /// The side that has won the match, or the one ahead on games when it ended
 /// without a side reaching a target. Level on games is a draw, and a game
 /// nobody has won doesn't count.
@@ -198,9 +188,10 @@ pub fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{DateTime, TimeZone, Utc};
+    use chrono::{DateTime, TimeDelta, TimeZone, Utc};
 
     use super::*;
+    use crate::sport::{Overlap, point_overlap};
 
     const RULES: RallyRules = RallyRules {
         games_to_win: Some(2),
@@ -221,7 +212,7 @@ mod tests {
         }
 
         fn overlap(a: &RallyPointEvent, b: &RallyPointEvent, apart: TimeDelta) -> Option<Overlap> {
-            overlap(a, b, apart)
+            point_overlap(&a.side_id, &b.side_id, apart)
         }
 
         fn apply_event(

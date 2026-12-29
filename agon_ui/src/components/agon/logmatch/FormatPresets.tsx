@@ -6,6 +6,7 @@ import {
   DEFAULT_CRICKET_FORMAT,
   DEFAULT_FOOTBALL_FORMAT,
   DEFAULT_NETBALL_FORMAT,
+  DEFAULT_PADEL_FORMAT,
   rallyFormat,
   type CricketFormat,
   type FootballFormat,
@@ -63,10 +64,17 @@ const rallyPreset = (sport: RallyFormat['sport'], gamesToWin?: number): Preset =
   }
 }
 
+const padelPreset = (setsToWin: number): Preset => ({
+  label: setsToWin === 1 ? '1 set' : `Best of ${setsToWin * 2 - 1}`,
+  apply: () => ({ sport: 'Padel', ...DEFAULT_PADEL_FORMAT, sets_to_win: setsToWin }),
+  matches: (f) => f.sport === 'Padel' && f.sets_to_win === setsToWin,
+})
+
 const PRESETS: Partial<Record<MatchType, Preset[]>> = {
   football: [footballPreset(20), footballPreset(30), footballPreset(45)],
   cricket: [cricketPreset('T20', 20, 1), cricketPreset('ODI', 50, 1), cricketPreset('Test', undefined, 2)],
   netball: [netballPreset(10), netballPreset(15)],
+  padel: [padelPreset(1), padelPreset(2)],
   badminton: [rallyPreset('Badminton', 1), rallyPreset('Badminton', 2), rallyPreset('Badminton')],
   squash: [rallyPreset('Squash', 2), rallyPreset('Squash', 3), rallyPreset('Squash')],
   table_tennis: [rallyPreset('TableTennis', 2), rallyPreset('TableTennis', 3), rallyPreset('TableTennis')],
@@ -77,6 +85,7 @@ function defaultFormat(sport: MatchType): MatchFormat {
   if (rally) return rallyFormat(rally, null)
   if (sport === 'cricket') return { sport: 'Cricket', ...DEFAULT_CRICKET_FORMAT }
   if (sport === 'netball') return { sport: 'Netball', ...DEFAULT_NETBALL_FORMAT }
+  if (sport === 'padel') return { sport: 'Padel', ...DEFAULT_PADEL_FORMAT }
   return { sport: 'Football', ...DEFAULT_FOOTBALL_FORMAT }
 }
 
@@ -90,7 +99,7 @@ const chip = (selected: boolean) =>
 
 /**
  * Optional match format as one-tap presets (football halves, cricket T20 /
- * ODI / Test, netball quarters, number of games for a rally sport) plus "Custom" for the full field editor.
+ * ODI / Test, netball quarters, number of games for a rally sport, padel sets) plus "Custom" for the full field editor.
  * `null` means the app defaults apply. Renders nothing for sports with no
  * format modelled.
  */
@@ -108,14 +117,14 @@ export function FormatPresets({
   if (!presets) return null
 
   const active = value && !custom ? presets.find((p) => p.matches(value)) : undefined
-  const isCustom = custom || (value !== null && !active)
+  const isCustom = sport !== 'padel' && (custom || (value !== null && !active))
   const current = value ?? defaultFormat(sport)
 
   return (
     <div className="flex flex-col gap-3.5">
       <div className="flex flex-col gap-2">
         <span className="text-[13px] font-semibold text-muted-foreground">
-          {sport === 'cricket' ? 'Format' : rallySport(sport) ? 'Games' : 'Length'}
+          {sport === 'cricket' ? 'Format' : sport === 'padel' ? 'Sets' : rallySport(sport) ? 'Games' : 'Length'}
         </span>
         <div role="radiogroup" aria-label="Match length" className="flex flex-wrap gap-2">
           {presets.map((p) => (
@@ -133,23 +142,25 @@ export function FormatPresets({
               {p.label}
             </button>
           ))}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={isCustom}
-            onClick={() => {
-              if (isCustom) {
-                setCustom(false)
-                onChange(null)
-              } else {
-                setCustom(true)
-                onChange(current)
-              }
-            }}
-            className={chip(isCustom)}
-          >
-            Custom
-          </button>
+          {sport !== 'padel' && (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={isCustom}
+              onClick={() => {
+                if (isCustom) {
+                  setCustom(false)
+                  onChange(null)
+                } else {
+                  setCustom(true)
+                  onChange(current)
+                }
+              }}
+              className={chip(isCustom)}
+            >
+              Custom
+            </button>
+          )}
         </div>
       </div>
 
@@ -161,7 +172,7 @@ export function FormatPresets({
             <NetballFields value={current} onChange={(v: NetballFormat) => onChange({ sport: 'Netball', ...v })} />
           ) : current.sport === 'Football' ? (
             <FootballFields value={current} onChange={(v: FootballFormat) => onChange({ sport: 'Football', ...v })} />
-          ) : current.sport !== 'Tennis' ? (
+          ) : current.sport !== 'Tennis' && current.sport !== 'Padel' ? (
             <RallyFields value={current} onChange={onChange} />
           ) : null}
         </div>
@@ -194,6 +205,25 @@ export function FormatPresets({
             checked={current.penalties}
             onChange={(penalties) => onChange({ ...current, penalties })}
           />
+        </div>
+      )}
+
+      {current.sport === 'Padel' && (
+        <div className="flex flex-col border-t pt-1">
+          <ToggleRow
+            label="Golden point"
+            hint="At deuce the next point wins the game"
+            checked={current.no_ad}
+            onChange={(no_ad) => onChange({ ...current, no_ad })}
+          />
+          {current.sets_to_win > 1 && (
+          <ToggleRow
+            label="Super tiebreak decider"
+            hint={`First to ${current.match_tiebreak_points} instead of a final set`}
+            checked={current.final_set_match_tiebreak}
+            onChange={(final_set_match_tiebreak) => onChange({ ...current, final_set_match_tiebreak })}
+          />
+          )}
         </div>
       )}
 

@@ -21,6 +21,15 @@ pub enum Overlap {
 /// next point or goal can come within seconds.
 pub const QUICK_PLAY: TimeDelta = TimeDelta::seconds(10);
 
+/// How two scorers' records of a point compare, by the side each gave it to.
+pub(crate) fn point_overlap(a_side_id: &str, b_side_id: &str, apart: TimeDelta) -> Option<Overlap> {
+    (apart <= QUICK_PLAY).then_some(if a_side_id == b_side_id {
+        Overlap::Same
+    } else {
+        Overlap::Differs
+    })
+}
+
 pub trait Sport {
     /// The sport's score.
     type Score;

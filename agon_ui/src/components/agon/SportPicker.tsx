@@ -4,6 +4,7 @@ import { sportIcon, sportLabel, type MatchType } from '@/lib/sports'
 /** The sports offered, in display order. Mirrors the `MatchType` enum. */
 const SPORTS: MatchType[] = [
   'tennis',
+  'padel',
   'badminton',
   'squash',
   'table_tennis',

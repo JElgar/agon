@@ -9,6 +9,7 @@ use crate::cricket::Cricket;
 use crate::fold::{FoldInput, Timed};
 use crate::football::Football;
 use crate::netball::Netball;
+use crate::padel::Padel;
 use crate::sport::{Overlap, Sport};
 use crate::squash::Squash;
 use crate::table_tennis::TableTennis;
@@ -38,12 +39,24 @@ pub fn reconcile(ours: &FoldInput, theirs: &FoldInput) -> Vec<Overlapping> {
         (I::Cricket { events: a, .. }, I::Cricket { events: b, .. }) => pair::<Cricket>(a, b),
         (I::Netball { events: a, .. }, I::Netball { events: b, .. }) => pair::<Netball>(a, b),
         (I::Tennis { events: a, .. }, I::Tennis { events: b, .. }) => pair::<Tennis>(a, b),
+        (I::Padel { events: a, .. }, I::Padel { events: b, .. }) => pair::<Padel>(a, b),
         (I::Badminton { events: a, .. }, I::Badminton { events: b, .. }) => pair::<Badminton>(a, b),
         (I::Squash { events: a, .. }, I::Squash { events: b, .. }) => pair::<Squash>(a, b),
         (I::TableTennis { events: a, .. }, I::TableTennis { events: b, .. }) => {
             pair::<TableTennis>(a, b)
         }
-        _ => Vec::new(),
+        // Two different sports.
+        (
+            I::Football { .. }
+            | I::Cricket { .. }
+            | I::Netball { .. }
+            | I::Tennis { .. }
+            | I::Padel { .. }
+            | I::Badminton { .. }
+            | I::Squash { .. }
+            | I::TableTennis { .. },
+            _,
+        ) => Vec::new(),
     }
 }
 
@@ -178,15 +191,13 @@ mod tests {
     fn a_fault_and_the_point_after_it_are_separate() {
         let fault = r#"{"kind":"Fault","side_id":"a"}"#;
         let point = r#"{"kind":"Point","side_id":"a"}"#;
-        assert!(pairs("tennis", &[(0, fault)], &[(4, point)]).is_empty());
-        assert_eq!(
-            pairs(
-                "tennis",
-                &[(0, fault), (5, point)],
-                &[(1, fault), (6, point)]
-            ),
-            [(0, 0, true), (1, 1, true)]
-        );
+        for sport in ["tennis", "padel"] {
+            assert!(pairs(sport, &[(0, fault)], &[(4, point)]).is_empty());
+            assert_eq!(
+                pairs(sport, &[(0, fault), (5, point)], &[(1, fault), (6, point)]),
+                [(0, 0, true), (1, 1, true)]
+            );
+        }
     }
 
     #[test]

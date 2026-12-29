@@ -6,7 +6,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::rally::{self, RallyPointEvent, RallyRules, RallyScore, RallySport};
-use crate::sport::{Overlap, Sport};
+use crate::sport::{Overlap, Sport, point_overlap};
 
 /// How a match is scored. By default, best of 3 games to 21 points, two clear, first to 30 at 29 all.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,7 +75,7 @@ impl Sport for Badminton {
         apart: TimeDelta,
     ) -> Option<Overlap> {
         let (BadmintonLiveEvent::Point(a), BadmintonLiveEvent::Point(b)) = (a, b);
-        rally::overlap(a, b, apart)
+        point_overlap(&a.side_id, &b.side_id, apart)
     }
 
     fn winner(score: &RallyScore, side_ids: &[String]) -> Option<String> {

@@ -1,10 +1,11 @@
 import { Link } from "react-router-dom";
 import type { components } from "@/types/api";
 import { Avatar } from "@/components/agon/Avatar";
+import { GameScores } from "@/components/agon/GameScores";
 import { shortDate } from "@/lib/datetime";
 import { sideDisplayName } from "@/lib/members";
 import { cn } from "@/lib/utils";
-import { matchHeadline } from "@/lib/score";
+import { gameColumns, matchHeadline } from "@/lib/score";
 import { resolveSideColour } from "@/lib/sideColours";
 
 type TournamentMatchSummary = components["schemas"]["TournamentMatchSummary"];
@@ -26,6 +27,7 @@ export function TournamentMatchRow({
   const score = match.confirmed_score?.score;
   const totals = score ? matchHeadline(rules, score) : {};
   const hasScore = match.status !== "scheduled" && score !== undefined;
+  const games = hasScore ? gameColumns(rules, score) : null;
   const scorers = score ? scorersLine(score) : null;
   const chip =
     match.status === "completed"
@@ -60,12 +62,13 @@ export function TournamentMatchRow({
           {chip}
         </span>
       </div>
-      {match.sides.slice(0, 2).map((side) => {
+      {match.sides.slice(0, 2).map((side, index) => {
+        const other = match.sides[1 - index];
         const name = sideDisplayName(side) ?? "Side";
         const decided = winnerId !== undefined;
         const won = winnerId === side.id;
         return (
-          <div key={side.id} className="flex min-h-9 items-center gap-2.5">
+          <div key={side.id} className="@container flex min-h-9 items-center gap-2.5">
             {side.team_id ? (
               <Avatar
                 name={name}
@@ -87,7 +90,15 @@ export function TournamentMatchRow({
             >
               {name}
             </span>
-            {hasScore && (
+            {games ? (
+              <GameScores
+                mine={games[side.id] ?? []}
+                theirs={(other && games[other.id]) || []}
+                total={totals[side.id] ?? 0}
+                lost={decided && !won}
+                live={match.status === "in_progress"}
+              />
+            ) : hasScore && (
               <span
                 className={cn(
                   "min-w-6 text-right font-display text-xl font-extrabold",

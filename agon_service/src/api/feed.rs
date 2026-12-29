@@ -1,9 +1,8 @@
 use crate::access::{AuthSchema, require_uid};
 use crate::assets::Assets;
-use crate::hydrate::hydrate_side_team;
 use crate::hydrate::{
     batch_team_metas, hydrate_confirmed_pending_score_players, hydrate_sides_from_cache,
-    tournaments_for_matches,
+    hydrate_tournament_summaries, tournaments_for_matches,
 };
 use crate::mapping::{
     dao_internal, feed_match_from_records, match_status_str, match_type_tag,
@@ -252,7 +251,7 @@ impl FeedApi {
                     i_liked,
                     &tournaments,
                 );
-                hydrate_sides_from_cache(&mut m.sides, &team_metas);
+                hydrate_sides_from_cache(&mut m.sides, &m.status, &team_metas);
                 sign_feed_match_headers(assets, &mut m);
                 built.push(m);
             }
@@ -338,11 +337,13 @@ async fn build_tournament_tiles(
             .collect();
         let team_metas = batch_team_metas(dao, &team_ids).await?;
         let mut tile = tournament_tile(&tournament, &page.items);
-        for m in tile.matches.iter_mut().chain(tile.upcoming.iter_mut()) {
-            for side in &mut m.sides {
-                hydrate_side_team(side, &team_metas);
-            }
-        }
+        hydrate_tournament_summaries(
+            dao,
+            &page.items,
+            tile.matches.iter_mut().chain(tile.upcoming.iter_mut()),
+            &team_metas,
+        )
+        .await?;
         let mine = if tournament.status == "open" {
             ViewerSides::default()
         } else {

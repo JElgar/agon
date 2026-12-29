@@ -10,7 +10,7 @@ import { isoToDateTimeLocal } from '@/lib/datetime'
 import { MultiImageUploadField } from '@/components/agon/MultiImageUploadField'
 import { LocationField, type LocationValue } from '@/components/agon/LocationField'
 import { SIDE_COLOURS, defaultSideColour } from '@/lib/sideColours'
-import { isSmallSide, sideDisplayName } from '@/lib/members'
+import { sideDisplayName } from '@/lib/members'
 import { cn } from '@/lib/utils'
 
 type Match = components['schemas']['Match']
@@ -247,7 +247,7 @@ export function MatchDetailsEditor({
           const canClearColour = renameable && !!side.team_id
           const label =
             i === 0 ? 'Side A' : i === 1 ? 'Side B' : `Side ${i + 1}`
-          const namedByPlayers = !side.team_id && isSmallSide(side.max_players)
+          const namedByPlayers = side.identified_by_players
           return (
             <div key={side.id}>
               {namedByPlayers ? (

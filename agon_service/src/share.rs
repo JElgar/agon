@@ -319,7 +319,8 @@ fn spots_left_line(spots: Option<u32>) -> Option<String> {
 
 /// Keep the side name fallback order consistent with the apps.
 fn side_display_name(side: &MatchSide) -> Option<String> {
-    let players = (side.team_id.is_none() && mapping::has_roster_identity(side.max_players))
+    let players = side
+        .identified_by_players
         .then(|| {
             mapping::roster_identity_name(
                 side.roster_preview

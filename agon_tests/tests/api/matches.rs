@@ -249,6 +249,31 @@ async fn unnamed_side_without_a_small_cap_is_rejected() {
     }
 }
 
+/// With no cap, one or two a side are shown by their players only once the
+/// match has been played: before that, more may join.
+#[tokio::test]
+async fn uncapped_small_sides_are_identified_by_players_once_played() {
+    let (owner_config, _owner) = new_user().await;
+    let created = matches_post(
+        &owner_config,
+        side_name_rule_match(
+            models::MatchType::Football,
+            ad_hoc_side("a", Some("Lights"), None),
+            &["Alex"],
+        ),
+    )
+    .await
+    .expect("create match");
+    assert!(created.sides.iter().all(|s| !s.identified_by_players));
+
+    let mut update = models::UpdateMatchInput::new();
+    update.status = Some(models::MatchStatus::InProgress);
+    let started = matches_match_id_patch(&owner_config, &created.id, update)
+        .await
+        .expect("start match");
+    assert!(started.sides.iter().all(|s| s.identified_by_players));
+}
+
 /// A small side needs no name even before anyone is on it, so its players
 /// can be added after the match is created.
 #[tokio::test]

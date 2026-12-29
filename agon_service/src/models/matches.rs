@@ -52,6 +52,11 @@ pub(crate) struct MatchSide {
     /// a denormalized cache refreshed whenever the roster changes, so it can
     /// occasionally lag a just-now roster change.
     pub(crate) roster_preview: Option<Vec<RosterPreviewPlayer>>,
+    /// Whether this side is shown by its players' names (from
+    /// `roster_preview`) in place of any name: it has no team, and either is
+    /// capped at two or fewer, or has no cap in a match that's under way or
+    /// over with one or two players on every side.
+    pub(crate) identified_by_players: bool,
     /// Total players currently on this side — unlike `roster_preview`, always
     /// present regardless of roster size, so callers can show "4/10" (with
     /// `max_players`) even once there are too many players to list by name.

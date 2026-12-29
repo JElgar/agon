@@ -263,6 +263,14 @@ async fn convert_twice_builds_a_three_round_tournament_with_wins_per_player() {
                     .is_some_and(|s| s.winner_side_id.is_some())),
         "every round is completed with a winner: {listed:?}"
     );
+    assert!(
+        listed
+            .iter()
+            .flat_map(|m| &m.sides)
+            .all(|side| side.identified_by_players
+                && side.roster_preview.as_ref().is_some_and(|p| p.len() == 2)),
+        "two a side are shown by their players: {listed:?}"
+    );
 
     // Wins per player across the three rounds. Round 1: owner, p1 won.
     // Round 2: p1, p3 won. Round 3: owner, p1 won.

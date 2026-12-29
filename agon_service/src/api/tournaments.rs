@@ -1,6 +1,6 @@
 use super::tournament_joining::tournament_open_join_to_record;
 use crate::access::{AuthSchema, require_uid};
-use crate::hydrate::{batch_team_metas, hydrate_side_team};
+use crate::hydrate::{batch_team_metas, hydrate_tournament_summaries};
 use crate::mapping::{
     dao_internal, location_to_record, match_format_sport_tag, match_format_to_record,
     match_type_tag, tournament_from_record, tournament_match_summary_from_record,
@@ -477,17 +477,12 @@ impl TournamentsApi {
             .flat_map(|m| m.sides.values().filter_map(|s| s.team_id.clone()))
             .collect();
         let team_metas = batch_team_metas(dao, &team_ids).await?;
-        let items = page
+        let mut items: Vec<_> = page
             .items
             .iter()
-            .map(|m| {
-                let mut summary = tournament_match_summary_from_record(m);
-                for side in &mut summary.sides {
-                    hydrate_side_team(side, &team_metas);
-                }
-                summary
-            })
+            .map(tournament_match_summary_from_record)
             .collect();
+        hydrate_tournament_summaries(dao, &page.items, items.iter_mut(), &team_metas).await?;
         Ok(ListTournamentMatchesResponse::Matches(Json(
             TournamentMatchPage {
                 items,

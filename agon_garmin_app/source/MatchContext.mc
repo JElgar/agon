@@ -240,8 +240,8 @@ class MatchContext {
         return side0Name + " vs " + side1Name;
     }
 
-    //! A side's display name. A side with no team, capped at 1 or 2
-    //! players, shows its players' names from `roster_preview`. Otherwise:
+    //! A side's display name. A side marked `identified_by_players` shows
+    //! its players' names from `roster_preview`. Otherwise:
     //! its custom `name`, else `team_name` ("Deleted team" if `team_id` is
     //! set without one). The API only returns the custom name, so this
     //! mirrors the web app's `sideDisplayName`. `null` when none apply,
@@ -265,11 +265,10 @@ class MatchContext {
         return null;
     }
 
-    //! The names of a small side's players, or `null` for a team's side, a
-    //! bigger one, or one nobody is on yet.
+    //! The names of a small side's players, or `null` for any other side or
+    //! one nobody is on yet.
     function playerNames(side as Dictionary) as String? {
-        var maxPlayers = side.get("max_players");
-        if (side.get("team_id") != null || maxPlayers == null || (maxPlayers as Number) > 2) {
+        if (side.get("identified_by_players") != true) {
             return null;
         }
         var roster = side.get("roster_preview");

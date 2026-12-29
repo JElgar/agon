@@ -571,7 +571,6 @@ export function TournamentPage() {
                 <FormSection title={completed ? "Final table" : "Wins by player"}>
                   <PlayerStandings
                     rows={standingsQuery.data ?? []}
-                    final={completed}
                     highlight={result?.entrantIds}
                   />
                 </FormSection>
@@ -1293,11 +1292,9 @@ function standingsEntrants(
  *  change every round. Ranked by wins. */
 function PlayerStandings({
   rows,
-  final,
   highlight,
 }: {
   rows: TournamentStandingsRow[];
-  final: boolean;
   highlight?: string[];
 }) {
   // A guest has no account to look up: the server sends their name.
@@ -1322,7 +1319,7 @@ function PlayerStandings({
       rows={rows}
       entrants={entrants}
       entrantHeading="Player"
-      winRate={final}
+      winRate
       highlight={highlight}
     />
   );
@@ -1339,7 +1336,8 @@ function StandingsTable({
   rows: TournamentStandingsRow[];
   entrants: Map<string, EntrantDisplay>;
   entrantHeading?: string;
-  /** Ends on the share of games won in place of draws and points. */
+  /** Ranks by wins and ends on the share of games won in place of points,
+   *  with draws shown only once there is one. */
   winRate?: boolean;
   highlight?: string[];
 }) {
@@ -1353,6 +1351,7 @@ function StandingsTable({
     );
   }
   const numeric = "px-1 py-2 text-center";
+  const showDrawn = !winRate || rows.some((r) => r.drawn > 0);
   return (
     <div className={CARD}>
       <table className="w-full text-sm">
@@ -1361,7 +1360,7 @@ function StandingsTable({
             <th className="px-1 py-2 text-left">{entrantHeading}</th>
             <th className={numeric}>P</th>
             <th className={numeric}>W</th>
-            {!winRate && <th className={numeric}>D</th>}
+            {showDrawn && <th className={numeric}>D</th>}
             <th className={numeric}>L</th>
             <th className={numeric}>{winRate ? "Win %" : "Pts"}</th>
           </tr>
@@ -1371,7 +1370,7 @@ function StandingsTable({
             .slice()
             .sort(
               (a, b) =>
-                b.points - a.points ||
+                (winRate ? 0 : b.points - a.points) ||
                 b.won - a.won ||
                 a.played - b.played ||
                 (entrants.get(a.entrant_id)?.name ?? a.entrant_id)
@@ -1404,7 +1403,7 @@ function StandingsTable({
                   </td>
                   <td className={numeric}>{row.played}</td>
                   <td className={numeric}>{row.won}</td>
-                  {!winRate && <td className={numeric}>{row.drawn}</td>}
+                  {showDrawn && <td className={numeric}>{row.drawn}</td>}
                   <td className={numeric}>{row.lost}</td>
                   <td className={cn(numeric, "font-extrabold")}>
                     {winRate

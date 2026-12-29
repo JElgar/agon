@@ -3,11 +3,12 @@ import { Check, ChevronRight, Clock, MapPin, Share2, Trophy } from 'lucide-react
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import type { components } from '@/types/api'
+import { GameScores } from '@/components/agon/GameScores'
 import { fetchClient } from '@/lib/api-client'
 import { Avatar } from '@/components/agon/Avatar'
 import { cn } from '@/lib/utils'
 import { sideDisplayName } from '@/lib/members'
-import { matchHeadline, singleGamePoints } from '@/lib/score'
+import { gameColumns, matchHeadline, singleGamePoints } from '@/lib/score'
 import {
   gamePointLabel,
   gameRow,
@@ -587,6 +588,47 @@ function FixtureLine({
         ? 'OFF'
         : time
   const name = (s: typeof a) => sideDisplayName(s) ?? 'TBC'
+  const games = match.status !== 'scheduled' && score && a && b ? gameColumns(rules, score) : null
+  if (games && score && a && b) {
+    const totals = matchHeadline(rules, score)
+    return (
+      <div className={cn('flex items-center gap-1.5 rounded-[10px] px-2.5 py-2 text-sm', highlight && 'bg-primary/10')}>
+        <span
+          className={cn(
+            'w-12 shrink-0 whitespace-nowrap text-xs font-bold',
+            isLive ? 'text-destructive' : 'text-muted-foreground',
+          )}
+        >
+          {status}
+        </span>
+        <span className="@container flex min-w-0 flex-1 flex-col gap-1">
+          {[
+            [a, b],
+            [b, a],
+          ].map(([side, other]) => {
+            const lost = !!winner && winner !== side.id
+            return (
+              <span key={side.id} className="flex items-center gap-1.5">
+                <span
+                  className={cn('min-w-0 flex-1 truncate', lost ? 'font-medium text-muted-foreground' : 'font-bold')}
+                >
+                  {name(side)}
+                </span>
+                <GameScores
+                  mine={games[side.id] ?? []}
+                  theirs={games[other.id] ?? []}
+                  total={totals[side.id] ?? 0}
+                  lost={lost}
+                  live={isLive}
+                  compact
+                />
+              </span>
+            )
+          })}
+        </span>
+      </div>
+    )
+  }
   const current = isLive && score && a && b ? inProgress(rules, score, a.id, b.id) : null
   return (
     <div className={cn('flex items-center gap-1.5 rounded-[10px] px-2.5 py-2 text-sm', highlight && 'bg-primary/10')}>

@@ -8,7 +8,7 @@ import { isSetsSport } from '@/lib/sports'
 import { FootballScoreFields } from '@/components/agon/FootballScoreFields'
 import { CricketScoreFields } from '@/components/agon/CricketScoreFields'
 import { NetballScoreFields } from '@/components/agon/NetballScoreFields'
-import { displayScore, headlineBySide, setsBySide } from '@/lib/score'
+import { displayScore, matchHeadline, setsBySide } from '@/lib/score'
 import { cricketProgressFromScore, matchTotalsBySide } from '@/lib/cricketScore'
 import { PendingInvitesNudge } from '@/components/agon/PendingInvitesNudge'
 import { sideDisplayName } from '@/lib/members'
@@ -19,11 +19,11 @@ type Score = components['schemas']['Score']
 
 /** A short "X–Y" summary of a score for the two given sides — used to show
  *  what the live/recorded score actually is when it disagrees with what's
- *  being saved. Cricket has no single headline number (see `headlineBySide`),
+ *  being saved. Cricket has no single headline number (see `headlineBySide` in `lib/score`),
  *  so it sums each side's runs across every innings played so far instead. */
-function scoreSummary(score: Score, aId: string, bId: string): string {
+function scoreSummary(match: Match, score: Score, aId: string, bId: string): string {
   const totals =
-    score.type === 'Cricket' ? matchTotalsBySide(cricketProgressFromScore(score)) : headlineBySide(score)
+    score.type === 'Cricket' ? matchTotalsBySide(cricketProgressFromScore(score)) : matchHeadline(match, score)
   return `${totals[aId] ?? 0}–${totals[bId] ?? 0}`
 }
 
@@ -343,7 +343,7 @@ export function MatchResultEditor({
       {conflict && (
         <div className="rounded-lg border border-warning/30 bg-warning/10 p-3">
           <p className="text-xs font-medium text-foreground">
-            This doesn't match the live/recorded score ({scoreSummary(conflict, aId, bId)}). Saving
+            This doesn't match the live/recorded score ({scoreSummary(match, conflict, aId, bId)}). Saving
             will overwrite it.
           </p>
         </div>

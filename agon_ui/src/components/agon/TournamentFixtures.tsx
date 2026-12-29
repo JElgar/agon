@@ -1,23 +1,33 @@
 import { Link } from "react-router-dom";
 import type { components } from "@/types/api";
 import { Avatar } from "@/components/agon/Avatar";
+import { GameScores } from "@/components/agon/GameScores";
 import { shortDate } from "@/lib/datetime";
 import { sideDisplayName } from "@/lib/members";
 import { cn } from "@/lib/utils";
-import { headlineBySide } from "@/lib/score";
+import { gameColumns, matchHeadline } from "@/lib/score";
 import { resolveSideColour } from "@/lib/sideColours";
 
 type TournamentMatchSummary = components["schemas"]["TournamentMatchSummary"];
 type Score = components["schemas"]["Score"];
+type Rules = Pick<components["schemas"]["Match"], "match_type" | "format">;
 
 /** One fixture as a card: its date, a status chip (full time, live, or the
  *  kick-off time while it's still to come), both sides with their score and
  *  the winner in bold. A finished football match also lists who scored. */
-export function TournamentMatchRow({ match }: { match: TournamentMatchSummary }) {
+export function TournamentMatchRow({
+  match,
+  rules,
+}: {
+  match: TournamentMatchSummary;
+  /** The sport and format the tournament's matches are played to. */
+  rules: Rules;
+}) {
   const winnerId = match.confirmed_score?.winner_side_id;
   const score = match.confirmed_score?.score;
-  const totals = score ? headlineBySide(score) : {};
+  const totals = score ? matchHeadline(rules, score) : {};
   const hasScore = match.status !== "scheduled" && score !== undefined;
+  const games = hasScore ? gameColumns(rules, score) : null;
   const scorers = score ? scorersLine(score) : null;
   const chip =
     match.status === "completed"
@@ -52,12 +62,13 @@ export function TournamentMatchRow({ match }: { match: TournamentMatchSummary })
           {chip}
         </span>
       </div>
-      {match.sides.slice(0, 2).map((side) => {
+      {match.sides.slice(0, 2).map((side, index) => {
+        const other = match.sides[1 - index];
         const name = sideDisplayName(side) ?? "Side";
         const decided = winnerId !== undefined;
         const won = winnerId === side.id;
         return (
-          <div key={side.id} className="flex min-h-9 items-center gap-2.5">
+          <div key={side.id} className="@container flex min-h-9 items-center gap-2.5">
             {side.team_id ? (
               <Avatar
                 name={name}
@@ -79,7 +90,15 @@ export function TournamentMatchRow({ match }: { match: TournamentMatchSummary })
             >
               {name}
             </span>
-            {hasScore && (
+            {games ? (
+              <GameScores
+                mine={games[side.id] ?? []}
+                theirs={(other && games[other.id]) || []}
+                total={totals[side.id] ?? 0}
+                lost={decided && !won}
+                live={match.status === "in_progress"}
+              />
+            ) : hasScore && (
               <span
                 className={cn(
                   "min-w-6 text-right font-display text-xl font-extrabold",

@@ -29,6 +29,7 @@ import {
 } from "@/lib/datetime";
 import { cn } from "@/lib/utils";
 import { SIDE_COLOURS, colourFromName } from "@/lib/sideColours";
+import { isSmallSide } from "@/lib/members";
 import type { TournamentEntry } from "@/lib/tournaments";
 import { useEntrantDisplays } from "@/pages/TournamentEntriesPage";
 
@@ -200,6 +201,8 @@ export function AddRoundSheet({
     index === 0 ? LIGHTS_COLOUR : DARKS_COLOUR;
   const colourOf = (name: string, index: 0 | 1) =>
     colourEdit[index] ??
+    // A round between small sides saves no names, only colours.
+    (last && !last.sides[index]?.name ? last.sides[index]?.colour : undefined) ??
     colourFromName(name) ??
     (name === last?.sides[index]?.name
       ? last.sides[index].colour
@@ -276,6 +279,15 @@ export function AddRoundSheet({
   const [editing, setEditing] = useState<"time" | "sides" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const wins = new Map(standings.map((r) => [r.entrant_id, r.won]));
+  // One or two a side are shown by their players' names, so need none of
+  // their own.
+  const onSide = (c: "a" | "b") => pool.filter((e) => choiceOf(e) === c);
+  const largestSide = Math.max(onSide("a").length, onSide("b").length);
+  const byPlayers = largestSide > 0 && isSmallSide(largestSide);
+  const sideTitle = (c: "a" | "b") => {
+    const fallback = c === "a" ? "Side A" : "Side B";
+    return byPlayers ? fallback : (c === "a" ? sideA : sideB) || fallback;
+  };
   const timeError =
     startsAt && isTooFarInPast(startsAt)
       ? `A match can't start more than ${MAX_START_HOURS_IN_PAST} hours in the past`
@@ -283,9 +295,8 @@ export function AddRoundSheet({
   const canSave =
     !!startsAt &&
     !timeError &&
-    sideA.trim() !== "" &&
-    sideB.trim() !== "" &&
-    sideA !== sideB;
+    (byPlayers ||
+      (sideA.trim() !== "" && sideB.trim() !== "" && sideA !== sideB));
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -299,13 +310,15 @@ export function AddRoundSheet({
         sides: [
           {
             client_id: "a",
-            name: sideA.trim(),
+            name: byPlayers ? undefined : sideA.trim(),
             colour: colourOf(sideA, 0),
+            max_players: byPlayers ? largestSide : undefined,
           },
           {
             client_id: "b",
-            name: sideB.trim(),
+            name: byPlayers ? undefined : sideB.trim(),
             colour: colourOf(sideB, 1),
+            max_players: byPlayers ? largestSide : undefined,
           },
         ],
         invites: [],
@@ -420,7 +433,7 @@ export function AddRoundSheet({
       </span>
     </button>
   );
-  const column = (c: "a" | "b", name: string) => {
+  const column = (c: "a" | "b") => {
     const members = pool.filter((e) => choiceOf(e) === c);
     return (
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-[14px] bg-muted p-2.5">
@@ -430,7 +443,7 @@ export function AddRoundSheet({
             style={{ background: sideColour(c) }}
           />
           <span className="min-w-0 flex-1 truncate">
-            {name || (c === "a" ? "Side A" : "Side B")}
+            {sideTitle(c)}
           </span>
           <span className="text-xs font-medium text-muted-foreground">
             {members.length}
@@ -491,7 +504,7 @@ export function AddRoundSheet({
               <p className="text-xs text-destructive">{timeError}</p>
             )}
             <SummaryRow
-              label="Sides"
+              label={byPlayers ? "Colours" : "Sides"}
               editing={editing === "sides"}
               onEdit={() => setEditing(editing === "sides" ? null : "sides")}
               summary={
@@ -500,7 +513,7 @@ export function AddRoundSheet({
                     className="size-3 shrink-0 rounded-full border border-black/10"
                     style={{ background: colourOf(sideA, 0) }}
                   />
-                  <span className="truncate">{sideA || "Side A"}</span>
+                  <span className="truncate">{sideTitle("a")}</span>
                   <span className="text-xs font-medium text-muted-foreground">
                     vs
                   </span>
@@ -508,7 +521,7 @@ export function AddRoundSheet({
                     className="size-3 shrink-0 rounded-full border border-black/10"
                     style={{ background: colourOf(sideB, 1) }}
                   />
-                  <span className="truncate">{sideB || "Side B"}</span>
+                  <span className="truncate">{sideTitle("b")}</span>
                 </span>
               }
             >
@@ -517,13 +530,17 @@ export function AddRoundSheet({
                 const label = index === 0 ? "Side A" : "Side B";
                 return (
                   <div key={index} className="flex flex-col gap-2">
-                    <Input
-                      aria-label={`${label} name`}
-                      value={name}
-                      onChange={(e) =>
-                        (index === 0 ? setSideA : setSideB)(e.target.value)
-                      }
-                    />
+                    {byPlayers ? (
+                      <span className="text-sm font-semibold">{label}</span>
+                    ) : (
+                      <Input
+                        aria-label={`${label} name`}
+                        value={name}
+                        onChange={(e) =>
+                          (index === 0 ? setSideA : setSideB)(e.target.value)
+                        }
+                      />
+                    )}
                     <ColourSwatches
                       label={`${label} colour`}
                       value={colourOf(name, index)}
@@ -618,8 +635,8 @@ export function AddRoundSheet({
               </p>
             )}
             <div className="flex gap-2">
-              {column("a", sideA)}
-              {column("b", sideB)}
+              {column("a")}
+              {column("b")}
             </div>
             {selectedEntry && selectedChoice && (
               <div className="flex items-center gap-2 rounded-[14px] bg-foreground p-2 text-background">
@@ -636,7 +653,8 @@ export function AddRoundSheet({
                       className="h-10 flex-1"
                       onClick={() => choose(selectedEntry.entrant_id, c)}
                     >
-                      Move to {(c === "a" ? sideA : sideB) || c.toUpperCase()}
+                      Move to{" "}
+                      {sideTitle(c)}
                     </Button>
                   ))}
                 {selectedChoice !== "out" && (
@@ -728,8 +746,16 @@ export function AddRoundSheet({
             ]),
           ),
           sides: [
-            { id: "a", name: sideA || "Side A", colour: colourOf(sideA, 0) },
-            { id: "b", name: sideB || "Side B", colour: colourOf(sideB, 1) },
+            {
+              id: "a",
+              name: sideTitle("a"),
+              colour: colourOf(sideA, 0),
+            },
+            {
+              id: "b",
+              name: sideTitle("b"),
+              colour: colourOf(sideB, 1),
+            },
           ],
           onChoose: (sideByMember) =>
             setChoices((prev) => {

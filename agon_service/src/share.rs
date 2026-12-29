@@ -319,24 +319,26 @@ fn spots_left_line(spots: Option<u32>) -> Option<String> {
 
 /// Keep the side name fallback order consistent with the apps.
 fn side_display_name(side: &MatchSide) -> Option<String> {
+    let players = (side.team_id.is_none() && mapping::has_roster_identity(side.max_players))
+        .then(|| {
+            mapping::roster_identity_name(
+                side.roster_preview
+                    .iter()
+                    .flatten()
+                    .map(|p| p.name.as_str()),
+            )
+        })
+        .flatten();
+    if players.is_some() {
+        return players;
+    }
     if let Some(name) = &side.name {
         return Some(name.clone());
     }
     if let Some(team) = &side.team_name {
         return Some(team.clone());
     }
-    if side.team_id.is_some() {
-        return Some("Deleted team".to_string());
-    }
-    if !mapping::has_roster_identity(side.max_players) {
-        return None;
-    }
-    mapping::roster_identity_name(
-        side.roster_preview
-            .iter()
-            .flatten()
-            .map(|p| p.name.as_str()),
-    )
+    side.team_id.is_some().then(|| "Deleted team".to_string())
 }
 
 /// Fall back to the match name when fewer than two sides have names.

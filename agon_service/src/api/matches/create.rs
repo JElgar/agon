@@ -519,22 +519,9 @@ pub(crate) async fn create_match(
         }
     }
 
-    // A side with no players has no roster to fall back on for its display
-    // name (see `MatchSide::name`'s chain: custom name -> team's name ->
-    // a small side's players' names), so it needs a team or an explicit
-    // name to be identifiable at all — e.g.
-    // recording a result against an opposition you don't know the roster of.
+    // No side may start over its cap.
     for side in &input.sides {
         let side_id = &side_ids[&side.client_id];
-        let has_players = player_records
-            .iter()
-            .any(|p| p.side_id.as_deref() == Some(side_id.as_str()));
-        if !has_players && side.team_id.is_none() && side.name.is_none() {
-            return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
-                "side `{}` has no players, so it needs a name or a team",
-                side.client_id
-            ))));
-        }
         if let Some(max) = side.max_players {
             let count = player_records
                 .iter()

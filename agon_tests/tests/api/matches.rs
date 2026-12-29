@@ -249,6 +249,24 @@ async fn unnamed_side_without_a_small_cap_is_rejected() {
     }
 }
 
+/// A small side needs no name even before anyone is on it, so its players
+/// can be added after the match is created.
+#[tokio::test]
+async fn empty_unnamed_side_capped_at_two_is_allowed() {
+    let (owner_config, _owner) = new_user().await;
+    let created = matches_post(
+        &owner_config,
+        side_name_rule_match(
+            models::MatchType::Padel,
+            ad_hoc_side("a", None, Some(2)),
+            &[],
+        ),
+    )
+    .await
+    .expect("create match");
+    assert!(created.sides.iter().any(|s| s.name.is_none()));
+}
+
 /// An unnamed side capped at 2 is allowed in any sport: the API returns no
 /// name, and the side's roster preview carries both players for clients to
 /// show instead.

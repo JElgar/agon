@@ -1,3 +1,4 @@
+import { isSmallSide } from '@/lib/members'
 import { CircleAlert } from 'lucide-react'
 import type { components } from '@/types/api'
 import type { TaggedPlayer } from '../PlayerSideEditor'
@@ -56,6 +57,7 @@ export interface TeamSideCardProps {
  */
 export function TeamSideCard(p: TeamSideCardProps) {
   const identityVisible = p.kind === 'oneoff' || (p.team !== null && p.sharedTeam)
+  const namedByPlayers = !p.team && p.maxPlayers.trim() !== '' && isSmallSide(Number(p.maxPlayers))
   return (
     <FormSection title={p.title}>
       <div className={CARD}>
@@ -67,7 +69,9 @@ export function TeamSideCard(p: TeamSideCardProps) {
 
         {!p.seriesMode && p.kind === 'oneoff' && (
           <span className="-mt-1 text-xs text-muted-foreground">
-            A name and colour just for this match, not a saved team.
+            {namedByPlayers
+              ? "Shown by its players' names, so it only needs a colour."
+              : 'A name and colour just for this match, not a saved team.'}
           </span>
         )}
 
@@ -84,19 +88,21 @@ export function TeamSideCard(p: TeamSideCardProps) {
 
         {identityVisible && (
           <>
-            <div className="flex flex-col gap-1">
-              <label htmlFor={`${p.idPrefix}-name`} className="text-xs font-semibold text-muted-foreground">
-                Side name
-              </label>
-              <input
-                id={`${p.idPrefix}-name`}
-                value={p.name}
-                onChange={(e) => p.onNameChange(e.target.value)}
-                placeholder="e.g. Whites"
-                maxLength={60}
-                className="h-[46px] rounded-xl border bg-card px-3 text-[15px] font-semibold outline-none placeholder:font-normal placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            </div>
+            {!namedByPlayers && (
+              <div className="flex flex-col gap-1">
+                <label htmlFor={`${p.idPrefix}-name`} className="text-xs font-semibold text-muted-foreground">
+                  Side name
+                </label>
+                <input
+                  id={`${p.idPrefix}-name`}
+                  value={p.name}
+                  onChange={(e) => p.onNameChange(e.target.value)}
+                  placeholder="e.g. Whites"
+                  maxLength={60}
+                  className="h-[46px] rounded-xl border bg-card px-3 text-[15px] font-semibold outline-none placeholder:font-normal placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+            )}
             <ColourSwatches label={`${p.title} colour`} value={p.colour} onChange={p.onColourChange} />
           </>
         )}

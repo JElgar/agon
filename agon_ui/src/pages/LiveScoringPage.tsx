@@ -16,10 +16,8 @@ import { LiveQueueStatus } from '@/components/agon/live/LiveQueueStatus'
 import { UndoLastEventButton } from '@/components/agon/live/UndoLastEventButton'
 import { CricketLiveScoringPage } from './CricketLiveScoringPage'
 import { NetballLiveScoringPage } from './NetballLiveScoringPage'
-import { rallySport } from '@/lib/rallyScore'
-import { RallyLiveScoringPage } from '@/pages/RallyLiveScoringPage'
-import { isTennisScored } from '@/lib/sports'
-import { TennisLiveScoringPage } from './TennisLiveScoringPage'
+import { racketSport } from '@/lib/racket'
+import { RacketLiveScoringPage } from './RacketLiveScoringPage'
 import { footballFormat } from '@/lib/matchFormat'
 import {
   currentMinute,
@@ -127,12 +125,9 @@ function SportLiveScoring({ match }: { match: Match }) {
   if (match.match_type === 'netball') {
     return <NetballLiveScoringPage match={match} />
   }
-  if (isTennisScored(match.match_type)) {
-    return <TennisLiveScoringPage match={match} />
-  }
-  const rally = rallySport(match.match_type)
-  if (rally) {
-    return <RallyLiveScoringPage match={match} sport={rally} />
+  const racket = racketSport(match.match_type)
+  if (racket) {
+    return <RacketLiveScoringPage match={match} sport={racket} />
   }
   return <FootballLiveScoringPage match={match} />
 }

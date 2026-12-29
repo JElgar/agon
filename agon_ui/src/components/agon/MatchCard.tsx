@@ -3,8 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronRight, Flame, MailOpen, MessageCircle, Share2, Trophy } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import type { components } from '@/types/api'
-import { isLiveScoredSport, isTennisScored } from '@/lib/sports'
-import { racketLiveExtras } from '@/lib/tennisScore'
+import { isLiveScoredSport } from '@/lib/sports'
+import { gamePointLabel, racketFormat, racketLiveExtras, racketSport } from '@/lib/racket'
 import { cn } from '@/lib/utils'
 import { useToggleLike } from '@/hooks/useToggleLike'
 import { isStartingSoon, relativeTime, scheduledDateTime } from '@/lib/datetime'
@@ -43,7 +43,8 @@ import { cricketFormat } from '@/lib/matchFormat'
 import {
   displayScore,
   footballGoalsFromScore,
-  headlineBySide,
+  matchHeadline,
+  singleGamePoints,
   headlineLabel,
   setLine,
   decidedSets,
@@ -263,7 +264,7 @@ export function MatchCard({
   const orderedMatch = { ...match, sides: orderedSides }
   const [sideA, sideB] = orderedSides
   const scoreInfo = displayScore(match)
-  const headline = scoreInfo ? headlineBySide(scoreInfo.score) : {}
+  const headline = scoreInfo ? matchHeadline(match, scoreInfo.score) : {}
   const sets = scoreInfo ? setLine(scoreInfo.score, orderedSides) : []
 
   const nameA = sideName(sideA, 'Side A')
@@ -328,10 +329,16 @@ export function MatchCard({
   // started without live scoring may still have a typed-in result.
   const racketScore = (isCurrentlyLive ? scoreQuery.data : null) ?? scoreInfo?.score ?? null
   const racketSets = setsBySide(racketScore)
-  // Badminton's per-game columns only have room for a normal match, so a long
-  // one without a games limit gets the wrapping pills and games won instead.
-  const badmintonAsPills =
-    match.match_type === 'badminton' && Math.max(0, ...Object.values(racketSets ?? {}).map((g) => g.length)) > 5
+  const racket = racketSport(match.match_type)
+  // A match of one game shows its points as each side's figure.
+  const singleGame = racketScore ? singleGamePoints(match, racketScore) : null
+  // Squash and table tennis show a pill per game. The others show a column per
+  // set or game, unless there are more of those than fit.
+  const racketAsPills =
+    !!singleGame ||
+    match.match_type === 'squash' ||
+    match.match_type === 'table_tennis' ||
+    Math.max(0, ...Object.values(racketSets ?? {}).map((g) => g.length)) > 5
   // Cricket's own state-of-game line ("England won by 4 wickets" / "...need
   // 200 to win" / "...lead by 30 runs") is a strictly better headline than
   // the generic "beat"/"vs" — it carries the margin, not just the winner —
@@ -440,7 +447,7 @@ export function MatchCard({
             startsAt={match.starts_at}
             onOpen={onOpen}
           />
-        ) : isTennisScored(match.match_type) || (match.match_type === 'badminton' && !badmintonAsPills) ? (
+        ) : racket && !racketAsPills ? (
           <TennisFeedCardBody
             match={orderedMatch}
             sideA={sideA}
@@ -448,6 +455,7 @@ export function MatchCard({
             nameA={nameA}
             nameB={nameB}
             sport={match.match_type}
+            unit={racketFormat(racket, match.format).games_per_set ? 'set' : 'game'}
             sets={racketSets}
             decided={decidedSets(racketScore)}
             aWon={aWon}
@@ -457,7 +465,7 @@ export function MatchCard({
             startsAt={match.starts_at}
             onOpen={onOpen}
           />
-        ) : match.match_type === 'squash' || match.match_type === 'table_tennis' || match.match_type === 'badminton' ? (
+        ) : racket ? (
           <SquashFeedCardBody
             match={orderedMatch}
             sideA={sideA}
@@ -467,7 +475,14 @@ export function MatchCard({
             sport={match.match_type}
             sets={racketSets}
             decided={decidedSets(racketScore)}
-            headline={racketScore ? headlineBySide(racketScore) : {}}
+            headline={
+              singleGame && isCurrentlyLive
+                ? liveGameLabels(racketFormat(racket, match.format), singleGame, sideA?.id, sideB?.id)
+                : racketScore
+                  ? matchHeadline(match, racketScore)
+                  : {}
+            }
+            singleGame={!!singleGame}
             aWon={aWon}
             bWon={bWon}
             isLive={isCurrentlyLive}
@@ -733,4 +748,16 @@ export function MatchCard({
       )}
     </div>
   )
+}
+
+/** A one-game match's live points, read as its format reads them (a game to 4
+ *  points as 15, 30, 40). */
+function liveGameLabels(
+  format: Parameters<typeof gamePointLabel>[2],
+  points: Record<string, number>,
+  sideA = '',
+  sideB = '',
+): Record<string, string> {
+  const [a, b] = [points[sideA] ?? 0, points[sideB] ?? 0]
+  return { [sideA]: gamePointLabel(a, b, format), [sideB]: gamePointLabel(b, a, format) }
 }

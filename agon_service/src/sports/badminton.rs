@@ -1,16 +1,14 @@
-//! Badminton: its API types and `Sport` impl. Scored by the rally, so all but
-//! the types is shared (see [`super::rally`]).
+//! Badminton: its API type names. Scored as every racket sport is, so the rest
+//! is shared (see [`super::racket`]).
 
-use agon_core::badminton::{BadmintonFormat, BadmintonLiveEvent};
-use agon_services_core::sports::badminton::{Badminton, BadmintonFormatRecord};
+use agon_services_core::sports::badminton::Badminton;
 
-use super::rally::rally_sport;
+use super::racket::racket_sport;
 
-rally_sport!(
+racket_sport!(
     Badminton,
-    core: badminton,
+    core: agon_core::badminton::Badminton,
     score: BadmintonScore,
     format: BadmintonFormat,
-    event: BadmintonLiveEvent,
-    record: BadmintonFormatRecord { games_to_win, points_per_game, point_cap }
+    event: BadmintonLiveEvent
 );

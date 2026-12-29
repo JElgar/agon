@@ -24,6 +24,15 @@ on:
       garmin:
         description: 'agon_garmin_app changed'
         value: ${{ jobs.changes.outputs.garmin }}
+      mobile_shared:
+        description: 'Shared mobile code, fixtures, Cargo files or the shared checks workflow changed'
+        value: ${{ jobs.changes.outputs.mobile_shared }}
+      android:
+        description: 'Android app, shared mobile inputs or the Android workflow changed'
+        value: ${{ jobs.changes.outputs.android }}
+      ios:
+        description: 'iOS app, shared mobile inputs or the iOS workflow changed'
+        value: ${{ jobs.changes.outputs.ios }}
       tests:
         description: 'agon_tests, or anything the generated OpenAPI client is built from, changed'
         value: ${{ jobs.changes.outputs.tests }}
@@ -36,6 +45,9 @@ jobs:
       worker: ${{ steps.worker.outputs.worker || steps.filter.outputs.worker }}
       ui: ${{ steps.ui.outputs.ui || steps.filter.outputs.ui }}
       garmin: ${{ steps.filter.outputs.garmin }}
+      mobile_shared: ${{ steps.filter.outputs.mobile_common == 'true' || steps.filter.outputs.mobile_shared == 'true' }}
+      android: ${{ steps.filter.outputs.mobile_common == 'true' || steps.filter.outputs.android == 'true' }}
+      ios: ${{ steps.filter.outputs.mobile_common == 'true' || steps.filter.outputs.ios == 'true' }}
       tests: ${{ steps.filter.outputs.tests }}
     steps:
       - uses: actions/checkout@v4

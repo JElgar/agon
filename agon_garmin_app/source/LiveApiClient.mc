@@ -712,6 +712,10 @@ class LiveApiClient {
             // the activity was paused between matches: pick it back up.
             action = recordingActionForPeriodWire(periodWire);
         }
+        if (action == :start && !getApp().tournamentFollower.mayRecord()) {
+            // A tournament match the wearer is not in: nothing to record.
+            action = null;
+        }
         if (action == :start) {
             // Another watch (or this one, on its own next poll after a
             // local tap) started a half while this device had the match

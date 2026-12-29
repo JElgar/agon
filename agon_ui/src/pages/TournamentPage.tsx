@@ -7,7 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ChevronLeft, MoreHorizontal, Plus, Users } from "lucide-react";
+import { ChevronLeft, MoreHorizontal, Plus, Share, Users } from "lucide-react";
 import { fetchClient } from "@/lib/api-client";
 import type { components } from "@/types/api";
 import { Button } from "@/components/ui/button";
@@ -39,7 +39,7 @@ import {
   MAX_START_HOURS_IN_PAST,
   isTooFarInPast,
 } from "@/lib/datetime";
-import { sideDisplayName } from "@/lib/members";
+import { shareLink, sideDisplayName } from "@/lib/members";
 import { cn } from "@/lib/utils";
 import {
   defaultSquadLabel,
@@ -68,7 +68,8 @@ import {
   useEntrantDisplays,
   type EntrantDisplay,
 } from "@/pages/TournamentEntriesPage";
-import { TournamentJoinBar } from "@/components/agon/TournamentJoinBar";
+import { TournamentJoinBar, hasTournamentJoinBar } from "@/components/agon/TournamentJoinBar";
+import { ShareTournamentSheet } from "@/components/agon/ShareJoinSheet";
 import { TournamentWhoCanJoin } from "@/components/agon/TournamentJoinSettings";
 
 type Tournament = components["schemas"]["Tournament"];
@@ -101,8 +102,10 @@ export function TournamentPage() {
   // Finishing a round lands back here on the rounds tab (`?tab=rounds`), with
   // the next round ready to start.
   const [searchParams] = useSearchParams();
-  const [tab, setTab] = useState<TournamentTab>(
-    searchParams.get("tab") === "rounds" ? "rounds" : "teams",
+  const [shareOpen, setShareOpen] = useState(false);
+  // `null` until a tab is picked, which opens on the first tab.
+  const [tab, setTab] = useState<TournamentTab | null>(
+    searchParams.get("tab") === "rounds" ? "rounds" : null,
   );
   // `?addRound=1` opens the Add round sheet, as finishing a round does.
   const afterScoring = searchParams.get("addRound") === "1";
@@ -250,11 +253,14 @@ export function TournamentPage() {
   const isAdmin = tournament.viewer_role != null;
   const requestCount = entries.filter((e) => e.status === "requested").length;
   const isTeamless = tournament.entry_audience === "players";
+  // Admins of a teamless tournament that hasn't started share through the
+  // sheet that offers a join link; otherwise the plain page link.
+  const canInviteByLink = isAdmin && isTeamless && tournament.status === "open";
   // Once it has started, the people in it are shown in one place: the pool
   // for a rotating tournament, otherwise each team (or squad) with its
   // roster. The last tab is the league table, the bracket, or the wins
   // table, with the tournament's stats under it.
-  const tabs: { id: TournamentTab; label: string }[] = isRotating
+  const orderedTabs: { id: TournamentTab; label: string }[] = isRotating
     ? [
         { id: "players", label: "Players" },
         { id: "rounds", label: "Rounds" },
@@ -268,10 +274,20 @@ export function TournamentPage() {
           label: tournament.format === "knockout" ? "Bracket" : "Table",
         },
       ];
-  const activeTab = tabs.some((x) => x.id === tab) ? tab : tabs[0].id;
+  // A finished tournament is about its result: the table (or bracket) comes
+  // first and is the tab it opens on, with the people last.
+  const tabs =
+    tournament.status === "completed" ? [...orderedTabs].reverse() : orderedTabs;
+  const activeTab = tabs.find((x) => x.id === tab)?.id ?? tabs[0].id;
 
   return (
-    <div className="mx-auto -mb-28 flex min-h-[calc(100dvh_-_6rem)] w-full max-w-xl flex-col gap-5 md:mb-0 md:min-h-0 md:max-w-2xl">
+    <div
+      className={cn(
+        "mx-auto flex w-full max-w-xl flex-col gap-5 md:max-w-2xl",
+        hasTournamentJoinBar(tournament) &&
+          "-mb-28 min-h-[calc(100dvh_-_6rem)] md:mb-0 md:min-h-0",
+      )}
+    >
       <div className="flex items-center gap-1">
         <Button
           variant="ghost"
@@ -292,6 +308,21 @@ export function TournamentPage() {
             {tournamentStatusLabel(tournament.status)}
           </p>
         </div>
+        <button
+          type="button"
+          aria-label="Share"
+          onClick={() =>
+            canInviteByLink
+              ? setShareOpen(true)
+              : shareLink(
+                  `${window.location.origin}/tournaments/${tournament.id}`,
+                  tournament.name,
+                )
+          }
+          className="flex size-11 items-center justify-center rounded-full text-foreground hover:bg-muted"
+        >
+          <Share className="size-[18px]" />
+        </button>
         {isRotating && tournament.status === "in_progress" && isAdmin && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -494,6 +525,13 @@ export function TournamentPage() {
       )}
 
       <TournamentJoinBar tournament={tournament} />
+      {canInviteByLink && (
+        <ShareTournamentSheet
+          tournament={tournament}
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+        />
+      )}
     </div>
   );
 }
@@ -1127,7 +1165,18 @@ function StandingsTable({
         <tbody>
           {rows
             .slice()
-            .sort((a, b) => b.points - a.points)
+            .sort(
+              (a, b) =>
+                b.points - a.points ||
+                b.won - a.won ||
+                a.played - b.played ||
+                (entrants.get(a.entrant_id)?.name ?? a.entrant_id)
+                  .toLowerCase()
+                  .localeCompare(
+                    (entrants.get(b.entrant_id)?.name ?? b.entrant_id).toLowerCase(),
+                  ) ||
+                a.entrant_id.localeCompare(b.entrant_id),
+            )
             .map((row) => {
               const entrant = entrants.get(row.entrant_id);
               const name = entrant?.name ?? row.entrant_id;

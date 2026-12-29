@@ -253,7 +253,7 @@ pub struct UserSummary {
 }
 
 #[derive(ApiResponse)]
-enum UserSummaryResponse {
+pub(crate) enum UserSummaryResponse {
     #[oai(status = 200)]
     Summary(Json<UserSummary>),
     #[oai(status = 404)]
@@ -273,6 +273,88 @@ fn layout(ext_last_12_months: u64) -> UserOverviewLayout {
 }
 
 // ── Endpoints ───────────────────────────────────────────────────────────────
+
+/// A player's record, form and stats in one sport or across all of them.
+pub(crate) async fn user_summary(
+    dao: &dao::Dao,
+    stats: &StatsStore,
+    user_id: String,
+    sport: Option<MatchType>,
+    from: Option<chrono::DateTime<chrono::Utc>>,
+    to: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<UserSummaryResponse> {
+    let os = store(stats);
+    if dao
+        .get_user(&user_id)
+        .await
+        .map_err(dao_internal)?
+        .is_none()
+    {
+        return Ok(UserSummaryResponse::NotFound(PlainText(
+            "user not found".into(),
+        )));
+    }
+    let tag = sport.as_ref().map(match_type_tag);
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let from_str = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    let to_str = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+    let (records, recent, next, best) = tokio::try_join!(
+        us::user_records(
+            os,
+            &user_id,
+            tag,
+            from_str.as_deref(),
+            to_str.as_deref(),
+            &now
+        ),
+        us::recent_results(os, &user_id, tag, LAST_N),
+        us::next_match(os, &user_id, tag, &now),
+        async {
+            match tag {
+                Some(tag) => {
+                    us::user_bests(os, &user_id, tag, from_str.as_deref(), to_str.as_deref()).await
+                }
+                None => Ok(Default::default()),
+            }
+        },
+    )
+    .map_err(stats_internal)?;
+
+    let streak = us::streak(&recent).map(|(o, count)| UserStreak {
+        outcome: outcome_from_str(&o),
+        count,
+    });
+    let last10 = last_n(&recent);
+    let form = recent.into_iter().take(FORM_LEN).map(result_item).collect();
+    Ok(UserSummaryResponse::Summary(Json(UserSummary {
+        user_id,
+        sport,
+        from,
+        to,
+        layout: layout(records.ext_last_12_months),
+        record: records.ext.into(),
+        league: records.league.into(),
+        cup: records.cup.into(),
+        friendly: records.friendly.into(),
+        squad: records.squad.into(),
+        pickup: records.pickup.into(),
+        overall: records.overall.into(),
+        sports: records
+            .by_sport
+            .into_iter()
+            .map(|(tag, r)| UserSportRecord {
+                sport: match_type_from_tag(&tag),
+                record: r.into(),
+            })
+            .collect(),
+        stats: match_stats_from_record(&records.stats),
+        bests: bests_from_record(&best),
+        form,
+        streak,
+        last10,
+        next_match: next.map(next_match_item),
+    })))
+}
 
 #[OpenApi]
 impl UserStatsApi {
@@ -303,78 +385,7 @@ impl UserStatsApi {
         Query(to): Query<Option<chrono::DateTime<chrono::Utc>>>,
     ) -> Result<UserSummaryResponse> {
         require_uid(dao, &jwt).await?;
-        let os = store(stats);
-        if dao
-            .get_user(&user_id)
-            .await
-            .map_err(dao_internal)?
-            .is_none()
-        {
-            return Ok(UserSummaryResponse::NotFound(PlainText(
-                "user not found".into(),
-            )));
-        }
-        let tag = sport.as_ref().map(match_type_tag);
-        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
-        let from_str = from.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-        let to_str = to.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
-        let (records, recent, next, best) = tokio::try_join!(
-            us::user_records(
-                os,
-                &user_id,
-                tag,
-                from_str.as_deref(),
-                to_str.as_deref(),
-                &now
-            ),
-            us::recent_results(os, &user_id, tag, LAST_N),
-            us::next_match(os, &user_id, tag, &now),
-            async {
-                match tag {
-                    Some(tag) => {
-                        us::user_bests(os, &user_id, tag, from_str.as_deref(), to_str.as_deref())
-                            .await
-                    }
-                    None => Ok(Default::default()),
-                }
-            },
-        )
-        .map_err(stats_internal)?;
-
-        let streak = us::streak(&recent).map(|(o, count)| UserStreak {
-            outcome: outcome_from_str(&o),
-            count,
-        });
-        let last10 = last_n(&recent);
-        let form = recent.into_iter().take(FORM_LEN).map(result_item).collect();
-        Ok(UserSummaryResponse::Summary(Json(UserSummary {
-            user_id,
-            sport,
-            from,
-            to,
-            layout: layout(records.ext_last_12_months),
-            record: records.ext.into(),
-            league: records.league.into(),
-            cup: records.cup.into(),
-            friendly: records.friendly.into(),
-            squad: records.squad.into(),
-            pickup: records.pickup.into(),
-            overall: records.overall.into(),
-            sports: records
-                .by_sport
-                .into_iter()
-                .map(|(tag, r)| UserSportRecord {
-                    sport: match_type_from_tag(&tag),
-                    record: r.into(),
-                })
-                .collect(),
-            stats: match_stats_from_record(&records.stats),
-            bests: bests_from_record(&best),
-            form,
-            streak,
-            last10,
-            next_match: next.map(next_match_item),
-        })))
+        user_summary(dao, stats, user_id, sport, from, to).await
     }
 }
 

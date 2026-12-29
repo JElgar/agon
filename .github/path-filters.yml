@@ -22,6 +22,23 @@ ui:
 garmin:
   - 'agon_garmin_app/**'
   - '.github/workflows/build-garmin.yml'
+# Common inputs affect both apps and the shared Rust checks. Each workflow
+# also runs independently when its own definition changes.
+mobile_common:
+  - 'agon_core/**'
+  - 'agon_core_mobile/**'
+  - 'agon_design/**'
+  - 'agon_mobile_tests/**'
+  - 'Cargo.toml'
+  - 'Cargo.lock'
+mobile_shared:
+  - '.github/workflows/build-mobile-shared.yml'
+android:
+  - 'agon_android/**'
+  - '.github/workflows/build-android.yml'
+ios:
+  - 'agon_ios/**'
+  - '.github/workflows/build-ios.yml'
 # The integration tests compile against the OpenAPI client generated from
 # agon_service's schema, so a change to the API (or anything it is built from)
 # can break them, as can a change to the tests themselves.

@@ -2,6 +2,9 @@
 const runtimeEnv = {
   VITE_SUPABASE_URL: '${VITE_SUPABASE_URL}',
   VITE_SUPABASE_ANON_KEY: '${VITE_SUPABASE_ANON_KEY}',
+  // When set, the web app signs in through Authorizer instead of Supabase.
+  VITE_AUTHORIZER_URL: '${VITE_AUTHORIZER_URL}',
+  VITE_AUTHORIZER_CLIENT_ID: '${VITE_AUTHORIZER_CLIENT_ID}',
   // Firebase Web SDK config for push notifications (see src/lib/firebase.ts).
   // All of these are the public, client-safe identifiers Firebase's own docs
   // ship straight into the bundle — nothing here is a secret. VAPID_KEY is the
@@ -40,6 +43,8 @@ export function getRuntimeEnv(): RuntimeEnv {
     return {
       VITE_SUPABASE_URL: import.meta.env.VITE_SUPABASE_URL,
       VITE_SUPABASE_ANON_KEY: import.meta.env.VITE_SUPABASE_ANON_KEY,
+      VITE_AUTHORIZER_URL: import.meta.env.VITE_AUTHORIZER_URL,
+      VITE_AUTHORIZER_CLIENT_ID: import.meta.env.VITE_AUTHORIZER_CLIENT_ID,
       VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY,
       VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
       VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID,

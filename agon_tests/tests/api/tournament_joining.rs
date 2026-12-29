@@ -69,6 +69,12 @@ async fn a_private_tournament_is_joined_through_a_join_link() {
         .await
         .expect("create join link");
 
+    // Asking again reuses the active link.
+    let again = tournaments_tournament_id_join_links_post(&owner, &tournament.id)
+        .await
+        .expect("create join link again");
+    assert_eq!(link.id, again.id);
+
     // Anyone can preview it before signing in.
     let public = Configuration {
         base_path: std::env::var("AGON_SERVICE_URL").expect("AGON_SERVICE_URL must be set"),

@@ -42,6 +42,7 @@ import { FollowListPage } from '@/pages/FollowListPage'
 import { SportStatsPage } from '@/pages/SportStatsPage'
 import { AcceptInvitePage } from '@/pages/AcceptInvitePage'
 import { JoinMatchPage } from '@/pages/JoinMatchPage'
+import { OAuthConsentPage } from '@/pages/OAuthConsentPage'
 import { JoinTournamentPage } from '@/pages/JoinTournamentPage'
 import { PairDevicePage } from '@/pages/PairDevicePage'
 import { PairedDevicesPage } from '@/pages/PairedDevicesPage'
@@ -49,6 +50,14 @@ import { MatchRecordingPage } from '@/pages/MatchRecordingPage'
 import { YoutubeConnectionPage } from '@/pages/YoutubeConnectionPage'
 import { TeamsPage } from '@/pages/TeamsPage'
 import { TeamPage } from '@/pages/TeamPage'
+import { TeamMatchesPage } from '@/pages/TeamMatchesPage'
+import { TeamLeaderboardPage } from '@/pages/TeamLeaderboardPage'
+import { TeamLeaguePage } from '@/pages/TeamLeaguePage'
+import { TeamFriendliesPage } from '@/pages/TeamFriendliesPage'
+import { TeamSquadPage } from '@/pages/TeamSquadPage'
+import { TeamSettingsPage } from '@/pages/TeamSettingsPage'
+import { CreateTeamPage } from '@/pages/CreateTeamPage'
+import { FindTeamPage } from '@/pages/FindTeamPage'
 import { useIsAdmin } from '@/hooks/useIsAdmin'
 import { currentUserQuery } from '@/hooks/useCurrentUser'
 import { CreatePage } from '@/pages/CreatePage'
@@ -61,6 +70,8 @@ import {
   type PendingInvite,
 } from '@/lib/pendingInvite'
 import { getHasProfileCache, setHasProfileCache } from '@/lib/profileGateCache'
+import { useLiveContext } from '@/hooks/useLiveScore'
+import { startLiveUploads } from '@/lib/liveQueue'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { identifyPosthogUser } from '@/lib/posthog'
 
@@ -91,6 +102,13 @@ function CenteredMessage({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen flex items-center justify-center">{children}</div>
   )
+}
+
+/** Uploads live scoring left on this device, whichever page is open. */
+function LiveQueueUploads() {
+  const { account, queryClient } = useLiveContext()
+  useEffect(() => startLiveUploads({ account, queryClient }), [account, queryClient])
+  return null
 }
 
 /** Gates an `/admin/...` route on `useIsAdmin`. Purely a UX nicety — the
@@ -190,8 +208,9 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/matches/new" element={<LogMatchPage />} />
           <Route
             path="/matches/scheduled"
-            element={<Navigate to="/matches/search?tab=scheduled" replace />}
+            element={<Navigate to="/matches" replace />}
           />
+          <Route path="/matches" element={<BrowseMatchesPage />} />
           <Route path="/matches/search" element={<BrowseMatchesPage />} />
           <Route path="/matches/:matchId" element={<MatchDetailPage />} />
           <Route path="/matches/:matchId/edit" element={<EditMatchPage />} />
@@ -200,7 +219,16 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/matches/:matchId/live" element={<LiveScoringPage />} />
           <Route path="/matches/:matchId/record" element={<MatchRecordingPage />} />
           <Route path="/teams" element={<TeamsPage />} />
+          <Route path="/teams/new" element={<CreateTeamPage />} />
+          <Route path="/teams/find" element={<FindTeamPage />} />
           <Route path="/teams/:teamId" element={<TeamPage />} />
+          <Route path="/teams/:teamId/squad" element={<TeamSquadPage />} />
+          <Route path="/teams/:teamId/settings" element={<TeamSettingsPage />} />
+          <Route path="/teams/:teamId/matches" element={<TeamMatchesPage />} />
+          <Route path="/teams/:teamId/leaderboard" element={<TeamLeaderboardPage />} />
+          <Route path="/teams/:teamId/league/:tournamentId" element={<TeamLeaguePage />} />
+          <Route path="/teams/:teamId/friendlies" element={<TeamFriendliesPage kind="friendly" />} />
+          <Route path="/teams/:teamId/squad-games" element={<TeamFriendliesPage kind="squad" />} />
           <Route path="/tournaments/new" element={<CreateTournamentPage />} />
           <Route path="/tournaments/:tournamentId" element={<TournamentPage />} />
           <Route path="/tournaments/:tournamentId/entries" element={<TournamentEntriesPage />} />
@@ -210,6 +238,7 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/join/:token" element={<JoinMatchPage />} />
           <Route path="/join-tournament/:token" element={<JoinTournamentPage />} />
           <Route path="/pair" element={<PairDevicePage />} />
+          <Route path="/oauth/consent" element={<OAuthConsentPage />} />
           <Route path="/search" element={<UserSearchPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/devices" element={<PairedDevicesPage />} />
@@ -294,7 +323,7 @@ function usePendingLinkCapture(): PendingInvite | null {
   return pending
 }
 
-/** Whether the signed-in Supabase account has completed Agon signup. */
+/** Whether the signed-in account has completed Agon signup. */
 type ProfileGate = 'has-profile' | 'needs-profile'
 
 function AuthenticatedApp() {
@@ -327,7 +356,6 @@ function AuthenticatedApp() {
   const gate = useQuery({
     queryKey: ['profile-gate'],
     enabled: !!session,
-    retry: false,
     queryFn: async ({ signal }): Promise<ProfileGate> => {
       try {
         const { data, response } = await fetchClient.GET('/users/me', { signal })
@@ -354,7 +382,7 @@ function AuthenticatedApp() {
     return <CenteredMessage>Loading…</CenteredMessage>
   }
 
-  if (user && recovering) {
+  if (recovering) {
     return (
       <CenteredMessage>
         <div className="w-full max-w-md">
@@ -443,6 +471,7 @@ function AuthenticatedApp() {
 
   return (
     <PushNotificationsProvider account={user.id}>
+      <LiveQueueUploads />
       <AppShell onSignOut={signOut} />
     </PushNotificationsProvider>
   )

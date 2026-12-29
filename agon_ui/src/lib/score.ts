@@ -1,4 +1,5 @@
 import type { components } from '@/types/api'
+import { finishedGames, rallyScoreFrom } from '@/lib/rallyScore'
 
 type Match = components['schemas']['Match']
 type Score = components['schemas']['Score']
@@ -62,9 +63,19 @@ export function headlineBySide(score: Score): Record<string, number> {
   if (score.type === 'Football') return { ...score.score }
   if (score.type === 'Netball') return { ...score.score }
   if (score.type === 'Cricket') return {}
-  // Sets: a side wins a set at index i if its games exceed every other side's.
+  if (score.type === 'Tennis' || score.type === 'Padel') return { ...score.sets_won }
+  if (score.type === 'Sets') return setsWonBySide(score.entries)
+  const finished = finishedGames(score)
+  return setsWonBySide(
+    Object.fromEntries(Object.entries(score.games).map(([sideId, games]) => [sideId, games.slice(0, finished)])),
+  )
+}
+
+/** How many sets each side won: a side wins a set at index i if its games
+ *  exceed every other side's. */
+function setsWonBySide(bySide: Record<string, number[]>): Record<string, number> {
   const out: Record<string, number> = {}
-  const entries = Object.entries(score.entries)
+  const entries = Object.entries(bySide)
   const setCount = Math.max(0, ...entries.map(([, sets]) => sets.length))
   for (const [sideId] of entries) out[sideId] = 0
   for (let i = 0; i < setCount; i++) {
@@ -86,11 +97,49 @@ export function headlineBySide(score: Score): Record<string, number> {
   return out
 }
 
+/** A racket sport's per-set numbers by side id, index-aligned across sides,
+ *  whether the result was typed in or scored live: games per set for tennis
+ *  and padel,
+ *  points per game for badminton, squash and table tennis. `null` for any
+ *  other score. */
+export function setsBySide(score: Score | null | undefined): Record<string, number[]> | null {
+  switch (score?.type) {
+    case 'Sets':
+      return score.entries
+    case 'Tennis':
+    case 'Padel':
+      return score.sets
+    case 'Badminton':
+    case 'Squash':
+    case 'TableTennis':
+      return startedGames(score.games)
+    default:
+      return null
+  }
+}
+
+/** `games` without a last one that hasn't had a point yet. */
+function startedGames(games: Record<string, number[]>): Record<string, number[]> {
+  const last = Math.max(0, ...Object.values(games).map((points) => points.length)) - 1
+  if (last < 0 || Object.values(games).some((points) => points[last])) return games
+  return Object.fromEntries(Object.entries(games).map(([sideId, points]) => [sideId, points.slice(0, last)]))
+}
+
+/** How many of a racket score's sets are decided, so not counting one that is
+ *  still being played or was left unfinished. */
+export function decidedSets(score: Score | null | undefined): number {
+  const rally = rallyScoreFrom(score)
+  if (rally) return finishedGames(rally)
+  if (score?.type === 'Tennis' || score?.type === 'Padel') return Object.values(score.sets_won).reduce((sum, n) => sum + n, 0)
+  return Math.max(0, ...Object.values(setsBySide(score) ?? {}).map((sets) => sets.length))
+}
+
 /** Per-set game scores in side order, e.g. "6–3 · 6–2". Empty for Simple scores. */
 export function setLine(score: Score, sides: MatchSide[]): string[] {
-  if (score.type !== 'Sets') return []
+  const games = setsBySide(score)
+  if (!games) return []
   const ordered = sides
-    .map((s) => score.entries[s.id])
+    .map((s) => games[s.id])
     .filter((s): s is number[] => Array.isArray(s))
   if (ordered.length < 2) return []
   const setCount = Math.max(...ordered.map((s) => s.length))
@@ -104,15 +153,5 @@ export function setLine(score: Score, sides: MatchSide[]): string[] {
 /** Short label for the headline unit, e.g. "sets" for racket sports, "full time" otherwise.
  *  Unused for a `Cricket` score — see `headlineBySide`. */
 export function headlineLabel(score: Score): string {
-  return score.type === 'Sets' ? 'sets' : 'full time'
-}
-
-/** A racket-sport `Score` — tennis/badminton/squash/table_tennis, whichever
- *  of them produced it — narrowed the same way `netballScoreFrom` narrows a
- *  `Score.Netball`. `null` for any other score type, or no score yet. */
-export type SetsScore = Extract<Score, { type: 'Sets' }>
-
-export function setsScoreFrom(score: Score | null | undefined): SetsScore | null {
-  if (!score || score.type !== 'Sets') return null
-  return score
+  return setsBySide(score) ? 'sets' : 'full time'
 }

@@ -297,8 +297,7 @@ export interface GoalContributionEntry {
 
 /** Every player who scored or assisted at least one goal, tallied across the
  *  whole match. Mirrors the backend's own "goal contributions" accounting
- *  (`agon_worker`'s per-match stat contribution, and
- *  `FootballStatsRecord::best_goal_contributions`): an own goal counts for
+ *  (`Football::match_stats` and the goal contributions best): an own goal counts for
  *  the scoring side on the board but is never credited to the player who
  *  put it in their own net, so it's excluded here too — only
  *  `assist_player_id`, which an own goal never carries anyway, would still

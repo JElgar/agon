@@ -25,6 +25,10 @@ const FORMAT_DEFAULT_HINT: Partial<Record<MatchType, string>> = {
   football: 'Skip it and the match uses 2 × 45 min with no extra time.',
   cricket: 'Skip it and the match uses T20 rules.',
   netball: 'Skip it and the match uses 4 × 15 min quarters.',
+  padel: 'Skip it and the match is best of 3 sets with a golden point.',
+  badminton: 'Skip it and the match is best of 3 games to 21.',
+  squash: 'Skip it and the match is best of 5 games to 11.',
+  table_tennis: 'Skip it and the match is best of 5 games to 11.',
 }
 
 /** What applies when no match format is picked; `undefined` for sports

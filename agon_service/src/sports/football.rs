@@ -10,6 +10,7 @@ use chrono::{DateTime, Utc};
 use poem_openapi::Object;
 
 use agon_core::football as scoring;
+use agon_core::sport::Sport as CoreSport;
 use agon_services_core::sports::football::{
     Football, FootballBestsRecord, FootballSideResultRecord,
 };
@@ -17,25 +18,24 @@ use agon_services_core::sports::football::{
     FootballCardColorRecord, FootballCardEventRecord, FootballFormatRecord,
     FootballGoalEventRecord, FootballLiveEventRecord, FootballMatchStatsRecord,
     FootballPenaltyShootoutKickRecord, FootballPeriodEventRecord, FootballPeriodRecord,
-    FootballScoreRecord, FootballStatsRecord, FootballSubstitutionEventRecord,
+    FootballScoreRecord, FootballSubstitutionEventRecord,
 };
 
-use crate::mapping::{best_figure_from_record, generic_stats_from_record, parse_ts, parse_ts_opt};
-use crate::models::{BestFigure, GenericPlayerStats};
+use crate::mapping::{parse_ts, parse_ts_opt};
+use crate::models::BestFigure;
 use crate::sports::Sport;
 
 impl Sport for Football {
     type Score = FootballScore;
     type Format = scoring::Format;
     type LiveEvent = scoring::LiveEvent;
-    type PlayerStats = FootballPlayerStats;
     type MatchStats = FootballMatchStats;
     type Bests = FootballBests;
     type SideResult = FootballSideResult;
 
-    fn new_score() -> FootballScore {
+    fn new_score(side_ids: &[String]) -> FootballScore {
         FootballScore {
-            inner: scoring::Score::new(),
+            inner: <scoring::Football as CoreSport>::new_score(side_ids),
             players: HashMap::new(),
         }
     }
@@ -46,11 +46,11 @@ impl Sport for Football {
         event: &scoring::LiveEvent,
         format: Option<&scoring::Format>,
     ) {
-        scoring::apply_event(&mut score.inner, occurred_at, event, format);
+        <scoring::Football as CoreSport>::apply_event(&mut score.inner, occurred_at, event, format);
     }
 
     fn winner(score: &FootballScore, side_ids: &[String]) -> Option<String> {
-        scoring::winner(&score.inner, side_ids)
+        <scoring::Football as CoreSport>::winner(&score.inner, side_ids)
     }
 
     fn side_ids(score: &FootballScore) -> Vec<&str> {
@@ -168,7 +168,7 @@ impl Sport for Football {
             None => None,
         };
         Some(FootballScore {
-            inner: scoring::Score {
+            inner: scoring::FootballScore {
                 score,
                 goals,
                 cards,
@@ -230,7 +230,7 @@ impl Sport for Football {
 
     fn score_from_record(rec: &FootballScoreRecord) -> FootballScore {
         FootballScore {
-            inner: scoring::Score {
+            inner: scoring::FootballScore {
                 score: rec.score.clone(),
                 goals: rec
                     .goals
@@ -327,19 +327,6 @@ impl Sport for Football {
         }
     }
 
-    fn stats_from_record(rec: &FootballStatsRecord) -> FootballPlayerStats {
-        FootballPlayerStats {
-            common: generic_stats_from_record(&rec.common),
-            goals: rec.goals as i32,
-            assists: rec.assists as i32,
-            best_goals: rec.best_goals.as_ref().map(best_figure_from_record),
-            best_goal_contributions: rec
-                .best_goal_contributions
-                .as_ref()
-                .map(best_figure_from_record),
-        }
-    }
-
     fn bests_from_record(rec: &FootballBestsRecord) -> FootballBests {
         let figure = |b: &agon_services_core::sports::bests::BestCount| BestFigure {
             value: b.value as i32,
@@ -375,7 +362,7 @@ impl Sport for Football {
 #[derive(Object)]
 pub(crate) struct FootballScore {
     #[oai(flatten)]
-    inner: scoring::Score,
+    inner: scoring::FootballScore,
     /// Live name/avatar for every player id referenced anywhere in `inner`
     /// — `goals`' scorer/assist, `cards`' player, `substitutions`' in/out —
     /// keyed by that same (match-scoped) player id. Same mechanism and
@@ -389,21 +376,6 @@ pub struct FootballBests {
     /// Most goals in a single match.
     pub best_goals: Option<BestFigure>,
     /// Most goals plus assists in a single match.
-    pub best_goal_contributions: Option<BestFigure>,
-}
-
-/// Lifetime football stats: the common counters plus goals/assists derived
-/// from every confirmed match's goal log.
-#[derive(Object)]
-pub struct FootballPlayerStats {
-    #[oai(flatten)]
-    pub common: GenericPlayerStats,
-    pub goals: i32,
-    pub assists: i32,
-    /// Most goals scored in a single match.
-    pub best_goals: Option<BestFigure>,
-    /// Most goals + assists combined in a single match — a more complete
-    /// "best game" than assists alone.
     pub best_goal_contributions: Option<BestFigure>,
 }
 
@@ -637,7 +609,7 @@ mod tests {
         let scores = vec![
             // A manually-entered football result: totals only, no detail.
             Score::Football(FootballScore {
-                inner: scoring::Score {
+                inner: scoring::FootballScore {
                     score: HashMap::from([
                         ("side_red".to_string(), 3),
                         ("side_blue".to_string(), 1),
@@ -654,7 +626,7 @@ mod tests {
             }),
             // A live-scored football result: full goal/card/sub detail.
             Score::Football(FootballScore {
-                inner: scoring::Score {
+                inner: scoring::FootballScore {
                     score: HashMap::from([
                         ("side_red".to_string(), 2),
                         ("side_blue".to_string(), 1),

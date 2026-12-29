@@ -7,10 +7,12 @@ import {
   DEFAULT_CRICKET_FORMAT,
   DEFAULT_FOOTBALL_FORMAT,
   DEFAULT_NETBALL_FORMAT,
+  rallyFormat,
   type CricketFormat,
   type FootballFormat,
   type MatchFormat,
   type NetballFormat,
+  type RallyFormat,
 } from '@/lib/matchFormat'
 
 /**
@@ -224,6 +226,52 @@ export function NetballFields({
   )
 }
 
+export function RallyFields({
+  value,
+  onChange,
+}: {
+  value: RallyFormat
+  onChange: (value: RallyFormat) => void
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-2 gap-2">
+        <NumberField
+          label="Games to win"
+          value={value.games_to_win}
+          min={1}
+          placeholder="No limit"
+          onChange={(v) => onChange({ ...value, games_to_win: v || undefined })}
+        />
+        <NumberField
+          label="Points per game"
+          value={value.points_per_game}
+          min={1}
+          onChange={(v) => onChange(withPoints(value, v || rallyFormat(value.sport, null).points_per_game))}
+        />
+      </div>
+      {value.sport === 'Badminton' && (
+        <div className="grid grid-cols-2 gap-2">
+          <NumberField
+            label="Points cap"
+            value={value.point_cap}
+            min={value.points_per_game}
+            onChange={(v) => onChange({ ...value, point_cap: Math.max(v ?? 0, value.points_per_game) })}
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** `format` with a new points target, moving badminton's cap up with it when
+ *  it would otherwise end games early. */
+function withPoints(format: RallyFormat, points: number): RallyFormat {
+  return format.sport === 'Badminton'
+    ? { ...format, points_per_game: points, point_cap: Math.max(format.point_cap, points) }
+    : { ...format, points_per_game: points }
+}
+
 /**
  * Sport-specific match format settings (half length, overs limit, penalty
  * runs, ...) — `null` while unset, in which case the app just falls back to
@@ -283,12 +331,12 @@ export function MatchFormatEditor({
               value={value}
               onChange={(v) => onChange({ sport: 'Netball', ...v })}
             />
-          ) : (
+          ) : value.sport === 'Football' ? (
             <FootballFields
               value={value}
               onChange={(v) => onChange({ sport: 'Football', ...v })}
             />
-          )}
+          ) : null}
         </div>
       )}
     </div>

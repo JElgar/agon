@@ -1,7 +1,6 @@
-use crate::access::{DeviceTouchCache, check_scope, require_uid_scoped};
+use crate::access::{DeviceTouchCache, require_all, require_uid_scoped};
 use crate::assets::Assets;
 use crate::auth::JwtClaims;
-use crate::auth::SCOPE_LIVE_SCORING;
 use crate::hydrate::{hydrate_match, tournaments_for_matches};
 use crate::mapping::{
     dao_internal, has_roster_identity, is_live_scored_sport, location_to_record,
@@ -18,6 +17,7 @@ use crate::permissions::{
     caller_is_match_admin, caller_match_authority_role, caller_side_admin_side_id,
 };
 use crate::util::{new_id, now_iso};
+use agon_core::scope::Scope;
 use agon_services_core::dao;
 use poem::http::StatusCode;
 
@@ -28,7 +28,7 @@ use poem_openapi::payload::{Json, PlainText};
 use tracing::info;
 
 #[derive(ApiResponse)]
-pub(super) enum UpdateMatchResponse {
+pub(crate) enum UpdateMatchResponse {
     #[oai(status = 200)]
     Match(Json<Match>),
 
@@ -49,7 +49,7 @@ pub(super) enum UpdateMatchResponse {
     Conflict(PlainText<String>),
 }
 
-pub(super) async fn update_match(
+pub(crate) async fn update_match(
     dao: &dao::Dao,
     assets: &Assets,
     device_touch: &DeviceTouchCache,
@@ -58,19 +58,28 @@ pub(super) async fn update_match(
     input: UpdateMatchInput,
 ) -> Result<UpdateMatchResponse> {
     info!("Updating match {match_id}");
-    // A paired watch may only finish a match (`status: completed`, scoring
-    // fields at most); it can't edit anything else about it.
-    check_scope(&jwt_data, Some(SCOPE_LIVE_SCORING))?;
-    let device_caller = jwt_data.device_scope.is_some();
-    if device_caller
+    // A credential holding `matches:write` edits like its user. Any other
+    // scoped credential (a paired watch, or an app approved for live scoring
+    // only) may only finish a match (`status: completed`, scoring fields at
+    // most); it can't edit anything else about it.
+    let finish_only = jwt_data
+        .granted_scopes()
+        .is_some_and(|granted| !granted.contains(&Scope::MatchesWrite));
+    let required_scope = if finish_only {
+        Scope::LiveScoring
+    } else {
+        Scope::MatchesWrite
+    };
+    require_all(&jwt_data, &[required_scope])?;
+    if finish_only
         && !(update_match_input_is_scoring_only(&input)
             && matches!(input.status, Some(crate::models::MatchStatus::Completed)))
     {
         return Ok(UpdateMatchResponse::Forbidden(PlainText(
-            "a paired device can only finish a match".into(),
+            "this credential can only finish a match".into(),
         )));
     }
-    let uid = require_uid_scoped(dao, device_touch, &jwt_data, SCOPE_LIVE_SCORING).await?;
+    let uid = require_uid_scoped(dao, device_touch, &jwt_data, required_scope).await?;
 
     // Load the current state (404 if missing).
     let agg = match dao.get_match(&match_id).await.map_err(dao_internal)? {
@@ -549,10 +558,10 @@ pub(super) async fn update_match(
             )));
         }
     }
-    // A watch finishing a live-scored match has no score of its own to
+    // A scoped caller finishing a live-scored match has no score of its own to
     // send, so it gets the one the live detail adds up to. Any other caller
     // still has to supply one.
-    let device_derived_score = if device_caller && input.score.is_none() {
+    let device_derived_score = if finish_only && input.score.is_none() {
         match dao
             .get_match_score(&match_id, &agg.match_.match_type)
             .await

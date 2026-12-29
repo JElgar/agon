@@ -319,6 +319,7 @@ impl TournamentJoiningApi {
     ///
     /// Admin only, players tournaments only. A many-use link: anyone who
     /// opens it can join while the tournament is open, up to `max_teams`.
+    /// Returns the existing active link if there is one.
     #[oai(path = "/tournaments/:tournament_id/join-links", method = "post")]
     async fn create_tournament_join_link(
         &self,
@@ -346,6 +347,16 @@ impl TournamentJoiningApi {
             return Ok(CreateTournamentJoinLinkResponse::ValidationError(
                 PlainText(reason),
             ));
+        }
+        // One link is enough: hand back the active one if there is one.
+        let existing = dao
+            .list_tournament_join_links(&tournament_id, None, 100)
+            .await
+            .map_err(dao_internal)?;
+        if let Some(found) = existing.items.iter().find(|l| l.revoked_at.is_none()) {
+            return Ok(CreateTournamentJoinLinkResponse::JoinLink(Json(
+                tournament_join_link_from_record(found),
+            )));
         }
         let link = dao::records::JoinLinkRecord {
             id: new_id(),

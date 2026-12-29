@@ -53,7 +53,9 @@ impl Dao {
         }
     }
 
-    /// Fetch a tournament by id. `None` if absent.
+    /// Fetch a tournament by id. Status transitions read this record to build
+    /// their response and to validate the very next request, so both reads
+    /// must see the last committed write.
     #[tracing::instrument(skip(self))]
     pub async fn get_tournament(&self, tournament_id: &str) -> DaoResult<Option<TournamentRecord>> {
         let out = self
@@ -62,6 +64,7 @@ impl Dao {
             .table_name(self.table())
             .key(ATTR_PK, s(Pk::Tournament(tournament_id.into()).to_string()))
             .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .consistent_read(true)
             .send()
             .await
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;

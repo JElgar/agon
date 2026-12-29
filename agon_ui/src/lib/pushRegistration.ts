@@ -1,6 +1,6 @@
 import { deleteToken, getMessaging, getToken, isSupported, type Messaging } from 'firebase/messaging'
 import { firebaseConfig, getFirebaseApp, isFirebaseConfigured, vapidKey } from '@/lib/firebase'
-import { supabase } from '@/lib/supabase'
+import { auth } from '@/lib/auth'
 
 // Store the account that opted in, and the exact registration to detach.
 // A browser-wide "true" must never opt the next account in.
@@ -76,7 +76,7 @@ async function registerAndGetToken(): Promise<{ messaging: Messaging; token: str
 }
 
 export async function attachPush(account: string, attempt: number) {
-  const { data: { session } } = await supabase.auth.getSession()
+  const session = await auth.getSession()
   if (attempt !== generation || session?.user.id !== account) return
   const { messaging, token } = await registerAndGetToken()
   if (attempt !== generation) return

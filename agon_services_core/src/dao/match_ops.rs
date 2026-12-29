@@ -1256,12 +1256,7 @@ impl Dao {
         match_id: &str,
         record: &MatchScoreRecord,
     ) -> DaoResult<()> {
-        let item = to_item(
-            &Pk::Match(match_id.into()),
-            &Sk::Score(record.sport.clone()),
-            TYPE_MATCH_SCORE,
-            record,
-        )?;
+        let item = self.match_score_item(match_id, record)?;
         self.client
             .put_item()
             .table_name(self.table())
@@ -1270,6 +1265,20 @@ impl Dao {
             .await
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
         Ok(())
+    }
+
+    /// The score record's item, for writing alone or inside a transaction.
+    pub(super) fn match_score_item(
+        &self,
+        match_id: &str,
+        record: &MatchScoreRecord,
+    ) -> DaoResult<std::collections::HashMap<String, AttributeValue>> {
+        to_item(
+            &Pk::Match(match_id.into()),
+            &Sk::Score(record.sport.clone()),
+            TYPE_MATCH_SCORE,
+            record,
+        )
     }
 
     /// Build a match-player item, projecting players with a linked user into GSI1

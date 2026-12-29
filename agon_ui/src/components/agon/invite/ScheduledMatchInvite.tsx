@@ -9,12 +9,14 @@ import {
   LogOut,
   MoreVertical,
   Pencil,
+  Plus,
   Radio,
   Repeat,
   Share,
   UserMinus,
   UserPlus,
 } from 'lucide-react'
+import { isLiveScoredSport, liveScoringPath } from '@/lib/sports'
 import type { components } from '@/types/api'
 import { fetchClient } from '@/lib/api-client'
 import { PinnedActionBar } from '@/components/agon/PinnedActionBar'
@@ -44,16 +46,17 @@ import { InvitationResponseDialog } from '@/components/agon/InvitationResponseDi
 import { LeaveMatchDialog } from '@/components/agon/invite/LeaveMatchDialog'
 import { WaitlistSection } from '@/components/agon/WaitlistSection'
 import { MatchJoinSettingsEditor } from '@/components/agon/MatchJoinSettingsEditor'
+import { MatchResultEditor } from '@/components/agon/MatchResultEditor'
 import { ConvertScheduledMatch } from '@/components/agon/ConvertScheduledMatch'
 import { useJoinMatch } from '@/hooks/useJoinMatch'
 import { MatchRosterEditor } from '@/components/agon/MatchRosterEditor'
 import { InvitePlayers } from '@/components/agon/InvitePlayers'
-import { MatchJoinLinksDialog } from '@/components/agon/MatchJoinLinksDialog'
 import { MatchComments } from '@/components/agon/MatchComments'
 import { useSetMatchPlayerRole } from '@/hooks/useSetMatchPlayerRole'
 import {
   inviteLink,
   memberAvatarUrl,
+  isHeadToHead,
   memberInviteToken,
   memberName,
   myPendingInvitation,
@@ -100,13 +103,6 @@ const INVITE_TABS: { id: InviteTab; label: string }[] = [
   { id: 'teams', label: 'Teams' },
 ]
 
-/** Sport that records live events as it's played (the other sports are
- *  scored after the fact via `LogMatchPage`) — the only ones with
- *  somewhere for "Start scoring" to actually send an admin. */
-function isLiveScoredSport(matchType: Match['match_type']): boolean {
-  return matchType === 'football' || matchType === 'cricket' || matchType === 'netball'
-}
-
 /** "MON" / "29" — the desktop layout's mini date tile (`DesktopInvite.dc.html`). */
 function dateTileParts(startsAt: string): { month: string; day: string } {
   const d = new Date(startsAt)
@@ -126,6 +122,62 @@ function OrganizerRow({ organiser }: { organiser: MatchPlayer }) {
         Organised by <b className="font-semibold text-foreground">{memberName(organiser.member)}</b>
       </span>
     </div>
+  )
+}
+
+/** The "you vs opponent" card for a head-to-head match — the same two
+ *  circles the create flow's singles picker shows. An empty slot is an open
+ *  spot; the organiser taps it to invite someone. */
+function HeadToHeadCard({
+  match,
+  going,
+  currentUserId,
+  canInvite,
+  onInvite,
+}: {
+  match: Match
+  going: MatchPlayer[]
+  currentUserId: string | undefined
+  canInvite: boolean
+  onInvite: () => void
+}) {
+  const slot = (side: MatchSide) => {
+    const player = going.find((p) => p.side_id === side.id)
+    if (player) {
+      const isYou = player.member.type === 'User' && player.member.user_id === currentUserId
+      return (
+        <div className="flex min-w-0 flex-col items-center gap-2 text-center">
+          <PersonAvatar name={memberName(player.member)} imageUrl={memberAvatarUrl(player.member)} size={56} />
+          <span className="max-w-full truncate text-sm font-bold">{isYou ? 'You' : memberName(player.member)}</span>
+        </div>
+      )
+    }
+    const circle = (
+      <span className="flex size-14 items-center justify-center rounded-full border-[1.5px] border-dashed border-primary/50 text-primary">
+        <Plus className="size-5" />
+      </span>
+    )
+    return canInvite ? (
+      <button type="button" onClick={onInvite} className="flex flex-col items-center gap-2 text-primary">
+        {circle}
+        <span className="text-sm font-bold">Invite opponent</span>
+      </button>
+    ) : (
+      <div className="flex flex-col items-center gap-2 text-muted-foreground">
+        {circle}
+        <span className="text-sm font-bold">Open spot</span>
+      </div>
+    )
+  }
+  const [a, b] = match.sides
+  return (
+    <Card className="grid grid-cols-[1fr_auto_1fr] items-center gap-2.5 px-3.5 py-[18px]">
+      {slot(a)}
+      <span className="flex h-[26px] items-center rounded-full bg-accent px-2.5 text-[11px] font-bold text-accent-foreground">
+        vs
+      </span>
+      {slot(b)}
+    </Card>
   )
 }
 
@@ -205,19 +257,14 @@ export function ScheduledMatchInvite({
   const viewerGoing = going.some((p) => p.member.type === 'User' && p.member.user_id === currentUserId)
   const { month, day } = dateTileParts(match.starts_at)
   const description = `${sideLabel(sideA, 'Side A')} vs ${sideLabel(sideB, 'Side B')}`
-  // Football/netball gate the clock behind a short pre-match setup screen;
-  // cricket has no equivalent step and goes straight into scoring — same
-  // split `MatchDetailPage` uses for its own "Start scoring" entry.
-  const liveEntryPath =
-    match.match_type === 'cricket' || match.match_type === 'netball'
-      ? `/matches/${match.id}/live`
-      : `/matches/${match.id}/live/setup`
+  const liveEntryPath = liveScoringPath(match)
 
   const invitation = myPendingInvitation(match, currentUserId)
   const [tab, setTab] = useState<InviteTab>('details')
   const [action, setAction] = useState<'accept' | 'decline' | null>(null)
   const [editingRoster, setEditingRoster] = useState(false)
   const [inviting, setInviting] = useState(false)
+  const [addingResult, setAddingResult] = useState(false)
   const [commentsOpen, setCommentsOpen] = useState(false)
 
   // Team self-join (no invitation, no token — just an accepted member of a
@@ -386,6 +433,18 @@ export function ScheduledMatchInvite({
 
           {tab === 'details' && (
             <>
+              {isHeadToHead(match) && match.sides.length === 2 ? (
+                <HeadToHeadCard
+                  match={match}
+                  going={going}
+                  currentUserId={currentUserId}
+                  canInvite={canEdit}
+                  onInvite={() => {
+                    setTab('teams')
+                    setInviting(true)
+                  }}
+                />
+              ) : (
               <Card className="flex flex-col gap-3.5 p-[18px]">
                 <div className="flex items-baseline gap-2">
                   <span className="font-display text-[30px] font-extrabold">{going.length} going</span>
@@ -402,6 +461,7 @@ export function ScheduledMatchInvite({
                   </div>
                 )}
               </Card>
+              )}
 
               {canEdit && isLiveScoredSport(match.match_type) && (
                 <Link
@@ -411,8 +471,22 @@ export function ScheduledMatchInvite({
                   <Radio className="size-5" /> Start scoring
                 </Link>
               )}
+              {canEdit && !addingResult && (
+                <Button
+                  variant={isLiveScoredSport(match.match_type) ? 'outline' : 'default'}
+                  className={
+                    isLiveScoredSport(match.match_type)
+                      ? 'h-12 gap-2 rounded-2xl text-base font-bold'
+                      : 'h-12 gap-2 rounded-2xl bg-foreground text-base font-bold text-background hover:opacity-90'
+                  }
+                  onClick={() => setAddingResult(true)}
+                >
+                  <Pencil className="size-5" /> Add result
+                </Button>
+              )}
+              {canEdit && addingResult && <MatchResultEditor match={match} onDone={() => setAddingResult(false)} />}
 
-              {going.length > 0 && (
+              {going.length > 0 && !(isHeadToHead(match) && match.sides.length === 2) && (
                 <Card className="flex flex-col p-0">
                   <span className="px-[18px] pt-3 pb-1 text-[13px] font-semibold text-muted-foreground">
                     Who's going
@@ -517,7 +591,7 @@ export function ScheduledMatchInvite({
               <WaitlistSection match={match} currentUserId={currentUserId} canManage={canEdit} />
 
               {canEdit && <MatchJoinSettingsEditor match={match} canManage={canEdit} />}
-              {canEdit && !match.series_id && !match.tournament && (
+              {canEdit && !match.series_id && !match.tournament && !isHeadToHead(match) && (
                 <ConvertScheduledMatch match={match} />
               )}
 
@@ -553,11 +627,6 @@ export function ScheduledMatchInvite({
                       <UserPlus className="size-4" /> Invite players
                     </Button>
                   )}
-                  <MatchJoinLinksDialog match={match}>
-                    <Button variant="outline" className="gap-1.5 rounded-full">
-                      <Link2 className="size-4" /> Join links
-                    </Button>
-                  </MatchJoinLinksDialog>
                 </div>
               )}
               {canEdit && editingRoster && (

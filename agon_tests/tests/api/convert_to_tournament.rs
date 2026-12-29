@@ -6,7 +6,7 @@
 //! whatever the goals recorded on it add up to — the same source the conversion
 //! endpoint reads when it ends a round.
 
-use crate::support::assertions::{assert_status, assert_status_with_content};
+use crate::support::assertions::{assert_status, assert_status_with_content, eventually};
 use crate::support::auth::new_user;
 use crate::support::live::{append_live_events_raw, netball_goal_event_json};
 use crate::support::matches::{
@@ -456,9 +456,15 @@ async fn converting_a_series_match_shows_the_tournament_in_the_series() {
         get(&owner, &first_id).await.series_id.as_deref(),
         Some(series_id.as_str())
     );
-    let before = match_series_series_id_get(&owner, &series_id)
-        .await
-        .expect("get series");
+    // Occurrence generation runs asynchronously after creation; take the
+    // baseline once it has settled so the later comparison isn't racing it.
+    let before = eventually("series to finish generating occurrences", || async {
+        let series = match_series_series_id_get(&owner, &series_id)
+            .await
+            .expect("get series");
+        (series.status != models::MatchSeriesStatus::Generating).then_some(series)
+    })
+    .await;
 
     // Play, then convert with one player from each side swapping.
     score_goals(&owner, &first_id, 0, &[(&bibs_id, 2), (&skins_id, 1)]).await;
@@ -1122,4 +1128,9 @@ async fn ending_a_rotating_tournament_completes_it() {
 
     let again = tournaments_tournament_id_end_post(&t.owner, &tournament_id).await;
     assert_status(again, reqwest::StatusCode::BAD_REQUEST);
+
+    let saved = tournaments_tournament_id_get(&t.owner, &tournament_id)
+        .await
+        .expect("read back ended tournament");
+    assert_eq!(saved.status, "completed");
 }

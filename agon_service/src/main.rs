@@ -17,6 +17,7 @@ mod live_score;
 mod mapping;
 mod match_format;
 mod match_rules;
+mod mcp;
 mod media;
 mod membership;
 mod middleware;
@@ -43,7 +44,7 @@ use clap::{Parser, Subcommand};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use poem::listener::TcpListener;
 use poem::middleware::{Cors, Tracing};
-use poem::{EndpointExt, Route, Server, get};
+use poem::{EndpointExt, Route, RouteMethod, Server, get};
 use poem_openapi::OpenApiService;
 use std::fs::File;
 use std::io::Write;
@@ -115,13 +116,14 @@ async fn main() {
             info!("Starting up server");
 
             let ui = api_service.scalar();
+            let openapi_spec = api_service.spec();
 
             let table = std::env::var("AGON_TABLE_NAME").unwrap_or_else(|_| "agon".to_string());
             let dao = dao::Dao::from_env(table).await;
 
             // Object storage: presigned S3 uploads + CloudFront serving URLs.
             let assets = Assets::from_env().await;
-
+            let device_touch = DeviceTouchCache::new();
             // The web app's public base URL, for the share/unfurl pages below to
             // build the SPA URL a real visitor is bounced on to (see
             // `share::UiBaseUrl`). Same env var and trailing-slash trim as
@@ -145,6 +147,14 @@ async fn main() {
                     error!("OpenSearch is required, refusing to start: {e}");
                     std::process::exit(1);
                 }),
+            );
+
+            let mcp_service = mcp::McpService::new(
+                dao.clone(),
+                device_touch.clone(),
+                assets.clone(),
+                stats_store.clone(),
+                &openapi_spec,
             );
 
             // Temporal, for `POST`/`GET /admin/opensearch/backfill` — starts
@@ -207,13 +217,47 @@ async fn main() {
                     "/devices/pairing-codes/:code/qr.png",
                     get(qr::render_pairing_qr),
                 )
+                .at(
+                    "/mcp",
+                    RouteMethod::new()
+                        .post(mcp::McpEndpoint::new(mcp_service.clone(), verifier.clone()))
+                        .get(mcp::McpEndpoint::new(mcp_service, verifier.clone())),
+                )
+                .at(
+                    "/oauth/register",
+                    RouteMethod::new().post(mcp::register_client),
+                )
+                .at(
+                    "/.well-known/oauth-protected-resource",
+                    get(mcp::well_known),
+                )
+                .at(
+                    "/.well-known/oauth-protected-resource/mcp",
+                    get(mcp::well_known),
+                )
+                .at(
+                    "/.well-known/oauth-authorization-server",
+                    get(mcp::authorization_server_metadata),
+                )
+                .at(
+                    "/.well-known/oauth-authorization-server/mcp",
+                    get(mcp::authorization_server_metadata),
+                )
+                .at(
+                    "/.well-known/openid-configuration",
+                    get(mcp::authorization_server_metadata),
+                )
+                .at(
+                    "/.well-known/openid-configuration/mcp",
+                    get(mcp::authorization_server_metadata),
+                )
                 .nest("/", api_service)
                 .nest("/docs", ui)
                 .nest("/share", share::routes())
                 .with(cors)
                 .around(admin_auth_middleware)
                 .data(dao)
-                .data(DeviceTouchCache::new())
+                .data(device_touch)
                 .data(stats_store)
                 .data(backfill_temporal)
                 .data(verifier)
@@ -263,6 +307,8 @@ async fn main() {
                 role: None,
                 email,
                 device_scope: None,
+                client_id: None,
+                scope: None,
             };
 
             let mut header = Header::new(Algorithm::ES256);

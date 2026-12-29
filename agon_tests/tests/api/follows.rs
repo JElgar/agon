@@ -130,3 +130,43 @@ async fn team_followers_list_includes_the_follower() {
         .expect("team followers");
     assert!(followers.items.iter().any(|u| u.id == follower.profile.id));
 }
+
+#[tokio::test]
+async fn followed_teams_lists_a_followed_team_until_unfollowed() {
+    let (owner_config, _owner) = new_user().await;
+    let team = teams_post(
+        &owner_config,
+        models::CreateTeamInput {
+            name: "Followed Team".to_string(),
+            logo_asset_id: None,
+            invited_user_ids: vec![],
+            invited_external_names: vec![],
+            invited_role: None,
+        },
+    )
+    .await
+    .expect("create team");
+
+    let (follower_config, _follower) = new_user().await;
+    teams_team_id_follow_post(&follower_config, &team.id)
+        .await
+        .expect("follow team");
+
+    let followed = users_me_followed_teams_get(&follower_config, None, None)
+        .await
+        .expect("followed teams");
+    let item = followed
+        .items
+        .iter()
+        .find(|t| t.id == team.id)
+        .expect("followed team listed");
+    assert!(item.is_followed_by_me);
+
+    teams_team_id_follow_delete(&follower_config, &team.id)
+        .await
+        .expect("unfollow team");
+    let followed = users_me_followed_teams_get(&follower_config, None, None)
+        .await
+        .expect("followed teams");
+    assert!(followed.items.iter().all(|t| t.id != team.id));
+}

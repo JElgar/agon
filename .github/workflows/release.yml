@@ -46,6 +46,21 @@ jobs:
       release: true
     secrets: inherit
 
+  build-mobile-shared:
+    needs: changes
+    if: needs.changes.outputs.mobile_shared == 'true'
+    uses: ./.github/workflows/build-mobile-shared.yml
+
+  build-android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    uses: ./.github/workflows/build-android.yml
+
+  build-ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    uses: ./.github/workflows/build-ios.yml
+
   publish-service:
     needs: [changes, build-service]
     if: needs.changes.outputs.service == 'true'

@@ -11,7 +11,7 @@ use crate::models::{
     TournamentFormat, TournamentGenerationInput, TournamentMatchPage, TournamentSeeding,
     TournamentStandings, TournamentStandingsRow,
 };
-use crate::pagination::page_limit;
+use crate::pagination::{MAX_PAGE_LIMIT, page_limit};
 use crate::permissions::{caller_is_tournament_admin, caller_tournament_authority_role};
 use crate::util::{new_id, now_iso};
 use agon_services_core::dao;
@@ -69,7 +69,7 @@ enum CancelTournamentResponse {
     #[oai(status = 200)]
     Tournament(Json<Tournament>),
 
-    /// The tournament is already `"completed"`/`"cancelled"`.
+    /// The tournament is already `"completed"`.
     #[oai(status = 400)]
     ValidationError(PlainText<String>),
 
@@ -686,9 +686,10 @@ impl TournamentsApi {
         )))
     }
 
-    /// Cancel a tournament (organiser-only). Doesn't touch any already-generated
-    /// matches — same posture as cancelling a series' remaining occurrences
-    /// without retracting the ones already created.
+    /// Cancel a tournament (organiser-only), along with every match of it
+    /// that hasn't been completed. Completed matches keep their results.
+    /// Safe to repeat: cancelling a cancelled tournament cancels any match
+    /// still left over.
     #[oai(path = "/tournaments/:tournament_id/cancel", method = "post")]
     async fn cancel_tournament(
         &self,
@@ -713,19 +714,30 @@ impl TournamentsApi {
                 "only the tournament's owner or an admin can cancel it".into(),
             )));
         }
-        if !matches!(tournament.status.as_str(), "open" | "in_progress") {
+        if tournament.status == "completed" {
             return Ok(CancelTournamentResponse::ValidationError(PlainText(
-                format!("tournament is already `{}`", tournament.status),
+                "tournament is already `completed`".into(),
             )));
         }
-        dao.set_tournament_status(&tournament_id, &tournament.status, "cancelled")
-            .await
-            .map_err(dao_internal)?;
+        // The tournament goes first, so no new round can be added while its
+        // matches are being cancelled.
+        if tournament.status != "cancelled" {
+            dao.set_tournament_status(&tournament_id, &tournament.status, "cancelled")
+                .await
+                .map_err(dao_internal)?;
+        }
         let tournament = dao
             .get_tournament(&tournament_id)
             .await
             .map_err(dao_internal)?
             .unwrap_or(tournament);
+        // The status write is skipped if something else moved the status first.
+        if tournament.status != "cancelled" {
+            return Ok(CancelTournamentResponse::ValidationError(PlainText(
+                format!("tournament is now `{}`, try again", tournament.status),
+            )));
+        }
+        cancel_unfinished_matches(dao, &tournament_id).await?;
         Ok(CancelTournamentResponse::Tournament(Json(
             tournament_from_record(&tournament),
         )))
@@ -789,6 +801,25 @@ impl TournamentsApi {
 /// starts `open`; once the organiser starts it (`POST /tournaments/{id}/start`)
 /// they add each round as a match (`POST /matches` with `tournament_id`),
 /// picking the sides each time.
+async fn cancel_unfinished_matches(dao: &dao::Dao, tournament_id: &str) -> Result<()> {
+    let mut cursor: Option<String> = None;
+    loop {
+        let page = dao
+            .list_tournament_matches(tournament_id, cursor.as_deref(), MAX_PAGE_LIMIT)
+            .await
+            .map_err(dao_internal)?;
+        for match_ in page.items {
+            dao.cancel_unfinished_match(&match_.id)
+                .await
+                .map_err(dao_internal)?;
+        }
+        match page.next_cursor {
+            Some(next) => cursor = Some(next),
+            None => return Ok(()),
+        }
+    }
+}
+
 async fn create_rotating_tournament(
     dao: &dao::Dao,
     uid: String,

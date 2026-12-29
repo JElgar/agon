@@ -20,7 +20,7 @@ pub mod cricket;
 pub mod football;
 pub mod netball;
 pub mod padel;
-pub mod rally;
+pub mod racket;
 pub mod squash;
 pub mod table_tennis;
 pub mod tennis;

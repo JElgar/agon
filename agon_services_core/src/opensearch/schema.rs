@@ -53,7 +53,7 @@ fn settings() -> Value {
 /// One document per match. See [`crate::opensearch::docs::MatchDoc`].
 pub const MATCHES: IndexDef = IndexDef {
     name: "matches",
-    version: 6,
+    version: 7,
     body: matches_body,
 };
 
@@ -120,7 +120,7 @@ fn matches_body() -> Value {
 /// the per-sport objects.
 pub const MATCH_STATS: IndexDef = IndexDef {
     name: "match_stats",
-    version: 5,
+    version: 6,
     body: match_stats_body,
 };
 
@@ -229,9 +229,9 @@ mod tests {
 
     #[test]
     fn physical_and_alias_names_include_prefix_and_version() {
-        assert_eq!(MATCHES.physical(""), "matches_v6");
+        assert_eq!(MATCHES.physical(""), "matches_v7");
         assert_eq!(MATCHES.alias("staging_"), "staging_matches");
-        assert_eq!(MATCH_STATS.physical("x_"), "x_match_stats_v5");
+        assert_eq!(MATCH_STATS.physical("x_"), "x_match_stats_v6");
         assert_eq!(TEAMS.physical(""), "teams_v1");
     }
 

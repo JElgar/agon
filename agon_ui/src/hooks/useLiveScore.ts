@@ -2,7 +2,7 @@ import { useMemo, useSyncExternalStore } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { scoreAfterEach } from '@/lib/agonCore'
 import { pointsByGame, type TimelineGame } from '@/lib/pointsTimeline'
-import type { RallySport } from '@/lib/rallyScore'
+import type { RacketSport } from '@/lib/racket'
 import type { components } from '@/types/api'
 import { useAuth } from '@/hooks/useAuth'
 import { fetchLiveEvents, undoTargetSeqQueryKey } from '@/lib/liveEvents'
@@ -24,9 +24,8 @@ type Score = components['schemas']['Score']
 type FootballLiveEvent = components['schemas']['FootballLiveEvent']
 type CricketLiveEvent = components['schemas']['CricketLiveEvent']
 type NetballLiveEvent = components['schemas']['NetballLiveEvent']
-type TennisLiveEvent = components['schemas']['TennisLiveEvent']
+type RacketLiveEvent = components['schemas']['TennisLiveEvent']
 /** Badminton, squash and table tennis record the same events. */
-type RallyLiveEvent = components['schemas']['BadmintonLiveEvent']
 
 /**
  * A match's raw live-scoring event log, in append order. Unlike the derived
@@ -151,13 +150,9 @@ export function useAppendNetballEvent(match: Match) {
   return useAppendLiveEvent<NetballLiveEvent>(match, 'Netball')
 }
 
-export function useAppendTennisEvent(match: Match) {
-  // Padel's events are tennis's.
-  return useAppendLiveEvent<TennisLiveEvent>(match, match.match_type === 'padel' ? 'Padel' : 'Tennis')
-}
-
-export function useAppendRallyEvent(match: Match, sport: RallySport) {
-  return useAppendLiveEvent<RallyLiveEvent>(match, sport)
+/** Records a point or fault in a racket match. */
+export function useAppendRacketEvent(match: Match, sport: RacketSport) {
+  return useAppendLiveEvent<RacketLiveEvent>(match, sport)
 }
 
 /**

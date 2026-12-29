@@ -1240,6 +1240,7 @@ export function TennisFeedCardBody({
   nameA,
   nameB,
   sport,
+  unit,
   sets,
   decided,
   aWon,
@@ -1254,8 +1255,10 @@ export function TennisFeedCardBody({
   sideB: MatchSide | undefined
   nameA: string
   nameB: string
-  sport: 'tennis' | 'padel' | 'badminton'
-  /** Games per set (badminton: points per game) by side id, live or final.
+  sport: MatchType
+  /** What each column of `sets` is. */
+  unit: 'set' | 'game'
+  /** Games per set, or points per game, by side id, live or final.
    *  `null` before any are recorded. */
   sets: Record<string, number[]> | null
   /** How many of `sets` are finished (see `decidedSets`). */
@@ -1268,7 +1271,6 @@ export function TennisFeedCardBody({
   onOpen?: () => void
 }) {
   const isScheduled = match.status === 'scheduled'
-  const unit = sport === 'badminton' ? 'game' : 'set'
   const setsA = sets?.[sideA?.id ?? ''] ?? []
   const setsB = sets?.[sideB?.id ?? ''] ?? []
   const setCount = Math.max(setsA.length, setsB.length)
@@ -1394,7 +1396,7 @@ export function TennisFeedCardBody({
 }
 
 // ---------------------------------------------------------------------------
-// Squash / table_tennis — per-game pill layout
+// Squash / table_tennis / one-game matches — per-game pill layout
 // ---------------------------------------------------------------------------
 //
 // Table tennis has no mock of its own either — it reuses squash's treatment
@@ -1414,6 +1416,7 @@ export function SquashFeedCardBody({
   sets,
   decided,
   headline,
+  singleGame,
   aWon,
   bWon,
   isLive,
@@ -1425,7 +1428,7 @@ export function SquashFeedCardBody({
   sideB: MatchSide | undefined
   nameA: string
   nameB: string
-  sport: 'squash' | 'table_tennis' | 'badminton'
+  sport: MatchType
   /** Points per game by side id, live or final. `null` before any are
    *  recorded. */
   sets: Record<string, number[]> | null
@@ -1436,7 +1439,9 @@ export function SquashFeedCardBody({
   /** Games won per side — the same map `MatchCard`'s generic score box
    *  already derives via `headlineBySide` (a `Sets` score's headline is its
    *  count of sets/games won). */
-  headline: Record<string, number>
+  headline: Record<string, number | string>
+  /** The match is one game, whose points are the headline, so no pills. */
+  singleGame?: boolean
   aWon?: boolean
   bWon?: boolean
   isLive?: boolean
@@ -1447,7 +1452,7 @@ export function SquashFeedCardBody({
   const setsA = sets?.[sideA?.id ?? ''] ?? []
   const setsB = sets?.[sideB?.id ?? ''] ?? []
   const gameCount = Math.max(setsA.length, setsB.length)
-  const subtitle = `${sportLabel(sport)} · ${isLive ? (gameCount > 0 ? `Game ${gameCount}` : 'Live') : shortDate(startsAt)}`
+  const subtitle = `${sportLabel(sport)} · ${isLive ? (gameCount > 0 && !singleGame ? `Game ${gameCount}` : 'Live') : shortDate(startsAt)}`
 
   const gameRow = (
     side: MatchSide | undefined,
@@ -1470,7 +1475,7 @@ export function SquashFeedCardBody({
           <span className="truncate">{name}</span>
           {winner && <WinnerCheck />}
         </span>
-        {games.length > 0 && (
+        {!singleGame && games.length > 0 && (
           <div className="mt-1.5 flex flex-wrap gap-1.5">
             {games.map((v, i) => (
               <span

@@ -373,7 +373,7 @@ fn tournament_tile(
             .min()
             .or_else(|| rounds.last().copied()),
     };
-    let mut in_round = |round: u32| {
+    let in_round = |round: u32| {
         let mut ms: Vec<&dao::records::MatchRecord> =
             matches.iter().filter(|m| round_of(m) == round).collect();
         ms.sort_by(|a, b| {
@@ -386,7 +386,7 @@ fn tournament_tile(
             .map(tournament_match_summary_from_record)
             .collect::<Vec<_>>()
     };
-    let current_matches = current.map(&mut in_round).unwrap_or_default();
+    let current_matches = current.map(in_round).unwrap_or_default();
     let upcoming = match (tournament.format, current) {
         (TournamentFormatRecord::Knockout, Some(round)) => rounds
             .iter()

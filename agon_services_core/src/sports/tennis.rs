@@ -4,8 +4,6 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-use super::SportRecord;
-
 /// Tennis's stored score: the `ScoreRecord::Tennis` variant.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct TennisScoreRecord {
@@ -112,75 +110,94 @@ pub enum TennisPointKindRecord {
 /// Tennis: the marker type its sport traits are implemented for.
 pub struct Tennis;
 
-impl SportRecord for Tennis {
-    const LABEL: &'static str = "Tennis";
+/// Implements `SportRecord` for a sport scored as tennis is (tennis itself
+/// and padel), over tennis's stored types:
+/// `tennis_sport_record!(Padel, "Padel");`
+macro_rules! tennis_sport_record {
+    ($sport:ident, $label:literal) => {
+        impl $crate::sports::SportRecord for $sport {
+            const LABEL: &'static str = $label;
 
-    type ScoreRecord = TennisScoreRecord;
-    type FormatRecord = TennisFormatRecord;
-    type LiveEventRecord = TennisLiveEventRecord;
+            type ScoreRecord = $crate::sports::tennis::TennisScoreRecord;
+            type FormatRecord = $crate::sports::tennis::TennisFormatRecord;
+            type LiveEventRecord = $crate::sports::tennis::TennisLiveEventRecord;
 
-    /// Tennis keeps no personal bests.
-    type BestsRecord = TennisBestsRecord;
+            /// No personal bests.
+            type BestsRecord = $crate::sports::tennis::TennisBestsRecord;
 
-    type MatchStatsRecord = TennisMatchStatsRecord;
-    const MATCH_STATS_FIELDS: &'static [&'static str] =
-        &["aces", "double_faults", "winners", "unforced_errors"];
+            type MatchStatsRecord = $crate::sports::tennis::TennisMatchStatsRecord;
+            const MATCH_STATS_FIELDS: &'static [&'static str] =
+                &["aces", "double_faults", "winners", "unforced_errors"];
 
-    /// Counts the aces, double faults, winners and unforced errors the
-    /// scorer attributed to this player. A result entered by hand has none.
-    fn match_stats(
-        score: &TennisScoreRecord,
-        player_ids: &[&str],
-        _format: Option<&TennisFormatRecord>,
-        _side: &TennisSideResultRecord,
-    ) -> TennisMatchStatsRecord {
-        let mut out = TennisMatchStatsRecord::default();
-        for player in player_ids {
-            if let Some(stats) = score.player_stats.get(*player) {
-                Self::add_match_stats(&mut out, stats);
+            /// Counts the aces, double faults, winners and unforced errors the
+            /// scorer attributed to this player. A result entered by hand has none.
+            fn match_stats(
+                score: &$crate::sports::tennis::TennisScoreRecord,
+                player_ids: &[&str],
+                _format: Option<&$crate::sports::tennis::TennisFormatRecord>,
+                _side: &$crate::sports::tennis::TennisSideResultRecord,
+            ) -> $crate::sports::tennis::TennisMatchStatsRecord {
+                let mut out = $crate::sports::tennis::TennisMatchStatsRecord::default();
+                for player in player_ids {
+                    if let Some(stats) = score.player_stats.get(*player) {
+                        <Self as $crate::sports::SportRecord>::add_match_stats(&mut out, stats);
+                    }
+                }
+                out
+            }
+
+            fn add_match_stats(
+                totals: &mut $crate::sports::tennis::TennisMatchStatsRecord,
+                o: &$crate::sports::tennis::TennisMatchStatsRecord,
+            ) {
+                totals.aces += o.aces;
+                totals.double_faults += o.double_faults;
+                totals.winners += o.winners;
+                totals.unforced_errors += o.unforced_errors;
+            }
+
+            type SideResultRecord = $crate::sports::tennis::TennisSideResultRecord;
+            const SIDE_RESULT_FIELDS: &'static [&'static str] =
+                &["sets_for", "sets_against", "games_for", "games_against"];
+
+            fn side_result(
+                score: &$crate::sports::tennis::TennisScoreRecord,
+                side_id: &str,
+            ) -> $crate::sports::tennis::TennisSideResultRecord {
+                let mut out = $crate::sports::tennis::TennisSideResultRecord::default();
+                for (id, sets) in &score.sets_won {
+                    if id == side_id {
+                        out.sets_for += u64::from(*sets);
+                    } else {
+                        out.sets_against += u64::from(*sets);
+                    }
+                }
+                for (id, games) in &score.sets {
+                    let total: u64 = games.iter().map(|g| u64::from(*g)).sum();
+                    if id == side_id {
+                        out.games_for += total;
+                    } else {
+                        out.games_against += total;
+                    }
+                }
+                out
+            }
+
+            fn add_side_result(
+                totals: &mut $crate::sports::tennis::TennisSideResultRecord,
+                o: &$crate::sports::tennis::TennisSideResultRecord,
+            ) {
+                totals.sets_for += o.sets_for;
+                totals.sets_against += o.sets_against;
+                totals.games_for += o.games_for;
+                totals.games_against += o.games_against;
             }
         }
-        out
-    }
-
-    fn add_match_stats(totals: &mut TennisMatchStatsRecord, o: &TennisMatchStatsRecord) {
-        totals.aces += o.aces;
-        totals.double_faults += o.double_faults;
-        totals.winners += o.winners;
-        totals.unforced_errors += o.unforced_errors;
-    }
-
-    type SideResultRecord = TennisSideResultRecord;
-    const SIDE_RESULT_FIELDS: &'static [&'static str] =
-        &["sets_for", "sets_against", "games_for", "games_against"];
-
-    fn side_result(score: &TennisScoreRecord, side_id: &str) -> TennisSideResultRecord {
-        let mut out = TennisSideResultRecord::default();
-        for (id, sets) in &score.sets_won {
-            if id == side_id {
-                out.sets_for += u64::from(*sets);
-            } else {
-                out.sets_against += u64::from(*sets);
-            }
-        }
-        for (id, games) in &score.sets {
-            let total: u64 = games.iter().map(|g| u64::from(*g)).sum();
-            if id == side_id {
-                out.games_for += total;
-            } else {
-                out.games_against += total;
-            }
-        }
-        out
-    }
-
-    fn add_side_result(totals: &mut TennisSideResultRecord, o: &TennisSideResultRecord) {
-        totals.sets_for += o.sets_for;
-        totals.sets_against += o.sets_against;
-        totals.games_for += o.games_for;
-        totals.games_against += o.games_against;
-    }
+    };
 }
+pub(crate) use tennis_sport_record;
+
+tennis_sport_record!(Tennis, "Tennis");
 
 /// One side's tennis scoreline (see [`SportRecord::SideResultRecord`]).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -216,6 +233,7 @@ pub struct TennisMatchStatsRecord {
 mod tests {
     use super::*;
     use crate::dao::records::ScoreRecord;
+    use crate::sports::SportRecord;
 
     fn score(player_stats: HashMap<String, TennisMatchStatsRecord>) -> TennisScoreRecord {
         TennisScoreRecord {

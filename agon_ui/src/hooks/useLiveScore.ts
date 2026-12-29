@@ -152,7 +152,8 @@ export function useAppendNetballEvent(match: Match) {
 }
 
 export function useAppendTennisEvent(match: Match) {
-  return useAppendLiveEvent<TennisLiveEvent>(match, 'Tennis')
+  // Padel's events are tennis's.
+  return useAppendLiveEvent<TennisLiveEvent>(match, match.match_type === 'padel' ? 'Padel' : 'Tennis')
 }
 
 export function useAppendRallyEvent(match: Match, sport: RallySport) {

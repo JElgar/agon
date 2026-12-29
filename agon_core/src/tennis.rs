@@ -246,130 +246,147 @@ impl Sport for Tennis {
         event: &TennisLiveEvent,
         format: Option<&TennisFormat>,
     ) {
-        if score.winner_side_id.is_some() {
-            return;
-        }
-        let point = match event {
-            TennisLiveEvent::Fault(fault) => {
-                if !score.second_serve {
-                    score.second_serve = true;
-                    score.server_side_id = Some(fault.side_id.clone());
-                }
-                return;
+        match event {
+            TennisLiveEvent::Fault(fault) => apply_fault(score, fault),
+            TennisLiveEvent::Point(point) => {
+                apply_point(score, point, &format.cloned().unwrap_or_default())
             }
-            TennisLiveEvent::Point(point) => point,
-        };
-        score.second_serve = false;
-        score.server_side_id = None;
-        let default = TennisFormat::default();
-        let format = format.unwrap_or(&default);
-        let side = point.side_id.as_str();
-
-        if let (Some(player), Some(kind)) = (&point.player_id, point.point_kind) {
-            score
-                .player_stats
-                .entry(player.clone())
-                .or_default()
-                .add(kind);
         }
-        *score.points_won.entry(point.side_id.clone()).or_insert(0) += 1;
-        score.sets.entry(point.side_id.clone()).or_default();
+    }
 
-        // The set in progress follows the sets already won.
-        let set = score.sets_won.values().sum::<u32>() as usize;
-        for games in score.sets.values_mut() {
-            games.resize(set + 1, 0);
-        }
+    fn winner(score: &TennisScore, side_ids: &[String]) -> Option<String> {
+        winner(score, side_ids)
+    }
+}
 
-        let deciding_set = {
-            let needed = format.sets_to_win.saturating_sub(1);
-            format.final_set_match_tiebreak
-                && needed > 0
-                && score.sets_won.values().filter(|n| **n >= needed).count() >= 2
-        };
-        let in_tiebreak = deciding_set || score.tiebreak || {
-            let mine = score.sets[side][set];
-            let theirs = score
-                .sets
-                .iter()
-                .filter(|(id, _)| id.as_str() != side)
-                .map(|(_, g)| g[set])
-                .max()
-                .unwrap_or(0);
-            mine == format.games_per_set && theirs == format.games_per_set
-        };
-        score.tiebreak = in_tiebreak;
+/// A first serve that missed. Padel is scored this way too.
+pub(crate) fn apply_fault(score: &mut TennisScore, fault: &TennisFaultEvent) {
+    if score.winner_side_id.is_some() || score.second_serve {
+        return;
+    }
+    score.second_serve = true;
+    score.server_side_id = Some(fault.side_id.clone());
+}
 
-        let mine = {
-            let n = score.game_points.entry(point.side_id.clone()).or_insert(0);
-            *n += 1;
-            *n
-        };
-        let theirs = opponent_max(&score.game_points, side);
+/// One point won, and whatever game, set or match it completes. Padel is
+/// scored this way too.
+pub(crate) fn apply_point(
+    score: &mut TennisScore,
+    point: &TennisPointEvent,
+    format: &TennisFormat,
+) {
+    if score.winner_side_id.is_some() {
+        return;
+    }
+    score.second_serve = false;
+    score.server_side_id = None;
+    let side = point.side_id.as_str();
 
-        let target = match (deciding_set, in_tiebreak) {
-            (true, _) => format.match_tiebreak_points,
-            (false, true) => format.tiebreak_points,
-            (false, false) => 4,
-        };
-        let game_won = won_points(mine, theirs, target, format.no_ad && !in_tiebreak);
-        if !game_won {
-            return;
-        }
+    if let (Some(player), Some(kind)) = (&point.player_id, point.point_kind) {
+        score
+            .player_stats
+            .entry(player.clone())
+            .or_default()
+            .add(kind);
+    }
+    *score.points_won.entry(point.side_id.clone()).or_insert(0) += 1;
+    score.sets.entry(point.side_id.clone()).or_default();
 
-        score.game_points.clear();
-        score.tiebreak = false;
+    // The set in progress follows the sets already won.
+    let set = score.sets_won.values().sum::<u32>() as usize;
+    for games in score.sets.values_mut() {
+        games.resize(set + 1, 0);
+    }
 
-        if deciding_set {
-            // The match tiebreak is the whole set: its points are the entries.
-            for (id, games) in score.sets.iter_mut() {
-                games[set] = if id == side { mine } else { theirs };
-            }
-            *score.sets_won.entry(point.side_id.clone()).or_insert(0) += 1;
-            score.winner_side_id = Some(point.side_id.clone());
-            return;
-        }
-
-        let games = {
-            let g = &mut score.sets.get_mut(side).expect("side has a set")[set];
-            *g += 1;
-            *g
-        };
-        let their_games = score
+    let deciding_set = {
+        let needed = format.sets_to_win.saturating_sub(1);
+        format.final_set_match_tiebreak
+            && needed > 0
+            && score.sets_won.values().filter(|n| **n >= needed).count() >= 2
+    };
+    let in_tiebreak = deciding_set || score.tiebreak || {
+        let mine = score.sets[side][set];
+        let theirs = score
             .sets
             .iter()
             .filter(|(id, _)| id.as_str() != side)
             .map(|(_, g)| g[set])
             .max()
             .unwrap_or(0);
-        let set_won = games >= format.games_per_set
-            && (games >= their_games + 2 || (in_tiebreak && games == format.games_per_set + 1));
-        if !set_won {
-            return;
-        }
+        mine == format.games_per_set && theirs == format.games_per_set
+    };
+    score.tiebreak = in_tiebreak;
 
-        let sets_won = {
-            let n = score.sets_won.entry(point.side_id.clone()).or_insert(0);
-            *n += 1;
-            *n
-        };
-        // Otherwise the next set starts with the next point.
-        if sets_won >= format.sets_to_win {
-            score.winner_side_id = Some(point.side_id.clone());
-        }
+    let mine = {
+        let n = score.game_points.entry(point.side_id.clone()).or_insert(0);
+        *n += 1;
+        *n
+    };
+    let theirs = opponent_max(&score.game_points, side);
+
+    let target = match (deciding_set, in_tiebreak) {
+        (true, _) => format.match_tiebreak_points,
+        (false, true) => format.tiebreak_points,
+        (false, false) => 4,
+    };
+    let game_won = won_points(mine, theirs, target, format.no_ad && !in_tiebreak);
+    if !game_won {
+        return;
     }
 
-    fn winner(score: &TennisScore, side_ids: &[String]) -> Option<String> {
-        if let Some(winner) = &score.winner_side_id {
-            return Some(winner.clone());
+    score.game_points.clear();
+    score.tiebreak = false;
+
+    if deciding_set {
+        // The match tiebreak is the whole set: its points are the entries.
+        for (id, games) in score.sets.iter_mut() {
+            games[set] = if id == side { mine } else { theirs };
         }
-        let [a, b] = side_ids else { return None };
-        let (a_sets, b_sets) = (count(&score.sets_won, a), count(&score.sets_won, b));
-        match a_sets.cmp(&b_sets) {
-            std::cmp::Ordering::Greater => Some(a.clone()),
-            std::cmp::Ordering::Less => Some(b.clone()),
-            std::cmp::Ordering::Equal => None,
-        }
+        *score.sets_won.entry(point.side_id.clone()).or_insert(0) += 1;
+        score.winner_side_id = Some(point.side_id.clone());
+        return;
+    }
+
+    let games = {
+        let g = &mut score.sets.get_mut(side).expect("side has a set")[set];
+        *g += 1;
+        *g
+    };
+    let their_games = score
+        .sets
+        .iter()
+        .filter(|(id, _)| id.as_str() != side)
+        .map(|(_, g)| g[set])
+        .max()
+        .unwrap_or(0);
+    let set_won = games >= format.games_per_set
+        && (games >= their_games + 2 || (in_tiebreak && games == format.games_per_set + 1));
+    if !set_won {
+        return;
+    }
+
+    let sets_won = {
+        let n = score.sets_won.entry(point.side_id.clone()).or_insert(0);
+        *n += 1;
+        *n
+    };
+    // Otherwise the next set starts with the next point.
+    if sets_won >= format.sets_to_win {
+        score.winner_side_id = Some(point.side_id.clone());
+    }
+}
+
+/// The winner of a match scored in sets: whoever took it, else whoever leads.
+pub(crate) fn winner(score: &TennisScore, side_ids: &[String]) -> Option<String> {
+    if let Some(winner) = &score.winner_side_id {
+        return Some(winner.clone());
+    }
+    let [a, b] = side_ids else { return None };
+    let (a_sets, b_sets) = (count(&score.sets_won, a), count(&score.sets_won, b));
+    match a_sets.cmp(&b_sets) {
+        std::cmp::Ordering::Greater => Some(a.clone()),
+        std::cmp::Ordering::Less => Some(b.clone()),
+        std::cmp::Ordering::Equal => None,
     }
 }
 

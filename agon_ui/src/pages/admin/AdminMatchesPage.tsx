@@ -22,6 +22,7 @@ type MatchStatus = components['schemas']['MatchStatus']
 /** Sports offered in the filter, same list/order as `BrowseMatchesPage`. */
 const SPORTS: MatchType[] = [
   'tennis',
+  'padel',
   'badminton',
   'squash',
   'table_tennis',

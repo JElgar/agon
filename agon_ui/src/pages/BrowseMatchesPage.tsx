@@ -52,6 +52,7 @@ type Tab = 'all' | 'scheduled'
  *  "Scheduled" tab's single-select chips, in the same order. */
 const SPORTS: MatchType[] = [
   'tennis',
+  'padel',
   'badminton',
   'squash',
   'table_tennis',

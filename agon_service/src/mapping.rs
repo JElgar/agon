@@ -448,6 +448,7 @@ pub fn matches_played_for_sport(stats: &UserStatsRecord, sport_tag: &str) -> u64
         "cricket" => stats.cricket.as_ref().map_or(0, |s| s.matches_played),
         "football" => stats.football.as_ref().map_or(0, |s| s.matches_played),
         "tennis" => stats.tennis.as_ref().map_or(0, |s| s.matches_played),
+        "padel" => stats.padel.as_ref().map_or(0, |s| s.matches_played),
         "badminton" => stats.badminton.as_ref().map_or(0, |s| s.matches_played),
         "squash" => stats.squash.as_ref().map_or(0, |s| s.matches_played),
         "table_tennis" => stats.table_tennis.as_ref().map_or(0, |s| s.matches_played),

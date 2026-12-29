@@ -13,6 +13,7 @@ export type MatchType = components['schemas']['MatchType']
 /** Human label for a sport, for pills and headings. */
 const SPORT_LABELS: Record<MatchType, string> = {
   tennis: 'Tennis',
+  padel: 'Padel',
   badminton: 'Badminton',
   squash: 'Squash',
   table_tennis: 'Table Tennis',
@@ -30,6 +31,7 @@ const SPORT_LABELS: Record<MatchType, string> = {
  */
 const SPORT_ICONS: Record<MatchType, LucideIcon> = {
   tennis: CircleDot,
+  padel: CircleDot,
   badminton: CircleDot,
   squash: CircleDot,
   table_tennis: CircleDot,
@@ -67,6 +69,7 @@ export function sportTint(type: MatchType): { bg: string; fg: string } {
 /** Emoji for a sport, used by the compact sport pill (feed cards, match detail). */
 const SPORT_EMOJI: Record<MatchType, string> = {
   tennis: '🎾',
+  padel: '🎾',
   badminton: '🏸',
   squash: '🎾',
   table_tennis: '🏓',
@@ -92,6 +95,7 @@ export const SPORT_ICON_TINT: Partial<Record<MatchType, { bg: string; stroke: st
   cricket: { bg: '#D3E3F0', stroke: '#123E5B' },
   tennis: { bg: '#E4F0B8', stroke: '#3B5B12' },
   squash: { bg: '#F7D9C6', stroke: '#6B2F12' },
+  padel: { bg: '#D5F0F2', stroke: '#0F5A66' },
   // No mock covers these two — same lavender/pink pastel treatment as the
   // above, just a fresh pair of tones so all four racket sports read as a
   // family without colliding with tennis/squash's.
@@ -116,10 +120,15 @@ export function liveScoringPath(match: { id: string; match_type: MatchType }): s
   return match.match_type === 'football' ? `/matches/${match.id}/live/setup` : `/matches/${match.id}/live`
 }
 
+/** Sports scored as tennis is: points, games, sets and tiebreaks. */
+export function isTennisScored(sport: MatchType): sport is 'tennis' | 'padel' {
+  return sport === 'tennis' || sport === 'padel'
+}
+
 /** Racket sports are scored by sets; everything else by a single points total. */
 export function isSetsSport(sport: MatchType): boolean {
   return (
-    sport === 'tennis' ||
+    isTennisScored(sport) ||
     sport === 'badminton' ||
     sport === 'squash' ||
     sport === 'table_tennis'

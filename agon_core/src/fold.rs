@@ -9,6 +9,7 @@ use crate::badminton::{self, Badminton};
 use crate::cricket::{self, Cricket};
 use crate::football::{self, Football};
 use crate::netball::{self, Netball};
+use crate::padel::{self, Padel};
 use crate::rally::RallyScore;
 use crate::sport::Sport;
 use crate::squash::{self, Squash};
@@ -68,6 +69,15 @@ pub enum FoldInput {
         #[cfg_attr(feature = "wasm", tsify(optional))]
         format: Option<tennis::TennisFormat>,
     },
+    Padel {
+        events: Vec<Timed<padel::PadelLiveEvent>>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
+        score: Option<tennis::TennisScore>,
+        #[serde(default)]
+        #[cfg_attr(feature = "wasm", tsify(optional))]
+        format: Option<padel::PadelFormat>,
+    },
     Badminton {
         events: Vec<Timed<badminton::BadmintonLiveEvent>>,
         #[serde(default)]
@@ -119,6 +129,11 @@ pub enum FoldOutput {
         winner: Option<String>,
     },
     Tennis {
+        score: tennis::TennisScore,
+        #[cfg_attr(feature = "wasm", tsify(optional))]
+        winner: Option<String>,
+    },
+    Padel {
         score: tennis::TennisScore,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
@@ -187,6 +202,13 @@ fn fold_with(
             format,
         } => fold_sport::<Tennis>(score, events, format, side_ids, each, |score, winner| {
             FoldOutput::Tennis { score, winner }
+        }),
+        FoldInput::Padel {
+            score,
+            events,
+            format,
+        } => fold_sport::<Padel>(score, events, format, side_ids, each, |score, winner| {
+            FoldOutput::Padel { score, winner }
         }),
         FoldInput::Badminton {
             score,

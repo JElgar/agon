@@ -81,7 +81,7 @@ struct SearchMatchesArgs {
     participant: Option<String>,
     /// Only matches involving these teams (a side's team id).
     team_ids: Option<Vec<String>>,
-    /// Only these sports: football, cricket, netball, tennis, badminton,
+    /// Only these sports: football, cricket, netball, tennis, padel, badminton,
     /// squash, table_tennis, or others the API lists in `match_type`.
     match_types: Option<Vec<String>>,
     /// scheduled, in_progress, completed or cancelled.

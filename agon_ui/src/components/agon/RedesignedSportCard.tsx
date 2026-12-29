@@ -326,6 +326,27 @@ function TableTennisIcon({ stroke }: { stroke: string }) {
   )
 }
 
+/** A solid padel bat with its holes, in the same stroke style as the other
+ *  sport badges. */
+function PadelRacketIcon({ stroke }: { stroke: string }) {
+  return (
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={stroke}
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M14 3c4 0 7 3 7 7s-3.500 7-7.500 7c-1.500 0-2.500-.5-3.500-1l-2-2c-.5-1-1-2-1-3.500C7 6.500 10 3 14 3z" />
+      <path d="M9 15l-5.500 5.500" />
+      <path d="M13 8h.01M17 8h.01M15 11h.01M13 13.500h.01" />
+    </svg>
+  )
+}
+
 /** The soccer-ball icon from the redesign canvas's football tiles — reused
  *  verbatim from `Tiles.dc.html`, same as `CricketBatIcon`. */
 function FootballIcon({ stroke }: { stroke: string }) {
@@ -385,6 +406,8 @@ function SportGlyph({ sport, stroke }: { sport: MatchType; stroke: string }) {
       return sport === 'tennis' ? <TennisBallIcon stroke={stroke} /> : <ShuttlecockIcon stroke={stroke} />
     case 'squash':
       return <SquashRacketIcon stroke={stroke} />
+    case 'padel':
+      return <PadelRacketIcon stroke={stroke} />
     case 'table_tennis':
       return <TableTennisIcon stroke={stroke} />
     default:
@@ -1231,7 +1254,7 @@ export function TennisFeedCardBody({
   sideB: MatchSide | undefined
   nameA: string
   nameB: string
-  sport: 'tennis' | 'badminton'
+  sport: 'tennis' | 'padel' | 'badminton'
   /** Games per set (badminton: points per game) by side id, live or final.
    *  `null` before any are recorded. */
   sets: Record<string, number[]> | null
@@ -1245,7 +1268,7 @@ export function TennisFeedCardBody({
   onOpen?: () => void
 }) {
   const isScheduled = match.status === 'scheduled'
-  const unit = sport === 'tennis' ? 'set' : 'game'
+  const unit = sport === 'badminton' ? 'game' : 'set'
   const setsA = sets?.[sideA?.id ?? ''] ?? []
   const setsB = sets?.[sideB?.id ?? ''] ?? []
   const setCount = Math.max(setsA.length, setsB.length)

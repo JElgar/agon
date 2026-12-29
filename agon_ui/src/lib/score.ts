@@ -63,7 +63,7 @@ export function headlineBySide(score: Score): Record<string, number> {
   if (score.type === 'Football') return { ...score.score }
   if (score.type === 'Netball') return { ...score.score }
   if (score.type === 'Cricket') return {}
-  if (score.type === 'Tennis') return { ...score.sets_won }
+  if (score.type === 'Tennis' || score.type === 'Padel') return { ...score.sets_won }
   if (score.type === 'Sets') return setsWonBySide(score.entries)
   const finished = finishedGames(score)
   return setsWonBySide(
@@ -98,7 +98,8 @@ function setsWonBySide(bySide: Record<string, number[]>): Record<string, number>
 }
 
 /** A racket sport's per-set numbers by side id, index-aligned across sides,
- *  whether the result was typed in or scored live: games per set for tennis,
+ *  whether the result was typed in or scored live: games per set for tennis
+ *  and padel,
  *  points per game for badminton, squash and table tennis. `null` for any
  *  other score. */
 export function setsBySide(score: Score | null | undefined): Record<string, number[]> | null {
@@ -106,6 +107,7 @@ export function setsBySide(score: Score | null | undefined): Record<string, numb
     case 'Sets':
       return score.entries
     case 'Tennis':
+    case 'Padel':
       return score.sets
     case 'Badminton':
     case 'Squash':
@@ -128,7 +130,7 @@ function startedGames(games: Record<string, number[]>): Record<string, number[]>
 export function decidedSets(score: Score | null | undefined): number {
   const rally = rallyScoreFrom(score)
   if (rally) return finishedGames(rally)
-  if (score?.type === 'Tennis') return Object.values(score.sets_won).reduce((sum, n) => sum + n, 0)
+  if (score?.type === 'Tennis' || score?.type === 'Padel') return Object.values(score.sets_won).reduce((sum, n) => sum + n, 0)
   return Math.max(0, ...Object.values(setsBySide(score) ?? {}).map((sets) => sets.length))
 }
 

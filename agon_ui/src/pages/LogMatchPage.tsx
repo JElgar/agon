@@ -137,7 +137,9 @@ function formatSummary(format: MatchFormat | null): string | undefined {
   if (!format) return undefined
   if (format.sport === 'Football') return `${format.num_halves} × ${format.half_length_minutes} min`
   if (format.sport === 'Cricket') return cricketFormatLabel(format)
-  if (format.sport === 'Tennis') return `Best of ${format.sets_to_win * 2 - 1} sets`
+  if (format.sport === 'Tennis' || format.sport === 'Padel') {
+    return format.sets_to_win === 1 ? '1 set' : `Best of ${format.sets_to_win * 2 - 1} sets`
+  }
   if (format.sport !== 'Netball') return rallyFormatSummary(format)
   return `${format.num_quarters} × ${format.quarter_length_minutes} min`
 }
@@ -293,8 +295,12 @@ export function LogMatchPage() {
     setSport(next)
     setFormat(null)
     if (isSetsSport(next)) {
-      setSideA((p) => p.slice(0, racketCap))
-      setSideB((p) => p.slice(0, racketCap))
+      // Padel is a doubles game; the other racket sports start as singles.
+      const nextFormat: RacketFormat = next === 'padel' ? 'doubles' : 'singles'
+      setRacketFormat(nextFormat)
+      const cap = nextFormat === 'singles' ? 1 : 2
+      setSideA((p) => p.slice(0, cap))
+      setSideB((p) => p.slice(0, cap))
     }
   }
 
@@ -316,6 +322,7 @@ export function LogMatchPage() {
   useEffect(() => {
     if (seededSport || sport || !forTeamSummary) return
     setSport(forTeamSummary.sport)
+    if (forTeamSummary.sport === 'padel') setRacketFormat('doubles')
     setSeededSport(true)
   }, [forTeamSummary, seededSport, sport])
 

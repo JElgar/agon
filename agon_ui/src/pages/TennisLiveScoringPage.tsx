@@ -3,24 +3,30 @@ import { Button } from '@/components/ui/button'
 import { RacketLiveScoring, racketSides, type RacketScoreRow } from '@/components/agon/live/RacketLiveScoring'
 import { useAppendTennisEvent } from '@/hooks/useLiveScore'
 import { useMatchScore } from '@/hooks/useMatchScore'
-import { tennisFormat } from '@/lib/matchFormat'
+import { tennisScoredFormat } from '@/lib/matchFormat'
 import { formatSummary, gamePointLabel, gamesIn, setColumns, setsWon, tennisScoreFrom } from '@/lib/tennisScore'
 
 type Match = components['schemas']['Match']
 
 /**
- * Live scoring for a tennis match at `/matches/:matchId/live` (dispatched from
+ * Live scoring for a tennis or padel match at `/matches/:matchId/live` (dispatched from
  * `LiveScoringPage`): points, plus faults on the first serve.
  */
 export function TennisLiveScoringPage({ match }: { match: Match }) {
   const scoreQuery = useMatchScore(match.id, { refetchInterval: 15_000 })
   const append = useAppendTennisEvent(match)
   const score = tennisScoreFrom(scoreQuery.data)
-  const format = tennisFormat(match.format)
+  const format = tennisScoredFormat(match.match_type === 'padel' ? 'padel' : 'tennis', match.format)
   const sides = racketSides(match)
 
   const serverIndex = score?.second_serve ? sides.findIndex((s) => s.id === score.server_side_id) : -1
   const receiverId = serverIndex >= 0 ? sides[1 - serverIndex].id : undefined
+
+  // Padel's name for the point that decides a no-ad game at deuce.
+  const goldenPoint =
+    match.match_type === 'padel' &&
+    format.no_ad &&
+    sides.every((s) => score?.game_points[s.id ?? ''] === 3)
 
   const row = (index: number): RacketScoreRow => {
     const points = (i: number) => score?.game_points[sides[i].id ?? ''] ?? 0
@@ -40,7 +46,7 @@ export function TennisLiveScoringPage({ match }: { match: Match }) {
       rows={[row(0), row(1)]}
       winnerSideId={score?.winner_side_id}
       started={Object.keys(score?.points_won ?? {}).length > 0}
-      note={score?.tiebreak ? 'Tiebreak' : undefined}
+      note={score?.tiebreak ? 'Tiebreak' : goldenPoint ? 'Golden point' : undefined}
       append={append}
       onPoint={(sideId) => append.mutate({ kind: 'Point', side_id: sideId })}
     >
@@ -64,6 +70,7 @@ export function TennisLiveScoringPage({ match }: { match: Match }) {
             <Button
               key={index}
               variant="outline"
+              className="h-auto min-h-9 min-w-0 whitespace-normal py-2"
               disabled={append.isPending || !id}
               onClick={() => id && append.mutate({ kind: 'Fault', side_id: id })}
             >

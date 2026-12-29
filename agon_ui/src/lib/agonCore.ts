@@ -79,6 +79,7 @@ const CORE_SPORT: Record<LiveEvent['sport'], FoldInput['sport']> = {
   Cricket: 'cricket',
   Netball: 'netball',
   Tennis: 'tennis',
+  Padel: 'padel',
   Badminton: 'badminton',
   Squash: 'squash',
   TableTennis: 'table_tennis',

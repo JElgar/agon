@@ -35,6 +35,7 @@ pub mod bests;
 pub mod cricket;
 pub mod football;
 pub mod netball;
+pub mod padel;
 pub mod rally;
 pub mod squash;
 pub mod table_tennis;
@@ -63,6 +64,7 @@ macro_rules! for_each_sport {
                 Cricket { tag: "cricket", key: cricket },
                 Netball { tag: "netball", key: netball },
                 Tennis { tag: "tennis", key: tennis },
+                Padel { tag: "padel", key: padel },
                 Badminton { tag: "badminton", key: badminton },
                 Squash { tag: "squash", key: squash },
                 TableTennis { tag: "table_tennis", key: table_tennis },

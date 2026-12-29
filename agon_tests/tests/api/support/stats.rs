@@ -12,6 +12,7 @@ pub(crate) async fn my_matches_played(config: &Configuration, sport: models::Mat
         models::MatchType::Cricket => stats.cricket.as_ref().map(|s| s.matches_played),
         models::MatchType::Football => stats.football.as_ref().map(|s| s.matches_played),
         models::MatchType::Tennis => stats.tennis.as_ref().map(|s| s.matches_played),
+        models::MatchType::Padel => stats.padel.as_ref().map(|s| s.matches_played),
         models::MatchType::Badminton => stats.badminton.as_ref().map(|s| s.matches_played),
         models::MatchType::Squash => stats.squash.as_ref().map(|s| s.matches_played),
         models::MatchType::TableTennis => stats.table_tennis.as_ref().map(|s| s.matches_played),

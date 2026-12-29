@@ -9,6 +9,7 @@ pub mod cricket;
 pub mod fold;
 pub mod football;
 pub mod netball;
+pub mod padel;
 pub mod rally;
 pub mod scope;
 pub mod sport;

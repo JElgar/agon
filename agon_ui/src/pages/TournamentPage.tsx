@@ -52,16 +52,24 @@ import {
   sortGoalContributions,
   type GoalContributionEntry,
 } from "@/lib/liveScore";
-import { sportLabel } from "@/lib/sports";
 import { TournamentMatchRow } from "@/components/agon/TournamentFixtures";
+import {
+  CancelledMatches,
+  CancelledNotice,
+  ChampionBanner,
+  EnteredSoFar,
+  FirstRound,
+  TopScorer,
+  TournamentTitle,
+  WinningSquad,
+} from "@/components/agon/TournamentStates";
+import { tournamentResult } from "@/lib/tournamentResult";
 import {
   groupMatchesByRound,
   roundLabel,
   listAllTournamentEntries,
   listAllTournamentMatches,
   tournamentEntryAudienceLabel,
-  tournamentFormatLabel,
-  tournamentStatusLabel,
   type TournamentEntry,
 } from "@/lib/tournaments";
 import {
@@ -128,6 +136,26 @@ export function TournamentPage() {
     },
   });
 
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const cancelMutation = useMutation({
+    mutationFn: async () => {
+      const { error } = await fetchClient.POST(
+        "/tournaments/{tournament_id}/cancel",
+        { params: { path: { tournament_id: tournamentId! } } },
+      );
+      if (error)
+        throw new Error(
+          typeof error === "string" && error
+            ? error
+            : "Could not cancel the tournament",
+        );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["tournament", tournamentId] });
+      setCancelOpen(false);
+    },
+  });
+
   const tournamentQuery = useQuery({
     queryKey: ["tournament", tournamentId],
     enabled: !!tournamentId,
@@ -146,6 +174,8 @@ export function TournamentPage() {
   const tournament = tournamentQuery.data;
   const started =
     tournament?.status === "in_progress" || tournament?.status === "completed";
+  // A cancelled tournament may or may not have got as far as fixtures.
+  const cancelled = tournament?.status === "cancelled";
 
   // Always fetched, not just pre-start: a manual-generation league's "Add
   // match" picker (below) needs the accepted entrants/squads to choose
@@ -158,13 +188,16 @@ export function TournamentPage() {
 
   const matchesQuery = useQuery({
     queryKey: ["tournament", tournamentId, "matches"],
-    enabled: !!tournamentId && started,
+    enabled: !!tournamentId && (started || cancelled),
     queryFn: () => listAllTournamentMatches(tournamentId!),
   });
 
   const standingsQuery = useQuery({
     queryKey: ["tournament", tournamentId, "standings"],
-    enabled: !!tournamentId && started && tournament?.format !== "knockout",
+    enabled:
+      !!tournamentId &&
+      (started || cancelled) &&
+      tournament?.format !== "knockout",
     queryFn: async (): Promise<TournamentStandingsRow[]> => {
       const { data, error } = await fetchClient.GET(
         "/tournaments/{tournament_id}/standings",
@@ -246,7 +279,12 @@ export function TournamentPage() {
   }
 
   const entries = entriesQuery.data ?? [];
-  const matches = matchesQuery.data ?? [];
+  // Whatever hadn't finished when a tournament was cancelled won't be played.
+  const matches = (matchesQuery.data ?? []).map((m) =>
+    cancelled && m.status !== "completed"
+      ? { ...m, status: "cancelled" as const }
+      : m,
+  );
   const isRotating = tournament.format === "rotating";
   const entryCount = tournament.entry_count;
   const canStart = !started && entryCount >= tournament.min_teams;
@@ -256,6 +294,21 @@ export function TournamentPage() {
   // Admins of a teamless tournament that hasn't started share through the
   // sheet that offers a join link; otherwise the plain page link.
   const canInviteByLink = isAdmin && isTeamless && tournament.status === "open";
+  const accepted = entries.filter((e) => e.status === "accepted");
+  const open = tournament.status === "open";
+  const completed = tournament.status === "completed";
+  // Teams and squads are named on their matches; anyone else by their entry.
+  const entrantNames = standingsEntrants(matches, entrantDisplays);
+  const result = tournamentResult(
+    tournament,
+    matches,
+    standingsQuery.data ?? [],
+    (id) => entrantNames.get(id)?.name,
+  );
+  const unassigned = isTeamless
+    ? accepted.filter((e) => e.squad == null).length
+    : 0;
+  const showTabs = started || (cancelled && matches.length > 0);
   // Once it has started, the people in it are shown in one place: the pool
   // for a rotating tournament, otherwise each team (or squad) with its
   // roster. The last tab is the league table, the bracket, or the wins
@@ -275,9 +328,13 @@ export function TournamentPage() {
         },
       ];
   // A finished tournament is about its result: the table (or bracket) comes
-  // first and is the tab it opens on, with the people last.
-  const tabs =
-    tournament.status === "completed" ? [...orderedTabs].reverse() : orderedTabs;
+  // first and is the tab it opens on, with the people last. A cancelled one
+  // opens on its games, to show which were played.
+  const tabs = completed
+    ? [...orderedTabs].reverse()
+    : cancelled
+      ? [orderedTabs[1], orderedTabs[2], orderedTabs[0]]
+      : orderedTabs;
   const activeTab = tabs.find((x) => x.id === tab)?.id ?? tabs[0].id;
 
   return (
@@ -298,16 +355,7 @@ export function TournamentPage() {
         >
           <ChevronLeft className="size-5" />
         </Button>
-        <div className="flex-1">
-          <h1 className="font-display text-xl font-extrabold md:text-2xl">
-            {tournament.name}
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            {sportLabel(tournament.match_type)} ·{" "}
-            {tournamentFormatLabel(tournament.format)} ·{" "}
-            {tournamentStatusLabel(tournament.status)}
-          </p>
-        </div>
+        <div className="flex-1" />
         <button
           type="button"
           aria-label="Share"
@@ -323,7 +371,7 @@ export function TournamentPage() {
         >
           <Share className="size-[18px]" />
         </button>
-        {isRotating && tournament.status === "in_progress" && isAdmin && (
+        {isAdmin && (open || tournament.status === "in_progress") && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
@@ -335,18 +383,33 @@ export function TournamentPage() {
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
+              {isRotating && tournament.status === "in_progress" && (
+                <DropdownMenuItem onSelect={() => setEndOpen(true)}>
+                  End tournament
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem
                 className="text-destructive focus:text-destructive"
-                onSelect={() => setEndOpen(true)}
+                onSelect={() => setCancelOpen(true)}
               >
-                End tournament
+                Cancel tournament
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         )}
       </div>
 
-      {!started && (
+      <TournamentTitle tournament={tournament} matches={matches} />
+      {result && <ChampionBanner result={result} />}
+      {cancelled && (
+        <CancelledNotice
+          played={matches.some((m) => m.status === "completed")}
+        />
+      )}
+
+      {open && <FirstRound tournament={tournament} />}
+
+      {open && (
         <FormSection
           title="Entries"
           aside={
@@ -369,10 +432,22 @@ export function TournamentPage() {
                 {tournament.max_teams ? ` / ${tournament.max_teams}` : ""}
               </span>
             </div>
+            {tournament.max_teams != null && (
+              <div className="h-2 overflow-hidden rounded-full bg-border">
+                <div
+                  className="h-full rounded-full bg-primary"
+                  style={{
+                    width: `${Math.min(100, (100 * entryCount) / tournament.max_teams)}%`,
+                  }}
+                />
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">
-              Needs at least {tournament.min_teams} to start.
+              {isAdmin && unassigned > 0
+                ? `${unassigned} ${unassigned === 1 ? "player still needs" : "players still need"} a squad`
+                : `Needs at least ${tournament.min_teams} to start.`}
             </p>
-            {isAdmin && ["open", "in_progress"].includes(tournament.status) && (
+            {isAdmin && (
               <MaxEntriesEditor
                 key={tournament.max_teams ?? "none"}
                 current={tournament.max_teams ?? null}
@@ -396,6 +471,13 @@ export function TournamentPage() {
               {startMutation.error.message}
             </p>
           )}
+          {isAdmin && isTeamless && !isRotating && (
+            <Button asChild size="lg" variant="outline">
+              <Link to={`/tournaments/${tournament.id}/entries`}>
+                Assign squads
+              </Link>
+            </Button>
+          )}
           {isAdmin && (
             <Button
               size="lg"
@@ -408,14 +490,21 @@ export function TournamentPage() {
         </FormSection>
       )}
 
-      {isRotating && !started && (
-        <PoolSection
+      {isRotating && open && (
+        <PoolSection tournament={tournament} pool={accepted} />
+      )}
+      {!isRotating && (open || (cancelled && matches.length === 0)) && (
+        <EnteredSoFar
           tournament={tournament}
-          pool={entries.filter((e) => e.status === "accepted")}
+          entries={accepted}
+          displays={entrantDisplays}
         />
       )}
+      {isRotating && cancelled && matches.length === 0 && (
+        <PoolSection tournament={tournament} pool={accepted} />
+      )}
 
-      {started && (
+      {showTabs && (
         <>
           <MatchTabBar tabs={tabs} value={activeTab} onChange={setTab} />
 
@@ -436,13 +525,23 @@ export function TournamentPage() {
 
           {(activeTab === "rounds" || activeTab === "matches") && (
             <>
-              <FixturesList tournament={tournament} matches={matches} />
+              {cancelled ? (
+                <CancelledMatches
+                  matches={matches}
+                  renderPlayed={(m) => (
+                    <TournamentMatchRow key={m.id} match={m} />
+                  )}
+                />
+              ) : (
+                <FixturesList tournament={tournament} matches={matches} />
+              )}
               {isRotating && tournament.status === "in_progress" && isAdmin && (
                 <Button className="h-12" onClick={() => setAddRoundOpen(true)}>
                   <Plus className="size-4" /> Add round
                 </Button>
               )}
               {tournament.format === "league" &&
+                tournament.status === "in_progress" &&
                 (tournament.generation as TournamentGenerationInput | undefined)
                   ?.type === "Manual" && (
                   <AddTournamentMatchSection
@@ -458,19 +557,38 @@ export function TournamentPage() {
               {tournament.format === "league" && (
                 <StandingsTable
                   rows={standingsQuery.data ?? []}
-                  entrants={standingsEntrants(matches, entrantDisplays)}
+                  entrants={entrantNames}
+                  highlight={result?.entrantIds}
                 />
               )}
               {isRotating && (
-                <FormSection title="Wins by player">
-                  <PlayerStandings rows={standingsQuery.data ?? []} />
+                <FormSection title={completed ? "Final table" : "Wins by player"}>
+                  <PlayerStandings
+                    rows={standingsQuery.data ?? []}
+                    final={completed}
+                    highlight={result?.entrantIds}
+                  />
                 </FormSection>
               )}
               {tournament.format === "knockout" && (
-                <FixturesList tournament={tournament} matches={matches} />
+                <FixturesList
+                  tournament={tournament}
+                  matches={matches}
+                  finalFirst={completed}
+                />
               )}
               {tournament.match_type === "football" && (
-                <TournamentGoalsAssists matches={matches} />
+                <TournamentGoalsAssists
+                  matches={matches}
+                  topScorer={completed}
+                />
+              )}
+              {completed && isTeamless && !isRotating && result?.entrantIds.length === 1 && (
+                <WinningSquad
+                  squadTeamId={result.entrantIds[0]}
+                  entries={accepted}
+                  displays={entrantDisplays}
+                />
               )}
             </>
           )}
@@ -523,6 +641,37 @@ export function TournamentPage() {
           </Dialog>
         </>
       )}
+
+      <Dialog open={cancelOpen} onOpenChange={setCancelOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Cancel this tournament?</DialogTitle>
+            <DialogDescription>
+              {open
+                ? "It won't start, and nobody else can enter."
+                : "Games that haven't finished are cancelled. Results already played are kept."}{" "}
+              This can't be undone.
+            </DialogDescription>
+          </DialogHeader>
+          {cancelMutation.isError && (
+            <p className="text-sm text-destructive">
+              {cancelMutation.error.message}
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCancelOpen(false)}>
+              Keep it
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={cancelMutation.isPending}
+              onClick={() => cancelMutation.mutate()}
+            >
+              {cancelMutation.isPending ? "Cancelling…" : "Cancel tournament"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <TournamentJoinBar tournament={tournament} />
       {canInviteByLink && (
@@ -723,13 +872,18 @@ function TeamSquadCard({ teamId, display }: { teamId: string; display: EntrantDi
 function FixturesList({
   tournament,
   matches,
+  finalFirst = false,
 }: {
   tournament: Tournament;
   matches: TournamentMatchSummary[];
+  /** A finished bracket reads from the final back, with the final ringed. */
+  finalFirst?: boolean;
 }) {
+  const rounds = groupMatchesByRound(matches);
+  if (finalFirst) rounds.reverse();
   return (
     <div className="flex flex-col gap-4">
-      {groupMatchesByRound(matches).map(([round, roundMatches]) => (
+      {rounds.map(([round, roundMatches], index) => (
         <div key={round} className="flex flex-col gap-2">
           <h3 className="px-1 text-xs font-bold uppercase text-muted-foreground">
             {tournament.format === "knockout"
@@ -739,7 +893,15 @@ function FixturesList({
                 : `Matchday ${round + 1}`}
           </h3>
           {roundMatches.map((match) => (
-            <TournamentMatchRow key={match.id} match={match} />
+            <div
+              key={match.id}
+              className={cn(
+                "flex flex-col",
+                finalFirst && index === 0 && "rounded-[20px] ring-2 ring-warning",
+              )}
+            >
+              <TournamentMatchRow match={match} />
+            </div>
           ))}
         </div>
       ))}
@@ -762,8 +924,10 @@ function FixturesList({
  */
 function TournamentGoalsAssists({
   matches,
+  topScorer = false,
 }: {
   matches: TournamentMatchSummary[];
+  topScorer?: boolean;
 }) {
   const matchQueries = useQueries({
     queries: matches.map((m) => ({
@@ -808,10 +972,26 @@ function TournamentGoalsAssists({
       }
     }
   }
+  const rows = sortGoalContributions([...byIdentity.values()], "goals");
+  // Named only when one player is clearly ahead.
+  const [best, next] = rows;
+  const clear =
+    best &&
+    best.goals > 0 &&
+    (!next || next.goals < best.goals || next.assists < best.assists);
+  const bestSide = matchQueries
+    .flatMap((q) => q.data?.sides ?? [])
+    .find((side) => side.id === best?.side_id);
   return (
-    <GoalsAssistsList
-      rows={sortGoalContributions([...byIdentity.values()], "goals")}
-    />
+    <>
+      {topScorer && clear && (
+        <TopScorer
+          row={best}
+          sideName={bestSide && (sideDisplayName(bestSide) ?? undefined)}
+        />
+      )}
+      <GoalsAssistsList rows={rows} />
+    </>
   );
 }
 
@@ -1102,7 +1282,15 @@ function standingsEntrants(
 
 /** A rotating tournament's table: one row per player, since the sides
  *  change every round. Ranked by wins. */
-function PlayerStandings({ rows }: { rows: TournamentStandingsRow[] }) {
+function PlayerStandings({
+  rows,
+  final,
+  highlight,
+}: {
+  rows: TournamentStandingsRow[];
+  final: boolean;
+  highlight?: string[];
+}) {
   // A guest has no account to look up: the server sends their name.
   const displays = useEntrantDisplays(
     rows.filter((r) => !r.display_name).map((r) => r.entrant_id),
@@ -1125,6 +1313,8 @@ function PlayerStandings({ rows }: { rows: TournamentStandingsRow[] }) {
       rows={rows}
       entrants={entrants}
       entrantHeading="Player"
+      winRate={final}
+      highlight={highlight}
     />
   );
 }
@@ -1134,10 +1324,15 @@ function StandingsTable({
   rows,
   entrants,
   entrantHeading = "Team",
+  winRate = false,
+  highlight,
 }: {
   rows: TournamentStandingsRow[];
   entrants: Map<string, EntrantDisplay>;
   entrantHeading?: string;
+  /** Ends on the share of games won in place of draws and points. */
+  winRate?: boolean;
+  highlight?: string[];
 }) {
   if (rows.length === 0) {
     return (
@@ -1157,9 +1352,9 @@ function StandingsTable({
             <th className="px-1 py-2 text-left">{entrantHeading}</th>
             <th className={numeric}>P</th>
             <th className={numeric}>W</th>
-            <th className={numeric}>D</th>
+            {!winRate && <th className={numeric}>D</th>}
             <th className={numeric}>L</th>
-            <th className={numeric}>Pts</th>
+            <th className={numeric}>{winRate ? "Win %" : "Pts"}</th>
           </tr>
         </thead>
         <tbody>
@@ -1181,7 +1376,13 @@ function StandingsTable({
               const entrant = entrants.get(row.entrant_id);
               const name = entrant?.name ?? row.entrant_id;
               return (
-                <tr key={row.entrant_id} className="border-t">
+                <tr
+                  key={row.entrant_id}
+                  className={cn(
+                    "border-t",
+                    highlight?.includes(row.entrant_id) && "bg-warning/15",
+                  )}
+                >
                   <td className="px-1 py-2">
                     <span className="flex items-center gap-2">
                       <Avatar
@@ -1194,9 +1395,15 @@ function StandingsTable({
                   </td>
                   <td className={numeric}>{row.played}</td>
                   <td className={numeric}>{row.won}</td>
-                  <td className={numeric}>{row.drawn}</td>
+                  {!winRate && <td className={numeric}>{row.drawn}</td>}
                   <td className={numeric}>{row.lost}</td>
-                  <td className={cn(numeric, "font-extrabold")}>{row.points}</td>
+                  <td className={cn(numeric, "font-extrabold")}>
+                    {winRate
+                      ? row.played > 0
+                        ? `${Math.round((100 * row.won) / row.played)}%`
+                        : "–"
+                      : row.points}
+                  </td>
                 </tr>
               );
             })}

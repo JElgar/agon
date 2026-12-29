@@ -167,6 +167,31 @@ impl Dao {
         Ok(())
     }
 
+    /// Whether the viewer's feed already holds a tournament's tile, i.e. the
+    /// entry sorted at `starts_at` (see `TournamentRecord::feed_starts_at`).
+    #[tracing::instrument(skip(self))]
+    pub async fn has_tournament_feed_item(
+        &self,
+        viewer_id: &str,
+        tournament_id: &str,
+        starts_at: &str,
+    ) -> DaoResult<bool> {
+        let key = Sk::Feed {
+            starts_at: starts_at.into(),
+            match_id: tournament_id.into(),
+        };
+        let out = self
+            .client
+            .get_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::UserFeed(viewer_id.into()).to_string()))
+            .key(ATTR_SK, s(key.to_string()))
+            .send()
+            .await
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+        Ok(out.item.is_some())
+    }
+
     /// List a viewer's feed newest-first (by match `starts_at`), paginated.
     #[tracing::instrument(skip(self))]
     pub async fn list_feed(

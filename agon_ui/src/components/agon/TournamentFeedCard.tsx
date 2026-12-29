@@ -3,6 +3,8 @@ import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { sideDisplayName } from '@/lib/members'
 import { headlineBySide } from '@/lib/score'
+import { cricketScoreFrom } from '@/lib/cricketScore'
+import { useMatchScore } from '@/hooks/useMatchScore'
 import { scheduledDateTime } from '@/lib/datetime'
 import { sportLabel } from '@/lib/sports'
 import { roundLabel, tournamentFormatLabel } from '@/lib/tournaments'
@@ -78,27 +80,45 @@ function Pill({ children, tone }: { children: React.ReactNode; tone: 'blue' | 'a
   )
 }
 
+type Score = components['schemas']['Score']
+
+/** What a side's score reads as on a fixture line: runs/wickets per innings
+ *  for cricket, the headline number for everything else. */
+function sideScore(score: Score, sideId: string): string {
+  const cricket = cricketScoreFrom(score)
+  if (!cricket) return String(headlineBySide(score)[sideId] ?? 0)
+  const innings = cricket.innings.filter((i) => i.batting_side_id === sideId)
+  return innings.map((i) => `${i.runs}/${i.wickets}`).join(' & ') || '-'
+}
+
 /** One fixture as a compact line: status, home, score, away. */
 function FixtureLine({ match }: { match: TournamentMatchSummary }) {
   const [a, b] = match.sides
-  const score = match.confirmed_score?.score
-  const totals = score ? headlineBySide(score) : {}
+  const isLive = match.status === 'in_progress'
+  // A game in progress keeps its score on the live record: `confirmed_score`
+  // is only written once it finishes.
+  const liveScore = useMatchScore(match.id, { enabled: isLive, refetchInterval: 20000 })
+  const score = (isLive ? liveScore.data : null) ?? match.confirmed_score?.score
   const winner = match.confirmed_score?.winner_side_id
-  const played = match.status === 'completed' || match.status === 'in_progress'
   const time = new Date(match.starts_at).toLocaleTimeString(undefined, {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   })
-  const status =
-    match.status === 'in_progress' ? 'LIVE' : match.status === 'completed' ? 'FT' : time
+  const status = isLive
+    ? 'LIVE'
+    : match.status === 'completed'
+      ? 'FT'
+      : match.status === 'cancelled'
+        ? 'OFF'
+        : time
   const name = (s: typeof a) => sideDisplayName(s) ?? 'TBC'
   return (
     <div className="flex items-center gap-1.5 rounded-[10px] px-2.5 py-2 text-sm">
       <span
         className={cn(
           'w-12 shrink-0 whitespace-nowrap text-xs font-bold',
-          match.status === 'in_progress' ? 'text-destructive' : 'text-muted-foreground',
+          isLive ? 'text-destructive' : 'text-muted-foreground',
         )}
       >
         {status}
@@ -111,8 +131,10 @@ function FixtureLine({ match }: { match: TournamentMatchSummary }) {
       >
         {name(a)}
       </span>
-      <span className="w-14 shrink-0 text-center font-display font-extrabold">
-        {played && a && b ? `${totals[a.id] ?? 0} – ${totals[b.id] ?? 0}` : 'v'}
+      <span className="min-w-14 shrink-0 whitespace-nowrap text-center font-display font-extrabold">
+        {match.status !== 'scheduled' && score && a && b
+          ? `${sideScore(score, a.id)} – ${sideScore(score, b.id)}`
+          : 'v'}
       </span>
       <span
         className={cn(

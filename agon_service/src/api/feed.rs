@@ -180,6 +180,23 @@ impl FeedApi {
         let tournaments =
             tournaments_for_matches(dao, summaries.values().map(|s| &s.match_)).await?;
 
+        // Tournaments whose tile this viewer has: their first-day matches are
+        // shown inside it, so those matches get no tile of their own. Without
+        // the tile (a tournament not written since tiles existed) they keep
+        // theirs. A `status` filter asks for the matches themselves.
+        let mut tiled = std::collections::HashSet::new();
+        if status.is_none() {
+            for t in tournaments.values().filter(|t| t.status != "cancelled") {
+                if dao
+                    .has_tournament_feed_item(&uid, &t.id, t.feed_starts_at())
+                    .await
+                    .map_err(dao_internal)?
+                {
+                    tiled.insert(t.id.clone());
+                }
+            }
+        }
+
         let mut built: Vec<FeedMatch> = Vec::with_capacity(eligible.len());
         for entry in &eligible {
             if let Some(summary) = summaries.get(&entry.match_id) {
@@ -189,13 +206,16 @@ impl FeedApi {
                 if summary.match_.status == "cancelled" {
                     continue;
                 }
-                // A match shown inside its tournament's tile has no tile of
-                // its own, even if an entry for it predates the tile.
-                if let Some(t) = summary
+                if summary
                     .match_
                     .tournament_id
                     .as_ref()
-                    .and_then(|id| tournaments.get(id))
+                    .is_some_and(|id| tiled.contains(id))
+                    && let Some(t) = summary
+                        .match_
+                        .tournament_id
+                        .as_ref()
+                        .and_then(|id| tournaments.get(id))
                     && t.folds_match_into_feed(&summary.match_.starts_at)
                 {
                     continue;
@@ -359,7 +379,7 @@ fn tournament_tile(
         ms.sort_by(|a, b| {
             a.starts_at.cmp(&b.starts_at).then_with(|| {
                 let slot = |m: &dao::records::MatchRecord| m.tournament_round.map_or(0, |r| r.slot);
-                slot(a).cmp(&slot(b))
+                slot(a).cmp(&slot(b)).then_with(|| a.id.cmp(&b.id))
             })
         });
         ms.into_iter()

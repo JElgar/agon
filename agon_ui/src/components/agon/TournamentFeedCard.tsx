@@ -2,7 +2,16 @@ import { ChevronRight, MapPin, Trophy } from 'lucide-react'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { sideDisplayName } from '@/lib/members'
-import { headlineBySide } from '@/lib/score'
+import { matchHeadline, singleGamePoints } from '@/lib/score'
+import {
+  gamePointLabel,
+  gameRow,
+  gamesInSet,
+  racketFormat,
+  racketScoreFrom,
+  racketSport,
+  scoredInSets,
+} from '@/lib/racket'
 import { cricketScoreFrom } from '@/lib/cricketScore'
 import { useMatchScore } from '@/hooks/useMatchScore'
 import { scheduledDateTime } from '@/lib/datetime'
@@ -82,17 +91,38 @@ function Pill({ children, tone }: { children: React.ReactNode; tone: 'blue' | 'a
 
 type Score = components['schemas']['Score']
 
+type Rules = Pick<components['schemas']['Match'], 'match_type' | 'format'>
+
 /** What a side's score reads as on a fixture line: runs/wickets per innings
- *  for cricket, the headline number for everything else. */
-function sideScore(score: Score, sideId: string): string {
+ *  for cricket, else the match's headline figure. */
+function sideScore(rules: Rules, score: Score, sideId: string, isLive: boolean): string {
   const cricket = cricketScoreFrom(score)
-  if (!cricket) return String(headlineBySide(score)[sideId] ?? 0)
-  const innings = cricket.innings.filter((i) => i.batting_side_id === sideId)
-  return innings.map((i) => `${i.runs}/${i.wickets}`).join(' & ') || '-'
+  if (cricket) {
+    const innings = cricket.innings.filter((i) => i.batting_side_id === sideId)
+    return innings.map((i) => `${i.runs}/${i.wickets}`).join(' & ') || '-'
+  }
+  const sport = racketSport(rules.match_type)
+  const single = sport && isLive ? singleGamePoints(rules, score) : null
+  if (sport && single) {
+    // A live one-game match reads its points the way its format does.
+    const theirs = Object.entries(single).find(([id]) => id !== sideId)?.[1] ?? 0
+    return gamePointLabel(single[sideId] ?? 0, theirs, racketFormat(sport, rules.format))
+  }
+  return String(matchHeadline(rules, score)[sideId] ?? 0)
+}
+
+/** The games of the set, or points of the game, a live racket match is on.
+ *  `null` when the headline figure already says it, or for other sports. */
+function inProgress(rules: Rules, score: Score, a: string, b: string): string | null {
+  const racket = racketScoreFrom(score)
+  if (!racket || singleGamePoints(rules, score)) return null
+  if (!scoredInSets(racket)) return `${gameRow(racket, a).points}–${gameRow(racket, b).points}`
+  const current = (racket.sets_won[a] ?? 0) + (racket.sets_won[b] ?? 0)
+  return `${gamesInSet(racket, a, current)}–${gamesInSet(racket, b, current)}`
 }
 
 /** One fixture as a compact line: status, home, score, away. */
-function FixtureLine({ match }: { match: TournamentMatchSummary }) {
+function FixtureLine({ match, rules }: { match: TournamentMatchSummary; rules: Rules }) {
   const [a, b] = match.sides
   const isLive = match.status === 'in_progress'
   // A game in progress keeps its score on the live record: `confirmed_score`
@@ -113,6 +143,7 @@ function FixtureLine({ match }: { match: TournamentMatchSummary }) {
         ? 'OFF'
         : time
   const name = (s: typeof a) => sideDisplayName(s) ?? 'TBC'
+  const current = isLive && score && a && b ? inProgress(rules, score, a.id, b.id) : null
   return (
     <div className="flex items-center gap-1.5 rounded-[10px] px-2.5 py-2 text-sm">
       <span
@@ -131,10 +162,11 @@ function FixtureLine({ match }: { match: TournamentMatchSummary }) {
       >
         {name(a)}
       </span>
-      <span className="min-w-14 shrink-0 whitespace-nowrap text-center font-display font-extrabold">
+      <span className="flex min-w-14 shrink-0 flex-col items-center whitespace-nowrap font-display font-extrabold leading-tight">
         {match.status !== 'scheduled' && score && a && b
-          ? `${sideScore(score, a.id)} – ${sideScore(score, b.id)}`
+          ? `${sideScore(rules, score, a.id, isLive)} – ${sideScore(rules, score, b.id, isLive)}`
           : 'v'}
+        {current && <span className="text-[11px] font-bold text-muted-foreground">{current}</span>}
       </span>
       <span
         className={cn(
@@ -148,7 +180,15 @@ function FixtureLine({ match }: { match: TournamentMatchSummary }) {
   )
 }
 
-function FixtureBox({ label, matches }: { label: string; matches: TournamentMatchSummary[] }) {
+function FixtureBox({
+  label,
+  matches,
+  rules,
+}: {
+  label: string
+  matches: TournamentMatchSummary[]
+  rules: Rules
+}) {
   if (matches.length === 0) return null
   return (
     <div className="flex flex-col gap-0.5 rounded-2xl bg-background px-1 py-2">
@@ -156,7 +196,7 @@ function FixtureBox({ label, matches }: { label: string; matches: TournamentMatc
         {label}
       </span>
       {matches.map((m) => (
-        <FixtureLine key={m.id} match={m} />
+        <FixtureLine key={m.id} match={m} rules={rules} />
       ))}
     </div>
   )
@@ -179,6 +219,7 @@ export function TournamentFeedCard({
 }) {
   const now = Date.now()
   const t = tile.tournament
+  const rules: Rules = { match_type: t.match_type, format: t.match_format }
   const state = tournamentTileState(tile, now)
   const liveCount = tile.matches.filter((m) => m.status === 'in_progress').length
   const title = roundTitle(tile)
@@ -253,7 +294,7 @@ export function TournamentFeedCard({
                 Starts <b className="font-semibold">{scheduledDateTime(tile.matches[0].starts_at)}</b>
               </span>
             </div>
-            <FixtureBox label={title ?? 'Fixtures'} matches={tile.matches} />
+            <FixtureBox rules={rules} label={title ?? 'Fixtures'} matches={tile.matches} />
           </>
         )}
 
@@ -278,9 +319,10 @@ export function TournamentFeedCard({
                 </div>
               </div>
             )}
-            <FixtureBox label={t.format === 'rotating' ? 'Current round' : (title ?? 'Fixtures')} matches={tile.matches} />
+            <FixtureBox rules={rules} label={t.format === 'rotating' ? 'Current round' : (title ?? 'Fixtures')} matches={tile.matches} />
             {tile.upcoming.length > 0 && tile.current_round != null && (
               <FixtureBox
+                rules={rules}
                 label={`Next · ${roundLabel(tile.current_round + 1, tile.round_count)}`}
                 matches={tile.upcoming}
               />
@@ -301,7 +343,7 @@ export function TournamentFeedCard({
                 </span>
               </div>
             )}
-            <FixtureBox label={title ?? 'Last round'} matches={tile.matches} />
+            <FixtureBox rules={rules} label={title ?? 'Last round'} matches={tile.matches} />
           </>
         )}
 

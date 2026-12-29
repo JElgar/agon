@@ -204,9 +204,9 @@ function FixtureBox({
 
 /**
  * A tournament in the feed: one tile standing in for the tournament's matches
- * on its first day (and for every round of a rotating one), through its
- * states — taking entries, about to start, live, between games and complete.
- * Matches on later days are separate match cards with a tournament strip.
+ * within 24 hours of its first round, through its states — taking entries,
+ * about to start, live, between games and complete. Later matches are
+ * separate match cards with a tournament strip.
  */
 export function TournamentFeedCard({
   tile,

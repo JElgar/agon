@@ -180,10 +180,9 @@ impl FeedApi {
         let tournaments =
             tournaments_for_matches(dao, summaries.values().map(|s| &s.match_)).await?;
 
-        // Tournaments whose tile this viewer has: their first-day matches are
-        // shown inside it, so those matches get no tile of their own. Without
-        // the tile (a tournament not written since tiles existed) they keep
-        // theirs. A `status` filter asks for the matches themselves.
+        // Tournaments whose tile this viewer has: the matches that fold into
+        // it get no tile of their own. Without the tile (a tournament not
+        // written since tiles existed) they keep theirs. A `status` filter asks for the matches themselves.
         let mut tiled = std::collections::HashSet::new();
         if status.is_none() {
             for t in tournaments.values().filter(|t| t.status != "cancelled") {

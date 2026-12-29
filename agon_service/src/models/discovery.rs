@@ -15,9 +15,8 @@ pub(crate) enum FeedItem {
 }
 
 /// A tournament as it appears in the feed: one tile standing in for the
-/// tournament's matches that start on its first day (and for every round of a
-/// rotating tournament). Matches on later days are separate `FeedMatch`
-/// items carrying a `tournament` strip. Built on read from the tournament and
+/// tournament's matches that start within 24 hours of its first round. Later
+/// matches are separate `FeedMatch` items carrying a `tournament` strip. Built on read from the tournament and
 /// its matches, so it is never stale.
 #[derive(Object)]
 pub(crate) struct FeedTournament {

@@ -705,3 +705,30 @@ async fn undo_restores_the_previous_badminton_score_and_server() {
     events.push(point(b, a));
     assert_undo_restores_each_score(&owner_config, &created.id, events).await;
 }
+
+#[tokio::test]
+async fn undo_restores_the_previous_padel_score() {
+    let (owner_config, _owner) = new_user().await;
+    let (_invitee_config, invitee) = new_user().await;
+    let mut input = create_match_input(&invitee.profile.id);
+    input.match_type = models::MatchType::Padel;
+    input.creator_side_client_id = Some("a".to_string());
+    let created = matches_post(&owner_config, input)
+        .await
+        .expect("create match");
+    let [a, b] = [&created.sides[0].id, &created.sides[1].id];
+    let point = |side: &str| {
+        serde_json::json!({
+            "sport": "Padel", "kind": "Point", "side_id": side,
+        })
+    };
+    let fault = serde_json::json!({
+        "sport": "Padel", "kind": "Fault", "side_id": a,
+    });
+
+    // A game to `a`, with a golden point, then into the next.
+    let mut events: Vec<_> = [a, b, a, b, a, b, a].map(|side| point(side)).into();
+    events.push(fault);
+    events.push(point(b));
+    assert_undo_restores_each_score(&owner_config, &created.id, events).await;
+}

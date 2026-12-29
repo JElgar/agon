@@ -3,7 +3,7 @@ import { format } from 'date-fns'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import type { MatchType } from '@/lib/sports'
-import { headlineBySide } from '@/lib/score'
+import { matchHeadline } from '@/lib/score'
 import type { TeamMatchKind, TeamOutcome } from '@/lib/teamSummary'
 
 type SearchMatch = components['schemas']['SearchMatch']
@@ -63,7 +63,7 @@ export function teamMatchView(match: SearchMatch, teamId: string): TeamMatchView
   let score: string | null = null
   const confirmed = match.confirmed_score
   if (confirmed) {
-    const totals = headlineBySide(confirmed.score)
+    const totals = matchHeadline(match, confirmed.score)
     if (inHouse) {
       const [a, b] = ours.map((s) => totals[s.id])
       if (a !== undefined && b !== undefined) score = `${a}–${b}`

@@ -739,7 +739,11 @@ function FixturesList({
                 : `Matchday ${round + 1}`}
           </h3>
           {roundMatches.map((match) => (
-            <TournamentMatchRow key={match.id} match={match} />
+            <TournamentMatchRow
+              key={match.id}
+              match={match}
+              rules={{ match_type: tournament.match_type, format: tournament.match_format }}
+            />
           ))}
         </div>
       ))}

@@ -4,19 +4,27 @@ import { Avatar } from "@/components/agon/Avatar";
 import { shortDate } from "@/lib/datetime";
 import { sideDisplayName } from "@/lib/members";
 import { cn } from "@/lib/utils";
-import { headlineBySide } from "@/lib/score";
+import { matchHeadline } from "@/lib/score";
 import { resolveSideColour } from "@/lib/sideColours";
 
 type TournamentMatchSummary = components["schemas"]["TournamentMatchSummary"];
 type Score = components["schemas"]["Score"];
+type Rules = Pick<components["schemas"]["Match"], "match_type" | "format">;
 
 /** One fixture as a card: its date, a status chip (full time, live, or the
  *  kick-off time while it's still to come), both sides with their score and
  *  the winner in bold. A finished football match also lists who scored. */
-export function TournamentMatchRow({ match }: { match: TournamentMatchSummary }) {
+export function TournamentMatchRow({
+  match,
+  rules,
+}: {
+  match: TournamentMatchSummary;
+  /** The sport and format the tournament's matches are played to. */
+  rules: Rules;
+}) {
   const winnerId = match.confirmed_score?.winner_side_id;
   const score = match.confirmed_score?.score;
-  const totals = score ? headlineBySide(score) : {};
+  const totals = score ? matchHeadline(rules, score) : {};
   const hasScore = match.status !== "scheduled" && score !== undefined;
   const scorers = score ? scorersLine(score) : null;
   const chip =

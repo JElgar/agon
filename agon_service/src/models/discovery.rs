@@ -35,11 +35,20 @@ pub(crate) struct FeedTournament {
     pub(crate) round_count: u32,
     pub(crate) total_matches: u32,
     pub(crate) completed_matches: u32,
-    /// The top of the final table, best first. Only for a completed league
-    /// or rotating tournament.
+    /// The top three of the final table, best first, then the viewer's row
+    /// if it's lower. Only for a completed league or rotating tournament.
     pub(crate) standings: Vec<FeedStandingsRow>,
-    /// How many rows the whole table has.
-    pub(crate) standings_count: u32,
+    /// How many rows share first place.
+    pub(crate) leaders_count: u32,
+    /// Only for a completed football tournament with scorers recorded.
+    pub(crate) top_scorer: Option<FeedTopScorer>,
+}
+
+/// The most goals scored by one player in a tournament.
+#[derive(Object)]
+pub(crate) struct FeedTopScorer {
+    pub(crate) name: String,
+    pub(crate) goals: u32,
 }
 
 /// One row of the table on a completed tournament's tile.
@@ -49,6 +58,12 @@ pub(crate) struct FeedStandingsRow {
     pub(crate) entrant_id: String,
     /// The team's or player's name.
     pub(crate) name: String,
+    /// Place in the table; rows level on points and wins share one.
+    pub(crate) rank: u32,
+    /// The viewer's own row: themselves, or the team they played for.
+    pub(crate) is_viewer: bool,
+    /// Only for a league in a sport with a goal tally.
+    pub(crate) goal_difference: Option<i32>,
     pub(crate) played: u32,
     pub(crate) won: u32,
     pub(crate) drawn: u32,

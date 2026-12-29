@@ -31,6 +31,7 @@ mod share;
 mod sports;
 mod team;
 mod team_stats;
+mod tournament_summary;
 mod user_stats;
 mod util;
 mod youtube;

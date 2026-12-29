@@ -31,7 +31,10 @@ async fn creating_a_match_fans_out_to_a_participants_feed() {
             let page = feed_get(config, None, None, None, None, None, None)
                 .await
                 .ok()?;
-            page.items.into_iter().find(|item| &item.id == match_id)
+            page.items.into_iter().find_map(|item| match item {
+                openapi::models::FeedItem::Match(m) if &m.id == match_id => Some(m),
+                _ => None,
+            })
         }
     })
     .await;

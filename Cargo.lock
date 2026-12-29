@@ -89,6 +89,7 @@ dependencies = [
 name = "agon_services_core"
 version = "0.1.0"
 dependencies = [
+ "agon_core",
  "aws-config",
  "aws-sdk-dynamodb",
  "base64 0.22.1",

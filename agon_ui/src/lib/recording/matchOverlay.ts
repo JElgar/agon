@@ -1,7 +1,7 @@
 import type { components } from '@/types/api'
 import { footballScoreFrom, liveClockLabel } from '@/lib/liveScore'
 import { sideDisplayName } from '@/lib/members'
-import { displayScore, headlineBySide } from '@/lib/score'
+import { displayScore, matchHeadline } from '@/lib/score'
 import { resolveSideColour } from '@/lib/sideColours'
 import type { OverlayState } from './overlay'
 
@@ -22,7 +22,7 @@ export function overlayForMatch(
   const [a, b] = match.sides
   const stored = displayScore(match)?.score
   const score = liveScore ?? stored
-  const tally = score ? headlineBySide(score) : {}
+  const tally = score ? matchHeadline(match, score) : {}
   const football = footballScoreFrom(liveScore)
   return {
     home: sideDisplayName(a) ?? 'Home',

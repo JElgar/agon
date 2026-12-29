@@ -90,6 +90,23 @@ export function singleGamePoints(
   return Object.fromEntries(Object.entries(games).map(([sideId, points]) => [sideId, points[0] ?? 0]))
 }
 
+/** The most games (or sets) a compact score lists one by one. */
+const MAX_GAME_COLUMNS = 5
+
+/** A racket score's per-game (or per-set) figures, for a compact score to show
+ *  beside the total. `null` when the total stands alone: a match of one game,
+ *  whose points are the total, more games than fit, none started, or another
+ *  sport. */
+export function gameColumns(
+  match: Pick<Match, 'match_type' | 'format'>,
+  score: Score,
+): Record<string, number[]> | null {
+  const games = setsBySide(score)
+  if (!games || singleGamePoints(match, score)) return null
+  const count = Math.max(0, ...Object.values(games).map((values) => values.length))
+  return count > 0 && count <= MAX_GAME_COLUMNS ? games : null
+}
+
 /** How many sets each side won: a side wins a set at index i if its games
  *  exceed every other side's. */
 function setsWonBySide(bySide: Record<string, number[]>): Record<string, number> {

@@ -1,5 +1,5 @@
 import { racketScoreFrom, scoredInSets } from '@/lib/racket'
-import { headlineBySide, setsBySide } from '@/lib/score'
+import { headlineBySide, setsBySide, singleGamePoints } from '@/lib/score'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { PlayerRow, SideHeading, SideSwatch, cardClass, SidesGrid, type PlayersLayout } from '@/components/agon/football/FootballMatchView'
@@ -15,10 +15,11 @@ function sideLabel(match: Match, idx: number): string {
 }
 
 /** "Set by set" or "Game by game": each side's games per set or points per
- *  game, the winner of each in bold. */
+ *  game, the winner of each in bold. Nothing for a match of one game, whose
+ *  points are already its score. */
 export function SetsCard({ match, score }: { match: Match; score: Score }) {
   const sets = setsBySide(score)
-  if (!sets) return null
+  if (!sets || singleGamePoints(match, score)) return null
   const racket = racketScoreFrom(score)
   const unit = racket && !scoredInSets(racket) ? 'Game' : 'Set'
   const [a, b] = match.sides

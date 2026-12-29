@@ -531,7 +531,11 @@ export function TournamentPage() {
                 <CancelledMatches
                   matches={matches}
                   renderPlayed={(m) => (
-                    <TournamentMatchRow key={m.id} match={m} />
+                    <TournamentMatchRow
+                      key={m.id}
+                      match={m}
+                      rules={{ match_type: tournament.match_type, format: tournament.match_format }}
+                    />
                   )}
                 />
               ) : (
@@ -902,7 +906,10 @@ function FixturesList({
                 finalFirst && index === 0 && "rounded-[20px] ring-2 ring-warning",
               )}
             >
-              <TournamentMatchRow match={match} />
+              <TournamentMatchRow
+                match={match}
+                rules={{ match_type: tournament.match_type, format: tournament.match_format }}
+              />
             </div>
           ))}
         </div>

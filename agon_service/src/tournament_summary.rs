@@ -1,11 +1,13 @@
-//! What a completed tournament's feed tile says beyond its matches: the top
-//! scorer and, for a league or rotating tournament, the top of the table.
+//! What a tournament's feed tile says beyond its matches: who has entered,
+//! the viewer's side, the top of the table and the top scorer.
 
 use std::collections::HashMap;
 
 use agon_services_core::dao;
 use agon_services_core::dao::match_ops::MatchAggregate;
-use agon_services_core::dao::records::{ScoreRecord, TournamentFormatRecord, TournamentRecord};
+use agon_services_core::dao::records::{
+    ScoreRecord, TournamentEntryAudienceRecord, TournamentFormatRecord, TournamentRecord,
+};
 use poem::Result;
 
 use crate::api::tournaments::tournament_standings;
@@ -28,12 +30,14 @@ pub(crate) async fn tournament_summary(
     tournament: &TournamentRecord,
     matches: &[dao::records::MatchRecord],
     viewer_id: &str,
+    viewer_side_team: Option<String>,
 ) -> Result<TournamentSummary> {
     let format = tournament.format;
+    let completed = tournament.status == "completed";
     let football = tournament.match_type == "football";
     // Rosters name the scorers, and say which league side the viewer is on.
     let mut rosters = Vec::new();
-    if football || format == TournamentFormatRecord::League {
+    if completed && (football || format == TournamentFormatRecord::League) {
         for m in matches.iter().filter(|m| m.confirmed_score.is_some()) {
             if let Some(agg) = dao.get_match(&m.id).await.map_err(dao_internal)? {
                 rosters.push(agg);
@@ -52,7 +56,7 @@ pub(crate) async fn tournament_summary(
     let viewer_entrant = if format == TournamentFormatRecord::Rotating {
         Some(viewer_id.to_string())
     } else {
-        viewer_team(&rosters, viewer_id)
+        viewer_side_team.or_else(|| viewer_team(&rosters, viewer_id))
     };
     // Rows level on points and wins share a place.
     let place = |row: &TournamentStandingsRow| {
@@ -193,4 +197,150 @@ async fn top_scorer(dao: &dao::Dao, rosters: &[MatchAggregate]) -> Result<Option
         None => roster_name,
     };
     Ok((!name.is_empty()).then_some(FeedTopScorer { name, goals }))
+}
+
+/// Who has entered an open tournament, and the viewer's team among them.
+#[derive(Default)]
+pub(crate) struct Entrants {
+    pub(crate) names: Vec<String>,
+    pub(crate) viewer_team_name: Option<String>,
+    pub(crate) viewer_entry_status: Option<String>,
+}
+
+/// The most entrants an open tournament's tile reads names for.
+const ENTRANT_LIMIT: u32 = 24;
+
+pub(crate) async fn tournament_entrants(
+    dao: &dao::Dao,
+    tournament: &TournamentRecord,
+    viewer_id: &str,
+) -> Result<Entrants> {
+    let entries: Vec<_> = dao
+        .list_tournament_entries(&tournament.id, None, ENTRANT_LIMIT)
+        .await
+        .map_err(dao_internal)?
+        .items
+        .into_iter()
+        .filter(|e| e.status == "accepted")
+        .collect();
+    let ids: Vec<String> = entries
+        .iter()
+        .filter(|e| e.display_name.is_none())
+        .map(|e| e.entrant_id.clone())
+        .collect();
+    if tournament.entry_audience == TournamentEntryAudienceRecord::Teams {
+        let teams = batch_team_metas(dao, &ids).await?;
+        let mine = dao
+            .list_user_teams(viewer_id, None, 100)
+            .await
+            .map_err(dao_internal)?;
+        let viewer_team_name = mine
+            .items
+            .iter()
+            .find(|m| ids.contains(&m.team_id))
+            .and_then(|m| teams.get(&m.team_id))
+            .map(|t| t.name.clone());
+        let names = ids
+            .iter()
+            .filter_map(|id| teams.get(id).map(|t| t.name.clone()))
+            .collect();
+        return Ok(Entrants {
+            names,
+            viewer_team_name,
+            viewer_entry_status: None,
+        });
+    }
+    let users = dao.batch_get_users(&ids).await.map_err(dao_internal)?;
+    let names = entries
+        .iter()
+        .filter(|e| e.entrant_id != viewer_id)
+        .filter_map(|e| {
+            e.display_name.clone().or_else(|| {
+                users
+                    .get(&e.entrant_id)
+                    .map(|u| user_profile_from_record(u, false).name)
+            })
+        })
+        .collect();
+    let viewer_entry_status = dao
+        .get_tournament_entry(&tournament.id, viewer_id)
+        .await
+        .map_err(dao_internal)?
+        .map(|e| e.status);
+    Ok(Entrants {
+        names,
+        viewer_team_name: None,
+        viewer_entry_status,
+    })
+}
+
+/// Where the viewer plays among the matches a tile shows.
+#[derive(Default)]
+pub(crate) struct ViewerSides {
+    pub(crate) side_ids: Vec<String>,
+    pub(crate) team_id: Option<String>,
+    pub(crate) squad_mates: Vec<String>,
+}
+
+pub(crate) async fn viewer_sides(
+    dao: &dao::Dao,
+    tournament: &TournamentRecord,
+    match_ids: &[&str],
+    viewer_id: &str,
+) -> Result<ViewerSides> {
+    let mut found = ViewerSides::default();
+    let teamless = tournament.entry_audience == TournamentEntryAudienceRecord::Players
+        && tournament.team_formation.is_some();
+    for id in match_ids {
+        let Some(agg) = dao.get_match(id).await.map_err(dao_internal)? else {
+            continue;
+        };
+        let Some(side_id) = agg
+            .players
+            .iter()
+            .find(|p| p.user_id.as_deref() == Some(viewer_id))
+            .and_then(|p| p.side_id.clone())
+        else {
+            continue;
+        };
+        if found.team_id.is_none() {
+            found.team_id = agg
+                .sides
+                .iter()
+                .find(|s| s.side_id == side_id)
+                .and_then(|s| s.team_id.clone());
+        }
+        if teamless && found.squad_mates.is_empty() {
+            found.squad_mates = squad_mates(dao, &agg, &side_id, viewer_id).await?;
+        }
+        found.side_ids.push(side_id);
+    }
+    Ok(found)
+}
+
+async fn squad_mates(
+    dao: &dao::Dao,
+    agg: &MatchAggregate,
+    side_id: &str,
+    viewer_id: &str,
+) -> Result<Vec<String>> {
+    let mates: Vec<_> = agg
+        .players
+        .iter()
+        .filter(|p| p.side_id.as_deref() == Some(side_id))
+        .filter(|p| p.user_id.as_deref() != Some(viewer_id))
+        .collect();
+    let ids: Vec<String> = mates.iter().filter_map(|p| p.user_id.clone()).collect();
+    let users = dao.batch_get_users(&ids).await.map_err(dao_internal)?;
+    Ok(mates
+        .into_iter()
+        .filter_map(|p| {
+            p.user_id
+                .as_ref()
+                .and_then(|id| users.get(id))
+                .map(|u| user_profile_from_record(u, false).name)
+                .or_else(|| p.display_name.clone())
+        })
+        .filter_map(|name| name.split_whitespace().next().map(str::to_string))
+        .collect())
 }

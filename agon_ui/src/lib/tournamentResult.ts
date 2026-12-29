@@ -1,5 +1,5 @@
 import { sideDisplayName } from '@/lib/members'
-import { headlineBySide } from '@/lib/score'
+import { matchHeadline } from '@/lib/score'
 import type { Tournament, TournamentMatchSummary } from '@/lib/tournaments'
 import type { components } from '@/types/api'
 
@@ -68,7 +68,9 @@ function knockoutResult(
   const name = winner && sideDisplayName(winner)
   if (!final || !winner || !loser || !name) return null
   const score = final.confirmed_score?.score
-  const totals = score ? headlineBySide(score) : {}
+  const totals = score
+    ? matchHeadline({ match_type: tournament.match_type, format: tournament.match_format }, score)
+    : {}
   const loserName = sideDisplayName(loser) ?? 'the other side'
   return {
     label: tournament.match_type === 'football' ? 'Champions' : 'Champion',

@@ -954,21 +954,13 @@ impl TournamentRecord {
     }
 
     /// Whether one of this tournament's matches is shown inside the
-    /// tournament's own feed tile rather than getting a tile of its own:
-    /// every round of a rotating tournament, and any other match that starts
-    /// on the same (UTC) day as the first round. A match on a later day is
-    /// its own feed entry, carrying a tournament strip.
+    /// tournament's own feed tile rather than getting a tile of its own: it
+    /// starts within 24 hours of the first round. Any other match is its own
+    /// feed entry, carrying a tournament strip.
     pub fn folds_match_into_feed(&self, match_starts_at: &str) -> bool {
-        if matches!(self.format, TournamentFormatRecord::Rotating) {
-            return true;
-        }
-        let day = |t: &str| {
-            chrono::DateTime::parse_from_rfc3339(t)
-                .map(|d| d.with_timezone(&chrono::Utc).date_naive())
-                .ok()
-        };
-        match (day(&self.first_round_starts_at), day(match_starts_at)) {
-            (Some(a), Some(b)) => a == b,
+        let parse = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok();
+        match (parse(&self.first_round_starts_at), parse(match_starts_at)) {
+            (Some(first), Some(start)) => (start - first).abs() < chrono::TimeDelta::hours(24),
             _ => false,
         }
     }
@@ -2342,16 +2334,21 @@ mod tests {
         .unwrap()
     }
 
-    /// A tournament's tile covers its first day; a later day's match gets its
-    /// own entry, and every round of a rotating tournament folds in.
+    /// A tournament's tile covers the 24 hours from its first round, whatever
+    /// the format; a later match gets its own entry.
     #[test]
-    fn tournament_folds_first_day_matches_only() {
-        let knockout = tournament_for_fold_tests(TournamentFormatRecord::Knockout);
-        assert!(knockout.folds_match_into_feed("2026-11-14T16:30:00+00:00"));
-        assert!(!knockout.folds_match_into_feed("2026-11-15T14:00:00+00:00"));
-        assert!(!knockout.folds_match_into_feed("not a date"));
-        let rotating = tournament_for_fold_tests(TournamentFormatRecord::Rotating);
-        assert!(rotating.folds_match_into_feed("2026-12-30T14:00:00+00:00"));
+    fn tournament_folds_matches_within_a_day_of_the_first_round() {
+        for format in [
+            TournamentFormatRecord::Knockout,
+            TournamentFormatRecord::Rotating,
+        ] {
+            let t = tournament_for_fold_tests(format);
+            assert!(t.folds_match_into_feed("2026-11-14T16:30:00+00:00"));
+            assert!(t.folds_match_into_feed("2026-11-15T09:59:00+00:00"));
+            assert!(!t.folds_match_into_feed("2026-11-15T10:00:00+00:00"));
+            assert!(!t.folds_match_into_feed("2026-11-21T10:00:00+00:00"));
+            assert!(!t.folds_match_into_feed("not a date"));
+        }
     }
 
     /// `occupies_slot` is the one rule for who takes a spot: in with no

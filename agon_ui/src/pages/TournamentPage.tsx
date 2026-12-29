@@ -79,7 +79,9 @@ type CreateMatchInput = components["schemas"]["CreateMatchInput"];
 type Match = components["schemas"]["Match"];
 type Team = components["schemas"]["Team"];
 type TeamMember = components["schemas"]["TeamMember"];
-type TournamentTab = "players" | "rounds" | "teams" | "matches" | "table";
+const TOURNAMENT_TABS = ["players", "rounds", "teams", "matches", "table"] as const;
+
+type TournamentTab = (typeof TOURNAMENT_TABS)[number];
 // openapi-typescript emits `Tournament['generation']` as
 // `Omit<TournamentGenerationInput, "type"> & unknown` (a codegen quirk on
 // this optional discriminated-union field — see `CreateMatchSeriesInput['ends']`
@@ -105,7 +107,7 @@ export function TournamentPage() {
   const [shareOpen, setShareOpen] = useState(false);
   // `null` until a tab is picked, which opens on the first tab.
   const [tab, setTab] = useState<TournamentTab | null>(
-    searchParams.get("tab") === "rounds" ? "rounds" : null,
+    TOURNAMENT_TABS.find((t) => t === searchParams.get("tab")) ?? null,
   );
   // `?addRound=1` opens the Add round sheet, as finishing a round does.
   const afterScoring = searchParams.get("addRound") === "1";

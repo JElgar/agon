@@ -52,3 +52,6 @@ config:
   agon_infra:posthogKey: phc_BapCx4JvUSTkBQPuDzahzoEAZSUex7t2LaqfMWt5GtTp
   agon_infra:posthogHost: https://eu.i.posthog.com
   agon_infra:e2eSecondaryEmail: agon-e2e-bot-2@example.com
+  agon_infra:authorizerGoogleClientId: 169505942692-jcelvl89mi3230nfuqks7qug61hgc4mc.apps.googleusercontent.com
+  agon_infra:authorizerGoogleClientSecret:
+    secure: AAABAJ9Zu27FJpg+/roQRJ8wnFFivzNA7fHDYkF2vWBaGgaJq8gl6fmdgoKOW6xHinlmPyQmj4yqfy7LAlLAYjVrsQ==

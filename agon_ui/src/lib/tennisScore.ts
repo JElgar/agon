@@ -1,14 +1,16 @@
 import type { components } from '@/types/api'
-import { tennisFormat, type TennisFormat } from '@/lib/matchFormat'
+import { tennisScoredFormat, type TennisFormat } from '@/lib/matchFormat'
 import { rallyScoreFrom } from '@/lib/rallyScore'
 
 type Score = components['schemas']['Score']
 
-export type TennisScore = Extract<Score, { type: 'Tennis' }>
+/** A tennis or padel score: the two have the same shape. */
+export type TennisScore = Extract<Score, { type: 'Tennis' | 'Padel' }>
 
-/** A match's score narrowed to tennis; `null` for any other score or none yet. */
+/** A match's score narrowed to tennis or padel; `null` for any other score or
+ *  none yet. */
 export function tennisScoreFrom(score: Score | null | undefined): TennisScore | null {
-  return score && score.type === 'Tennis' ? score : null
+  return score?.type === 'Tennis' || score?.type === 'Padel' ? score : null
 }
 
 const GAME_POINT_LABELS = ['0', '15', '30', '40']
@@ -52,19 +54,19 @@ export function formatSummary(format: TennisFormat): string {
   return `Best of ${format.sets_to_win * 2 - 1} sets`
 }
 
-/** What a live racket sport's feed tile shows beside its sets: tennis's
- *  current game points, and who is serving when the score says. */
+/** What a live racket sport's feed tile shows beside its sets: tennis's and
+ *  padel's current game points, and who is serving when the score says. */
 export function racketLiveExtras(
   score: Score,
   sideA: string | undefined,
   sideB: string | undefined,
   format: unknown,
 ): { points?: Record<string, string>; servingSideId?: string } | undefined {
-  if (score.type !== 'Tennis') return { servingSideId: rallyScoreFrom(score)?.server_side_id }
+  if (score.type !== 'Tennis' && score.type !== 'Padel') return { servingSideId: rallyScoreFrom(score)?.server_side_id }
   if (!sideA || !sideB) return undefined
   const a = score.game_points[sideA] ?? 0
   const b = score.game_points[sideB] ?? 0
-  const opts = { tiebreak: score.tiebreak, noAd: tennisFormat(format).no_ad }
+  const opts = { tiebreak: score.tiebreak, noAd: tennisScoredFormat(score.type === 'Padel' ? 'padel' : 'tennis', format).no_ad }
   return {
     points: { [sideA]: gamePointLabel(a, b, opts), [sideB]: gamePointLabel(b, a, opts) },
     servingSideId: score.server_side_id,

@@ -5,6 +5,7 @@ export type FootballFormat = components['schemas']['FootballFormat']
 export type CricketFormat = components['schemas']['CricketFormat']
 export type NetballFormat = components['schemas']['NetballFormat']
 export type TennisFormat = components['schemas']['TennisFormat']
+export type PadelFormat = components['schemas']['PadelFormat']
 /** A format of a sport where every rally scores a point. */
 export type RallyFormat = Extract<MatchFormat, { sport: 'Badminton' | 'Squash' | 'TableTennis' }>
 
@@ -51,6 +52,9 @@ export const DEFAULT_TENNIS_FORMAT: TennisFormat = {
   final_set_match_tiebreak: false,
   match_tiebreak_points: 10,
 }
+
+/** Best of three sets with a golden point, a 7-point tiebreak at 6-6. */
+export const DEFAULT_PADEL_FORMAT: PadelFormat = { ...DEFAULT_TENNIS_FORMAT, no_ad: true }
 
 /** Best of three to 21 (30 caps a long game). */
 const DEFAULT_BADMINTON_FORMAT: RallyFormat = {
@@ -125,9 +129,18 @@ export function netballFormat(format: unknown): NetballFormat {
   return DEFAULT_NETBALL_FORMAT
 }
 
-/** The tennis format to use — the match's own if set for tennis, else the
- *  app default. */
-export function tennisFormat(format: unknown): TennisFormat {
+/** The padel format to use — the match's own if set for padel, else the app
+ *  default. */
+export function padelFormat(format: unknown): PadelFormat {
+  const fmt = format as MatchFormat | null | undefined
+  if (fmt && fmt.sport === 'Padel') return fmt
+  return DEFAULT_PADEL_FORMAT
+}
+
+/** The format of a tennis or padel match, which are scored the same way: its
+ *  own if set for that sport, else the app default. */
+export function tennisScoredFormat(sport: 'tennis' | 'padel', format: unknown): TennisFormat {
+  if (sport === 'padel') return padelFormat(format)
   const fmt = format as MatchFormat | null | undefined
   if (fmt && fmt.sport === 'Tennis') return fmt
   return DEFAULT_TENNIS_FORMAT

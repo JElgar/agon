@@ -1,5 +1,5 @@
 import type { components } from '@/types/api'
-import { tennisFormat } from '@/lib/matchFormat'
+import { tennisScoredFormat } from '@/lib/matchFormat'
 import { finishedGames, rallyScoreFrom, type RallyScore } from '@/lib/rallyScore'
 import { gamePointLabel, tennisScoreFrom, type TennisScore } from '@/lib/tennisScore'
 
@@ -120,7 +120,7 @@ function tennisStep(
   winner: string,
   matchFormat: unknown,
 ): Step {
-  const format = tennisFormat(matchFormat)
+  const format = tennisScoredFormat(after.type === 'Padel' ? 'padel' : 'tennis', matchFormat)
   const setsFinished = (score: TennisScore | null) =>
     Object.values(score?.sets_won ?? {}).reduce((sum, won) => sum + won, 0)
   const set = setsFinished(before)

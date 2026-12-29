@@ -23,7 +23,7 @@ mod start_tournament;
 mod teams;
 mod tournament_entries;
 mod tournament_joining;
-mod tournaments;
+pub(crate) mod tournaments;
 mod uploads;
 pub(crate) mod users;
 mod waitlist;

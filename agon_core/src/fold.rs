@@ -5,16 +5,16 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::badminton::{self, Badminton};
+use crate::badminton::Badminton;
 use crate::cricket::{self, Cricket};
 use crate::football::{self, Football};
 use crate::netball::{self, Netball};
-use crate::padel::{self, Padel};
-use crate::rally::RallyScore;
+use crate::padel::Padel;
+use crate::racket::{RacketFormat, RacketLiveEvent, RacketScore};
 use crate::sport::Sport;
-use crate::squash::{self, Squash};
-use crate::table_tennis::{self, TableTennis};
-use crate::tennis::{self, Tennis};
+use crate::squash::Squash;
+use crate::table_tennis::TableTennis;
+use crate::tennis::Tennis;
 
 /// A live event with the device-clock time it was recorded.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,49 +61,49 @@ pub enum FoldInput {
         format: Option<netball::NetballFormat>,
     },
     Tennis {
-        events: Vec<Timed<tennis::TennisLiveEvent>>,
+        events: Vec<Timed<RacketLiveEvent>>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
-        score: Option<tennis::TennisScore>,
+        score: Option<RacketScore>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
-        format: Option<tennis::TennisFormat>,
+        format: Option<RacketFormat>,
     },
     Padel {
-        events: Vec<Timed<padel::PadelLiveEvent>>,
+        events: Vec<Timed<RacketLiveEvent>>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
-        score: Option<tennis::TennisScore>,
+        score: Option<RacketScore>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
-        format: Option<padel::PadelFormat>,
+        format: Option<RacketFormat>,
     },
     Badminton {
-        events: Vec<Timed<badminton::BadmintonLiveEvent>>,
+        events: Vec<Timed<RacketLiveEvent>>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
-        score: Option<RallyScore>,
+        score: Option<RacketScore>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
-        format: Option<badminton::BadmintonFormat>,
+        format: Option<RacketFormat>,
     },
     Squash {
-        events: Vec<Timed<squash::SquashLiveEvent>>,
+        events: Vec<Timed<RacketLiveEvent>>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
-        score: Option<RallyScore>,
+        score: Option<RacketScore>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
-        format: Option<squash::SquashFormat>,
+        format: Option<RacketFormat>,
     },
     TableTennis {
-        events: Vec<Timed<table_tennis::TableTennisLiveEvent>>,
+        events: Vec<Timed<RacketLiveEvent>>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
-        score: Option<RallyScore>,
+        score: Option<RacketScore>,
         #[serde(default)]
         #[cfg_attr(feature = "wasm", tsify(optional))]
-        format: Option<table_tennis::TableTennisFormat>,
+        format: Option<RacketFormat>,
     },
 }
 
@@ -129,27 +129,27 @@ pub enum FoldOutput {
         winner: Option<String>,
     },
     Tennis {
-        score: tennis::TennisScore,
+        score: RacketScore,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
     },
     Padel {
-        score: tennis::TennisScore,
+        score: RacketScore,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
     },
     Badminton {
-        score: RallyScore,
+        score: RacketScore,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
     },
     Squash {
-        score: RallyScore,
+        score: RacketScore,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
     },
     TableTennis {
-        score: RallyScore,
+        score: RacketScore,
         #[cfg_attr(feature = "wasm", tsify(optional))]
         winner: Option<String>,
     },
@@ -372,10 +372,11 @@ mod tests {
     fn badminton_stops_at_thirty() {
         let point = |side: &str| Timed {
             occurred_at: Utc.timestamp_opt(1_700_000_000, 0).unwrap(),
-            event: badminton::BadmintonLiveEvent::Point(crate::rally::RallyPointEvent {
+            event: RacketLiveEvent::Point(crate::racket::RacketPointEvent {
                 side_id: side.into(),
-                server_side_id: "a".into(),
+                server_side_id: Some("a".into()),
                 player_id: None,
+                point_kind: None,
             }),
         };
         let mut events: Vec<_> = ["a", "b"].repeat(29).into_iter().map(point).collect();

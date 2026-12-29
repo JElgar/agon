@@ -1,16 +1,14 @@
-//! Squash: its API types and `Sport` impl. Scored by the rally, so all but
-//! the types is shared (see [`super::rally`]).
+//! Squash: its API type names. Scored as every racket sport is, so the rest
+//! is shared (see [`super::racket`]).
 
-use agon_core::squash::{SquashFormat, SquashLiveEvent};
-use agon_services_core::sports::squash::{Squash, SquashFormatRecord};
+use agon_services_core::sports::squash::Squash;
 
-use super::rally::rally_sport;
+use super::racket::racket_sport;
 
-rally_sport!(
+racket_sport!(
     Squash,
-    core: squash,
+    core: agon_core::squash::Squash,
     score: SquashScore,
     format: SquashFormat,
-    event: SquashLiveEvent,
-    record: SquashFormatRecord { games_to_win, points_per_game }
+    event: SquashLiveEvent
 );

@@ -120,15 +120,11 @@ export function liveScoringPath(match: { id: string; match_type: MatchType }): s
   return match.match_type === 'football' ? `/matches/${match.id}/live/setup` : `/matches/${match.id}/live`
 }
 
-/** Sports scored as tennis is: points, games, sets and tiebreaks. */
-export function isTennisScored(sport: MatchType): sport is 'tennis' | 'padel' {
-  return sport === 'tennis' || sport === 'padel'
-}
-
 /** Racket sports are scored by sets; everything else by a single points total. */
 export function isSetsSport(sport: MatchType): boolean {
   return (
-    isTennisScored(sport) ||
+    sport === 'tennis' ||
+    sport === 'padel' ||
     sport === 'badminton' ||
     sport === 'squash' ||
     sport === 'table_tennis'

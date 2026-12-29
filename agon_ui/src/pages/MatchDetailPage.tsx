@@ -44,8 +44,9 @@ import { cricketInningsFor, cricketScoreFrom, inningsDeliveriesFromEvents } from
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
 import {
   displayScore,
-  headlineBySide,
+  matchHeadline,
   setsBySide,
+  singleGamePoints,
 } from '@/lib/score'
 import {
   canManageMatch,
@@ -254,7 +255,7 @@ function MatchDetail({
   const nameA = sideName(sideA, 'Side A')
   const nameB = sideName(sideB, 'Side B')
   const scoreInfo = displayScore(match)
-  const headline = scoreInfo ? headlineBySide(scoreInfo.score) : {}
+  const headline = scoreInfo ? matchHeadline(match, scoreInfo.score) : {}
 
   // Live, in-progress score only — a completed match reads its scorecard
   // straight off `confirmed_score`/`pending_score` instead (see
@@ -339,7 +340,7 @@ function MatchDetail({
   const liveTally =
     footballState?.score ??
     netballState?.score ??
-    (racketSets && scoreQuery.data ? headlineBySide(scoreQuery.data) : undefined)
+    (racketSets && scoreQuery.data ? matchHeadline(match, scoreQuery.data) : undefined)
   const footballGoalsA = (liveTally ?? headline)[kitSideA?.id ?? ''] ?? 0
   const footballGoalsB = (liveTally ?? headline)[kitSideB?.id ?? ''] ?? 0
   // Racket sports and other have just a result: sets or points.
@@ -348,6 +349,10 @@ function MatchDetail({
     if (racketSets || !scoreInfo || !setsBySide(scoreInfo.score) || !kitSideA || !kitSideB) return undefined
     const a = headline[kitSideA.id] ?? 0
     const b = headline[kitSideB.id] ?? 0
+    // A match of one game is described by its points, not by sets.
+    if (singleGamePoints(match, scoreInfo.score)) {
+      return a === b ? 'Level' : `${sideName(a > b ? kitSideA : kitSideB, 'Winner')} won ${Math.max(a, b)}–${Math.min(a, b)}`
+    }
     if (a === b) return 'Level on sets'
     const [w, hi, lo] = a > b ? [kitSideA, a, b] : [kitSideB, b, a]
     return `${sideName(w, 'Winner')} won ${hi}–${lo}`

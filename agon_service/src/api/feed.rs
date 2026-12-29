@@ -12,7 +12,9 @@ use crate::mapping::{
 use crate::media::sign_feed_match_headers;
 use crate::models::{FeedItem, FeedMatch, FeedPage, FeedTournament, MatchStatus, MatchType};
 use crate::pagination::{feed_page_limit, within_range};
-use crate::tournament_summary::tournament_summary;
+use crate::tournament_summary::{
+    ViewerSides, tournament_entrants, tournament_summary, viewer_sides,
+};
 use agon_services_core::dao;
 use poem::Result;
 use poem::web::Data;
@@ -341,12 +343,37 @@ async fn build_tournament_tiles(
                 hydrate_side_team(side, &team_metas);
             }
         }
-        if tournament.status == "completed" {
-            let summary = tournament_summary(dao, &tournament, &page.items, viewer_id).await?;
+        let mine = if tournament.status == "open" {
+            ViewerSides::default()
+        } else {
+            let shown: Vec<&str> = tile
+                .matches
+                .iter()
+                .chain(&tile.upcoming)
+                .map(|m| m.id.as_str())
+                .collect();
+            viewer_sides(dao, &tournament, &shown, viewer_id).await?
+        };
+        if tournament.status == "open" {
+            let entrants = tournament_entrants(dao, &tournament, viewer_id).await?;
+            tile.entrant_names = entrants.names;
+            tile.viewer_team_name = entrants.viewer_team_name;
+            tile.tournament.viewer_entry_status = entrants.viewer_entry_status;
+        } else {
+            let summary = tournament_summary(
+                dao,
+                &tournament,
+                &page.items,
+                viewer_id,
+                mine.team_id.clone(),
+            )
+            .await?;
             tile.standings = summary.standings;
             tile.leaders_count = summary.leaders_count;
             tile.top_scorer = summary.top_scorer;
         }
+        tile.viewer_side_ids = mine.side_ids;
+        tile.viewer_squad_mates = mine.squad_mates;
         tiles.insert(id, tile);
     }
     Ok(tiles)
@@ -425,5 +452,9 @@ fn tournament_tile(
         standings: Vec::new(),
         leaders_count: 0,
         top_scorer: None,
+        entrant_names: Vec::new(),
+        viewer_team_name: None,
+        viewer_side_ids: Vec::new(),
+        viewer_squad_mates: Vec::new(),
     }
 }

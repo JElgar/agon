@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { Check, ChevronRight, MapPin, Share2, Trophy } from 'lucide-react'
+import { Check, ChevronRight, Clock, MapPin, Share2, Trophy } from 'lucide-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import type { components } from '@/types/api'
+import { fetchClient } from '@/lib/api-client'
 import { Avatar } from '@/components/agon/Avatar'
 import { cn } from '@/lib/utils'
 import { sideDisplayName } from '@/lib/members'
@@ -17,7 +19,6 @@ import {
 } from '@/lib/racket'
 import { cricketScoreFrom } from '@/lib/cricketScore'
 import { useMatchScore } from '@/hooks/useMatchScore'
-import { scheduledDateTime } from '@/lib/datetime'
 import { sportLabel } from '@/lib/sports'
 import { roundLabel, tournamentFormatLabel } from '@/lib/tournaments'
 
@@ -34,6 +35,7 @@ function tournamentTileState(tile: FeedTournament, now = Date.now()): TileState 
   if (status === 'completed') return 'complete'
   if (tile.matches.some((m) => m.status === 'in_progress')) return 'live'
   const started = tile.completed_matches > 0
+  if (tile.tournament.format === 'rotating' && tile.matches.length === 0) return 'upcoming'
   const nextStart = Math.min(...tile.matches.map((m) => new Date(m.starts_at).getTime()))
   if (!started && tile.matches.length > 0 && nextStart > now) return 'upcoming'
   return 'between'
@@ -172,15 +174,33 @@ function GamesLine({ tile }: { tile: FeedTournament }) {
   )
 }
 
-/** Links into the finished tournament, and share. */
-function CompleteFooter({ tile }: { tile: FeedTournament }) {
+type Link = { tab: 'players' | 'teams' | 'rounds' | 'matches' | 'table'; label: string }
+
+/** The tournament page tabs worth jumping to from the tile. */
+function footerLinks(tile: FeedTournament, state: TileState): Link[] {
+  const t = tile.tournament
+  const players: Link = { tab: 'players', label: 'Players' }
+  if (state === 'open') {
+    return t.entry_audience === 'players' ? [players] : [{ tab: 'teams', label: 'Entries' }]
+  }
+  if (t.format === 'rotating') {
+    return tile.total_matches === 0
+      ? [players]
+      : [
+          { tab: 'rounds', label: 'Rounds' },
+          { tab: 'table', label: 'Table' },
+        ]
+  }
+  const matches: Link = { tab: 'matches', label: 'Matches' }
+  if (t.format === 'league') return [{ tab: 'table', label: 'Table' }, matches]
+  const bracket: Link = { tab: 'table', label: 'Bracket' }
+  return t.team_formation && state !== 'complete' ? [{ tab: 'teams', label: 'Squads' }, bracket] : [bracket, matches]
+}
+
+/** Links into the tournament, and share. */
+function TileFooter({ tile, state }: { tile: FeedTournament; state: TileState }) {
   const navigate = useNavigate()
   const [copied, setCopied] = useState(false)
-  const format = tile.tournament.format
-  const links = [
-    { tab: 'table', label: format === 'knockout' ? 'Bracket' : 'Table' },
-    format === 'rotating' ? { tab: 'rounds', label: 'Rounds' } : { tab: 'matches', label: 'Matches' },
-  ]
   const share = async () => {
     const url = `${window.location.origin}/tournaments/${tile.id}`
     if (navigator.share) {
@@ -201,7 +221,7 @@ function CompleteFooter({ tile }: { tile: FeedTournament }) {
   }
   return (
     <div className="mx-4 flex items-center gap-1 border-t py-1">
-      {links.map((l) => (
+      {footerLinks(tile, state).map((l) => (
         <button
           key={l.tab}
           type="button"
@@ -222,6 +242,253 @@ function CompleteFooter({ tile }: { tile: FeedTournament }) {
       </button>
     </div>
   )
+}
+
+/** "14 Nov", or "Thu 19:00" for a rotating tournament's regular slot. */
+function openDate(t: FeedTournament['tournament']): string {
+  const at = new Date(t.first_round_starts_at)
+  if (t.format === 'rotating') {
+    return `${at.toLocaleDateString(undefined, { weekday: 'short' })} ${clock(t.first_round_starts_at)}`
+  }
+  const day = at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+  return t.format === 'league' ? `from ${day}` : day
+}
+
+function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+/** "Today", "Tomorrow" or "Sat 14 Nov". */
+function dayLabel(iso: string, now: number): string {
+  const at = new Date(iso)
+  const today = new Date(now)
+  if (at.toDateString() === today.toDateString()) return 'Today'
+  today.setDate(today.getDate() + 1)
+  if (at.toDateString() === today.toDateString()) return 'Tomorrow'
+  return at.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })
+}
+
+/** "6 teams", "4 squads" or "8 players". */
+function entrantCount(t: FeedTournament['tournament']): string {
+  const squads = Object.keys(t.squad_labels).length
+  if (t.team_formation && squads > 0) return `${squads} squads`
+  return `${t.entry_count} ${t.entry_audience === 'players' ? 'players' : 'teams'}`
+}
+
+/** "Sam, Priya and Tom". */
+function listNames(names: string[]): string {
+  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
+
+/** A league or rotating tournament's leaders while it's being played. */
+function LeadersTable({ tile }: { tile: FeedTournament }) {
+  if (tile.standings.length === 0) return null
+  const rotating = tile.tournament.format === 'rotating'
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+        {rotating ? 'Most round wins' : 'Table'}
+      </span>
+      {tile.standings.map((row) => (
+        <div
+          key={row.entrant_id}
+          className={cn('flex gap-2 rounded-lg px-2.5 py-0.5 text-[13px]', row.is_viewer && 'bg-primary/10')}
+        >
+          <span className="w-3.5 shrink-0 font-bold text-muted-foreground">{row.rank}</span>
+          <span className="min-w-0 flex-1 truncate font-bold">{row.is_viewer && rotating ? 'You' : row.name}</span>
+          <span className="text-muted-foreground">{row.played} P</span>
+          <span className="w-12 text-right font-extrabold">{rotating ? `${row.won} W` : row.points}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/** Who's in an open tournament: how full it is, then team names or players. */
+function OpenBody({ tile }: { tile: FeedTournament }) {
+  const t = tile.tournament
+  const players = t.entry_audience === 'players'
+  const noun = players ? 'players' : 'teams'
+  const spots = t.max_teams != null ? Math.max(0, t.max_teams - t.entry_count) : null
+  const names = tile.entrant_names
+  // Named players, then everyone else as a count. The viewer is "You".
+  const inAlready = t.viewer_entry_status === 'accepted'
+  const named = [...(inAlready ? ['You'] : []), ...names.slice(0, 2)]
+  const others = t.entry_count - named.length
+  const who = others > 0 ? `${named.join(', ')} and ${others} others` : listNames(named)
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex justify-between text-[13px] text-muted-foreground">
+          <span className="font-semibold text-foreground">
+            {t.max_teams != null ? `${t.entry_count} of ${t.max_teams} ${noun} in` : `${t.entry_count} ${noun} in`}
+          </span>
+          {spots != null && <span>{spots === 0 ? 'Full' : `${spots} ${spots === 1 ? 'spot' : 'spots'} left`}</span>}
+        </div>
+        {t.max_teams != null && (
+          <div className="h-1 overflow-hidden rounded-full bg-border">
+            <div
+              className="h-1 rounded-full bg-primary"
+              style={{ width: `${Math.min(100, (t.entry_count / t.max_teams) * 100)}%` }}
+            />
+          </div>
+        )}
+      </div>
+      {!players && (names.length > 0 || !!spots) && (
+        <div className="flex flex-wrap gap-1.5">
+          {names.map((name, i) => (
+            <span
+              key={`${name}-${i}`}
+              className={cn(
+                'flex h-[30px] items-center rounded-full px-3 text-[13px] font-bold',
+                name === tile.viewer_team_name ? 'bg-primary/10 text-primary' : 'bg-background text-ink-mid',
+              )}
+            >
+              {name}
+            </span>
+          ))}
+          {t.entry_count > names.length && (
+            <span className="flex h-[30px] items-center rounded-full bg-background px-3 text-[13px] font-semibold text-muted-foreground">
+              +{t.entry_count - names.length}
+            </span>
+          )}
+          {!!spots && (
+            <span className="flex h-[30px] items-center rounded-full border border-dashed px-3 text-[13px] font-semibold text-muted-foreground">
+              {spots} {spots === 1 ? 'spot' : 'spots'}
+            </span>
+          )}
+        </div>
+      )}
+      {tile.viewer_team_name && (
+        <span className="text-[13px] text-muted-foreground">Your team {tile.viewer_team_name} is in</span>
+      )}
+      {players && t.entry_count > 0 && named.length > 0 && (
+        <span className="text-[13px] text-muted-foreground">
+          {who} {t.entry_count === 1 && !inAlready ? 'is' : 'are'} in
+        </span>
+      )}
+    </>
+  )
+}
+
+/** Entering an open players tournament straight from the feed. */
+function JoinRow({ tile }: { tile: FeedTournament }) {
+  const t = tile.tournament
+  const queryClient = useQueryClient()
+  const join = useMutation({
+    mutationFn: async () => {
+      const { error } = await fetchClient.POST('/tournaments/{tournament_id}/join', {
+        params: { path: { tournament_id: tile.id } },
+        body: {},
+      })
+      if (error) throw new Error(typeof error === 'string' ? error : 'Could not join this tournament')
+    },
+    onSuccess: () => queryClient.invalidateQueries(),
+  })
+  const full = t.max_teams != null && t.entry_count >= t.max_teams
+  if (t.status !== 'open' || t.entry_audience !== 'players' || !t.open_join) return null
+  if (t.viewer_entry_status === 'requested') {
+    return <p className="mx-4 pb-3 text-right text-[13px] font-semibold text-muted-foreground">Request sent</p>
+  }
+  if (t.viewer_entry_status || full) return null
+  return (
+    <div className="mx-4 flex items-center justify-end gap-3 pb-3">
+      {join.error && <p className="flex-1 text-xs text-destructive">{join.error.message}</p>}
+      <button
+        type="button"
+        disabled={join.isPending}
+        onClick={() => join.mutate()}
+        className="h-10 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground disabled:opacity-60"
+      >
+        {t.open_join.requires_approval ? 'Request to join' : "I'm in"}
+      </button>
+    </div>
+  )
+}
+
+function Progress({ label, played, total, live }: { label: string; played: number; total: number; live: boolean }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex justify-between text-[13px] text-muted-foreground">
+        <span className="font-semibold text-foreground">{label}</span>
+        <span>
+          {played} of {total} played
+        </span>
+      </div>
+      <div className="h-1 overflow-hidden rounded-full bg-border">
+        <div
+          className={cn('h-1 rounded-full', live ? 'bg-destructive' : 'bg-primary')}
+          style={{ width: `${(played / Math.max(1, total)) * 100}%` }}
+        />
+      </div>
+    </div>
+  )
+}
+
+/** The round being played or coming next, with how far through it is and,
+ *  for a league or rotating tournament, who's leading. */
+function PlayingBody({ tile, state, rules }: { tile: FeedTournament; state: 'live' | 'between'; rules: Rules }) {
+  const format = tile.tournament.format
+  const title = roundTitle(tile)
+  const round = tile.current_round ?? 0
+  const played = tile.matches.filter((m) => m.status === 'completed').length
+  // Nothing from this round has happened yet.
+  const fresh = state === 'between' && played === 0 && tile.matches.every((m) => m.status === 'scheduled')
+
+  let progress = null
+  if (format === 'knockout' && fresh && round > 0) {
+    const previous = roundLabel(round - 1, tile.round_count)
+    progress = (
+      <Progress
+        label={`${previous.endsWith('final') ? `${previous}s` : previous} done`}
+        played={tile.completed_matches}
+        total={tile.total_matches}
+        live={false}
+      />
+    )
+  } else if (format !== 'rotating' && !fresh && title) {
+    progress = <Progress label={title} played={played} total={tile.matches.length} live={state === 'live'} />
+  }
+
+  const first = tile.matches[0]
+  const label = !fresh
+    ? (title ?? 'Fixtures')
+    : format === 'league' && first
+      ? `Next · ${dayLabel(first.starts_at, Date.now())}`
+      : 'Next'
+
+  return (
+    <>
+      {progress}
+      <FixtureBox rules={rules} label={label} matches={tile.matches} viewerSides={tile.viewer_side_ids} />
+      {tile.upcoming.length > 0 && tile.current_round != null && (
+        <FixtureBox
+          rules={rules}
+          label={`Next · ${roundLabel(tile.current_round + 1, tile.round_count)}`}
+          matches={tile.upcoming}
+          viewerSides={tile.viewer_side_ids}
+        />
+      )}
+      {format !== 'knockout' && <LeadersTable tile={tile} />}
+    </>
+  )
+}
+
+/** Where the viewer fits into a tournament about to start. */
+function viewerLine(tile: FeedTournament): string | null {
+  if (tile.tournament.format === 'rotating') return null
+  for (const match of tile.matches) {
+    const side = match.sides.find((s) => tile.viewer_side_ids.includes(s.id))
+    const name = side ? sideDisplayName(side) : null
+    if (!name) continue
+    if (tile.tournament.team_formation) {
+      const mates = tile.viewer_squad_mates
+      return mates.length ? `You're on ${name} with ${listNames(mates)}` : `You're on ${name}`
+    }
+    const starts = tile.tournament.match_type === 'football' ? 'kicks off' : 'plays'
+    return `Your team ${name} ${starts} at ${clock(match.starts_at)}`
+  }
+  return null
 }
 
 /** Time until `iso`, as "47m" / "3h" / "2d". */
@@ -309,11 +576,7 @@ function FixtureLine({
   const liveScore = useMatchScore(match.id, { enabled: isLive, refetchInterval: 20000 })
   const score = (isLive ? liveScore.data : null) ?? match.confirmed_score?.score
   const winner = match.confirmed_score?.winner_side_id
-  const time = new Date(match.starts_at).toLocaleTimeString(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
+  const time = clock(match.starts_at)
   const status = tag
     ? tag
     : isLive
@@ -365,10 +628,13 @@ function FixtureBox({
   label,
   matches,
   rules,
+  viewerSides,
 }: {
   label: string
   matches: TournamentMatchSummary[]
   rules: Rules
+  /** Fixtures with one of these sides are shaded. */
+  viewerSides: string[]
 }) {
   if (matches.length === 0) return null
   return (
@@ -377,7 +643,12 @@ function FixtureBox({
         {label}
       </span>
       {matches.map((m) => (
-        <FixtureLine key={m.id} match={m} rules={rules} />
+        <FixtureLine
+          key={m.id}
+          match={m}
+          rules={rules}
+          highlight={m.sides.some((side) => viewerSides.includes(side.id))}
+        />
       ))}
     </div>
   )
@@ -403,24 +674,39 @@ export function TournamentFeedCard({
   const rules: Rules = { match_type: t.match_type, format: t.match_format }
   const state = tournamentTileState(tile, now)
   const liveCount = tile.matches.filter((m) => m.status === 'in_progress').length
-  const title = roundTitle(tile)
-  const played = tile.matches.filter((m) => m.status === 'completed').length
   const crowned = headline(tile)
+  const first = tile.matches[0]
+  const startsAt = first?.starts_at ?? t.first_round_starts_at
+  const notStarted = state === 'upcoming' && !first
+  const yours = state === 'upcoming' ? viewerLine(tile) : null
+
+  // A rotating tournament's latest round may be over, with the next not added.
+  const betweenRound = () => {
+    const round = tile.current_round
+    if (t.format === 'rotating') {
+      if (round == null) return 'IN PROGRESS'
+      const over = tile.matches.every((m) => m.status === 'completed')
+      return `ROUND ${round + (over ? 2 : 1)}`
+    }
+    return roundTitle(tile)?.toUpperCase() ?? 'IN PROGRESS'
+  }
 
   const pill =
     state === 'open' ? (
       <Pill tone="blue">OPEN</Pill>
     ) : state === 'upcoming' ? (
-      <Pill tone="amber">IN {countdown(tile.matches[0].starts_at, now).toUpperCase()}</Pill>
+      <Pill tone="amber">
+        {new Date(startsAt).getTime() > now && (!notStarted || dayLabel(startsAt, now) !== 'Today')
+          ? `IN ${countdown(startsAt, now).toUpperCase()}`
+          : 'TODAY'}
+      </Pill>
     ) : state === 'live' ? (
-      <Pill tone="red">{liveCount} LIVE</Pill>
+      <Pill tone="red">{liveCount > 1 ? `${liveCount} LIVE` : 'LIVE'}</Pill>
     ) : state === 'between' ? (
-      <Pill tone="blue">{title?.toUpperCase() ?? 'IN PROGRESS'}</Pill>
+      <Pill tone="blue">{betweenRound()}</Pill>
     ) : (
       <Pill tone="grey">COMPLETE</Pill>
     )
-
-  const entries = t.max_teams ? Math.min(100, (t.entry_count / t.max_teams) * 100) : null
 
   return (
     <div
@@ -434,84 +720,44 @@ export function TournamentFeedCard({
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-base font-bold">{t.name}</span>
-            <span className="truncate text-[13px] text-muted-foreground">
-              {tournamentFormatLabel(t.format)} · {sportLabel(t.match_type)}
-              {state !== 'open' && (t.format !== 'rotating' || state === 'complete')
-                ? ` · ${t.entry_count} ${t.entry_audience === 'players' ? 'players' : 'teams'}`
-                : ''}
+            <span className="text-[13px] text-muted-foreground">
+              {t.format === 'rotating' ? 'Rotating' : tournamentFormatLabel(t.format)} · {sportLabel(t.match_type)} ·{' '}
+              {state === 'open' ? openDate(t) : entrantCount(t)}
             </span>
           </span>
           {pill}
         </div>
 
-        {state === 'open' && (
-          <>
-            <div className="flex flex-col gap-1.5">
-              <div className="flex justify-between text-[13px] text-muted-foreground">
-                <span className="font-semibold text-foreground">
-                  {entries != null
-                    ? `${t.entry_count} of ${t.max_teams} ${t.entry_audience === 'players' ? 'players' : 'teams'} in`
-                    : `${t.entry_count} ${t.entry_audience === 'players' ? 'players' : 'teams'} in`}
-                </span>
-                {entries != null && t.max_teams != null && (
-                  <span>{Math.max(0, t.max_teams - t.entry_count)} spots left</span>
-                )}
-              </div>
-              {entries != null && (
-                <div className="h-1 overflow-hidden rounded-full bg-border">
-                  <div className="h-1 rounded-full bg-primary" style={{ width: `${entries}%` }} />
-                </div>
-              )}
-            </div>
-            <div className="flex items-center gap-2 rounded-xl bg-background px-3 py-2.5 text-sm">
-              <span className="text-muted-foreground">Starts</span>
-              <span className="font-semibold">{scheduledDateTime(t.first_round_starts_at)}</span>
-            </div>
-          </>
-        )}
+        {state === 'open' && <OpenBody tile={tile} />}
 
         {state === 'upcoming' && (
           <>
-            <div className="flex items-center gap-2 rounded-xl bg-warning/15 px-3 py-2.5 text-sm">
-              <span>
-                Starts <b className="font-semibold">{scheduledDateTime(tile.matches[0].starts_at)}</b>
+            {notStarted ? (
+              <span className="rounded-2xl bg-background p-3 text-sm text-ink-mid">
+                Sides are picked round by round. First round not added yet.
               </span>
-            </div>
-            <FixtureBox rules={rules} label={title ?? 'Fixtures'} matches={tile.matches} />
+            ) : (
+              <>
+                <div className="flex items-center gap-2 rounded-xl bg-warning/15 px-3 py-2.5 text-sm">
+                  <Clock className="size-4 shrink-0 text-warning" aria-hidden />
+                  <span className="truncate">
+                    {dayLabel(startsAt, now)} from <b className="font-semibold">{clock(startsAt)}</b>
+                    {t.location && ` · ${t.location.text}`}
+                  </span>
+                </div>
+                <FixtureBox
+                  rules={rules}
+                  label={roundTitle(tile) ?? 'Fixtures'}
+                  matches={tile.matches}
+                  viewerSides={tile.viewer_side_ids}
+                />
+              </>
+            )}
+            {yours && <span className="text-[13px] text-muted-foreground">{yours}</span>}
           </>
         )}
 
-        {(state === 'live' || state === 'between') && (
-          <>
-            {title && (
-              <div className="flex flex-col gap-1.5">
-                <div className="flex justify-between text-[13px] text-muted-foreground">
-                  <span className="font-semibold text-foreground">{title}</span>
-                  <span>
-                    {played} of {tile.matches.length} played
-                  </span>
-                </div>
-                <div className="h-1 overflow-hidden rounded-full bg-border">
-                  <div
-                    className={cn(
-                      'h-1 rounded-full',
-                      state === 'live' ? 'bg-destructive' : 'bg-primary',
-                    )}
-                    style={{ width: `${(played / Math.max(1, tile.matches.length)) * 100}%` }}
-                  />
-                </div>
-              </div>
-            )}
-            <FixtureBox rules={rules} label={t.format === 'rotating' ? 'Current round' : (title ?? 'Fixtures')} matches={tile.matches} />
-            {tile.upcoming.length > 0 && tile.current_round != null && (
-              <FixtureBox
-                rules={rules}
-                label={`Next · ${roundLabel(tile.current_round + 1, tile.round_count)}`}
-                matches={tile.upcoming}
-              />
-            )}
-          </>
-        )}
+        {(state === 'live' || state === 'between') && <PlayingBody tile={tile} state={state} rules={rules} />}
 
         {state === 'complete' && (
           <>
@@ -549,20 +795,15 @@ export function TournamentFeedCard({
           </>
         )}
 
-        {t.location && state !== 'complete' && (
+        {t.location && state === 'open' && (
           <div className="flex items-center gap-2 rounded-xl bg-background px-3 py-2.5 text-sm">
             <MapPin className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             <span className="truncate">{t.location.text}</span>
           </div>
         )}
-
-        {state !== 'complete' && (
-          <span className="flex items-center gap-0.5 text-sm font-semibold text-primary">
-            View tournament <ChevronRight className="size-4" aria-hidden />
-          </span>
-        )}
       </button>
-      {state === 'complete' && <CompleteFooter tile={tile} />}
+      {state === 'open' && <JoinRow tile={tile} />}
+      <TileFooter tile={tile} state={state} />
     </div>
   )
 }

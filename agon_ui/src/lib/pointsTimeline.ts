@@ -1,12 +1,10 @@
 import type { components } from '@/types/api'
-import { tennisScoredFormat } from '@/lib/matchFormat'
-import { finishedGames, rallyScoreFrom, type RallyScore } from '@/lib/rallyScore'
-import { gamePointLabel, tennisScoreFrom, type TennisScore } from '@/lib/tennisScore'
+import { finishedGames, gamePointLabel, racketFormat, racketScoreFrom, scoredInSets, type RacketFormat, type RacketScore } from '@/lib/racket'
 
 type Match = components['schemas']['Match']
 type Score = components['schemas']['Score']
 type LiveEventInput = components['schemas']['LiveEventInput']
-type TennisPointKind = components['schemas']['TennisPointKind']
+type RacketPointKind = components['schemas']['RacketPointKind']
 type RacketLiveEvent = components['schemas']['TennisLiveEvent'] | components['schemas']['BadmintonLiveEvent']
 
 export interface TimelinePoint {
@@ -17,7 +15,7 @@ export interface TimelinePoint {
   /** The side that served, when the event says. */
   serverSideId?: string
   /** How it ended, when a tennis scorer says. */
-  pointKind?: TennisPointKind
+  pointKind?: RacketPointKind
   /** Tennis: played on a second serve. */
   secondServe?: boolean
   /** The game's score after it, in the match's side order. Absent for the
@@ -62,12 +60,12 @@ export function pointsByGame(match: Match, events: TimedEvent[], scores: Score[]
       return
     }
 
-    const tennis = tennisScoreFrom(scores[i])
-    const rally = rallyScoreFrom(scores[i])
-    const step = tennis
-      ? tennisStep(sideIds, tennisScoreFrom(before), tennis, event.side_id, match.format)
-      : rally && rallyStep(sideIds, rallyScoreFrom(before), rally)
-    if (!step) return
+    const after = racketScoreFrom(scores[i])
+    if (!after) return
+    const format = racketFormat(after.type, match.format)
+    const step = scoredInSets(after)
+      ? setStep(sideIds, racketScoreFrom(before), after, event.side_id, format)
+      : gameStep(sideIds, racketScoreFrom(before), after, format)
 
     let game = games.at(-1)
     if (game?.key !== step.key) {
@@ -101,49 +99,57 @@ interface Step {
   wins?: TimelinePoint['wins']
 }
 
-function rallyStep([a, b]: [string, string], before: RallyScore | null, after: RallyScore): Step {
+function gameStep(
+  [a, b]: [string, string],
+  before: RacketScore | null,
+  after: RacketScore,
+  format: RacketFormat,
+): Step {
   const game = before ? finishedGames(before) : 0
   const score: [number, number] = [after.games[a]?.[game] ?? 0, after.games[b]?.[game] ?? 0]
   return {
     key: String(game),
     title: `Game ${game + 1}`,
     gameScore: score,
-    pointScore: [String(score[0]), String(score[1])],
+    // The point that wins a tennis game has no 15, 30, 40 to read as.
+    pointScore:
+      format.points_per_game === 4 && finishedGames(after) > game
+        ? undefined
+        : [gamePointLabel(score[0], score[1], format), gamePointLabel(score[1], score[0], format)],
     wins: after.winner_side_id ? 'match' : finishedGames(after) > game ? 'game' : undefined,
   }
 }
 
-function tennisStep(
+function setStep(
   [a, b]: [string, string],
-  before: TennisScore | null,
-  after: TennisScore,
+  before: RacketScore | null,
+  after: RacketScore,
   winner: string,
-  matchFormat: unknown,
+  format: RacketFormat,
 ): Step {
-  const format = tennisScoredFormat(after.type === 'Padel' ? 'padel' : 'tennis', matchFormat)
-  const setsFinished = (score: TennisScore | null) =>
+  const setsFinished = (score: RacketScore | null) =>
     Object.values(score?.sets_won ?? {}).reduce((sum, won) => sum + won, 0)
   const set = setsFinished(before)
-  const gamesIn = (score: TennisScore | null, side: string) => score?.sets[side]?.[set] ?? 0
+  const gamesIn = (score: RacketScore | null, side: string) => score?.sets[side]?.[set] ?? 0
   const gameNumber = gamesIn(before, a) + gamesIn(before, b) + 1
 
   // Winning a game clears its points.
   const gameWon = Object.keys(after.game_points).length === 0
   const setWon = setsFinished(after) > set
   const tiebreak = after.tiebreak || !!before?.tiebreak
-  const matchTiebreak = tiebreak && format.final_set_match_tiebreak && set === 2 * (format.sets_to_win - 1)
+  const matchTiebreak =
+    tiebreak && format.final_set_match_tiebreak && !!format.sets_to_win && set === 2 * (format.sets_to_win - 1)
 
   const points = (side: string) =>
     gameWon ? (before?.game_points[side] ?? 0) + (side === winner ? 1 : 0) : (after.game_points[side] ?? 0)
   const [pa, pb] = [points(a), points(b)]
-  const opts = { tiebreak, noAd: format.no_ad }
 
   return {
     key: `${set}-${gameNumber}`,
     title: matchTiebreak ? 'Match tiebreak' : tiebreak ? 'Tiebreak' : `Game ${gameNumber}`,
     set: set + 1,
     gameScore: matchTiebreak ? [pa, pb] : [gamesIn(after, a), gamesIn(after, b)],
-    pointScore: gameWon && !tiebreak ? undefined : [gamePointLabel(pa, pb, opts), gamePointLabel(pb, pa, opts)],
+    pointScore: gameWon && !tiebreak ? undefined : [gamePointLabel(pa, pb, format, tiebreak), gamePointLabel(pb, pa, format, tiebreak)],
     wins: after.winner_side_id ? 'match' : setWon ? 'set' : gameWon ? 'game' : undefined,
   }
 }

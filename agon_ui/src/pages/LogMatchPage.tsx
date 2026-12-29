@@ -9,7 +9,7 @@ import { isSetsSport, sportIcon, type MatchType } from '@/lib/sports'
 import { canBeRanked, placementFor, ratingFor } from '@/lib/rating'
 import { colourFromName, defaultSideColour, nameFromColour } from '@/lib/sideColours'
 import { suggestMatchName } from '@/lib/matchName'
-import { cricketFormatLabel, rallyFormatSummary, type MatchFormat } from '@/lib/matchFormat'
+import { cricketFormatLabel, type MatchFormat } from '@/lib/matchFormat'
 import { Button } from '@/components/ui/button'
 import { DateTimePicker } from '@/components/ui/date-time-picker'
 import { SportPicker } from '@/components/agon/SportPicker'
@@ -27,6 +27,7 @@ import { FormatPresets } from '@/components/agon/logmatch/FormatPresets'
 import { RacketPlayers, type RacketFormat } from '@/components/agon/logmatch/RacketPlayers'
 import { TeamSideCard, type SideKind } from '@/components/agon/logmatch/TeamSideCard'
 import { SetsScoreEditor } from '@/components/agon/logmatch/SetsScoreEditor'
+import { racketFormatSummary } from '@/lib/racket'
 import { formatDefaultHint, playedSets, type SetRow } from '@/lib/logMatch'
 import { cn } from '@/lib/utils'
 import { ROSTER_IDENTITY_MAX_PLAYERS, rosterIdentityName } from '@/lib/members'
@@ -137,10 +138,7 @@ function formatSummary(format: MatchFormat | null): string | undefined {
   if (!format) return undefined
   if (format.sport === 'Football') return `${format.num_halves} × ${format.half_length_minutes} min`
   if (format.sport === 'Cricket') return cricketFormatLabel(format)
-  if (format.sport === 'Tennis' || format.sport === 'Padel') {
-    return format.sets_to_win === 1 ? '1 set' : `Best of ${format.sets_to_win * 2 - 1} sets`
-  }
-  if (format.sport !== 'Netball') return rallyFormatSummary(format)
+  if (format.sport !== 'Netball') return racketFormatSummary(format)
   return `${format.num_quarters} × ${format.quarter_length_minutes} min`
 }
 

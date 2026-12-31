@@ -311,13 +311,13 @@ export function AddRoundSheet({
           {
             client_id: "a",
             name: byPlayers ? undefined : sideA.trim(),
-            colour: colourOf(sideA, 0),
+            colour: byPlayers ? undefined : colourOf(sideA, 0),
             max_players: byPlayers ? largestSide : undefined,
           },
           {
             client_id: "b",
             name: byPlayers ? undefined : sideB.trim(),
-            colour: colourOf(sideB, 1),
+            colour: byPlayers ? undefined : colourOf(sideB, 1),
             max_players: byPlayers ? largestSide : undefined,
           },
         ],
@@ -438,10 +438,12 @@ export function AddRoundSheet({
     return (
       <div className="flex min-w-0 flex-1 flex-col gap-1.5 rounded-[14px] bg-muted p-2.5">
         <span className="flex items-center gap-1.5 text-sm font-bold">
-          <span
-            className="size-3 rounded-full"
-            style={{ background: sideColour(c) }}
-          />
+          {!byPlayers && (
+            <span
+              className="size-3 rounded-full"
+              style={{ background: sideColour(c) }}
+            />
+          )}
           <span className="min-w-0 flex-1 truncate">
             {sideTitle(c)}
           </span>
@@ -503,36 +505,34 @@ export function AddRoundSheet({
             {timeError && (
               <p className="text-xs text-destructive">{timeError}</p>
             )}
-            <SummaryRow
-              label={byPlayers ? "Colours" : "Sides"}
-              editing={editing === "sides"}
-              onEdit={() => setEditing(editing === "sides" ? null : "sides")}
-              summary={
-                <span className="flex min-w-0 items-center gap-2 text-[15px] font-bold">
-                  <span
-                    className="size-3 shrink-0 rounded-full border border-black/10"
-                    style={{ background: colourOf(sideA, 0) }}
-                  />
-                  <span className="truncate">{sideTitle("a")}</span>
-                  <span className="text-xs font-medium text-muted-foreground">
-                    vs
+            {!byPlayers && (
+              <SummaryRow
+                label="Sides"
+                editing={editing === "sides"}
+                onEdit={() => setEditing(editing === "sides" ? null : "sides")}
+                summary={
+                  <span className="flex min-w-0 items-center gap-2 text-[15px] font-bold">
+                    <span
+                      className="size-3 shrink-0 rounded-full border border-black/10"
+                      style={{ background: colourOf(sideA, 0) }}
+                    />
+                    <span className="truncate">{sideA || "Side A"}</span>
+                    <span className="text-xs font-medium text-muted-foreground">
+                      vs
+                    </span>
+                    <span
+                      className="size-3 shrink-0 rounded-full border border-black/10"
+                      style={{ background: colourOf(sideB, 1) }}
+                    />
+                    <span className="truncate">{sideB || "Side B"}</span>
                   </span>
-                  <span
-                    className="size-3 shrink-0 rounded-full border border-black/10"
-                    style={{ background: colourOf(sideB, 1) }}
-                  />
-                  <span className="truncate">{sideTitle("b")}</span>
-                </span>
-              }
-            >
-              {([0, 1] as const).map((index) => {
-                const name = index === 0 ? sideA : sideB;
-                const label = index === 0 ? "Side A" : "Side B";
-                return (
-                  <div key={index} className="flex flex-col gap-2">
-                    {byPlayers ? (
-                      <span className="text-sm font-semibold">{label}</span>
-                    ) : (
+                }
+              >
+                {([0, 1] as const).map((index) => {
+                  const name = index === 0 ? sideA : sideB;
+                  const label = index === 0 ? "Side A" : "Side B";
+                  return (
+                    <div key={index} className="flex flex-col gap-2">
                       <Input
                         aria-label={`${label} name`}
                         value={name}
@@ -540,18 +540,18 @@ export function AddRoundSheet({
                           (index === 0 ? setSideA : setSideB)(e.target.value)
                         }
                       />
-                    )}
-                    <ColourSwatches
-                      label={`${label} colour`}
-                      value={colourOf(name, index)}
-                      onChange={(hex) =>
-                        setColourEdit((prev) => ({ ...prev, [index]: hex }))
-                      }
-                    />
-                  </div>
-                );
-              })}
-            </SummaryRow>
+                      <ColourSwatches
+                        label={`${label} colour`}
+                        value={colourOf(name, index)}
+                        onChange={(hex) =>
+                          setColourEdit((prev) => ({ ...prev, [index]: hex }))
+                        }
+                      />
+                    </div>
+                  );
+                })}
+              </SummaryRow>
+            )}
           </div>
 
           <>

@@ -274,11 +274,13 @@ pub(crate) async fn create_match(
     // source of truth for colour instead — except the same derby
     // exception as name, since two sides sharing one team need a colour
     // each to be told apart the same way they need a name each. An
-    // ad-hoc side always needs one, having no team to fall back on.
+    // ad-hoc side needs one unless it's small enough to be shown by its
+    // players' pictures.
     for side in &input.sides {
-        if side.colour.is_none() && side.team_id.is_none() {
+        if side.colour.is_none() && side.team_id.is_none() && !has_roster_identity(side.max_players)
+        {
             return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
-                "side `{}` needs a colour when it has no team",
+                "side `{}` needs a colour unless it has a team or a max_players of 2 or less",
                 side.client_id
             ))));
         }

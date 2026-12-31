@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { showsPlayerPictures, SidePlayers } from '@/components/agon/SidePlayers'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronLeft, ChevronRight, Copy, Link2, Share } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
@@ -257,15 +258,19 @@ function scopeSummary(scope: JoinLinkScope, match: Match): string {
   return scope.allow_unassigned ? `${label}, or no team` : label
 }
 
+type MatchSide = components['schemas']['MatchSide']
+
 function SideChoice({
   name,
   colour,
+  side,
   detail,
   checked,
   onToggle,
 }: {
   name: string
   colour?: string
+  side: MatchSide
   detail: string
   checked: boolean
   onToggle: () => void
@@ -281,10 +286,14 @@ function SideChoice({
         checked ? 'border-2 border-primary bg-primary/10' : 'border border-edge bg-card',
       )}
     >
-      <span
-        className="size-[22px] shrink-0 rounded-[7px] border border-edge"
-        style={{ background: colour ?? 'transparent' }}
-      />
+      {showsPlayerPictures(side) ? (
+        <SidePlayers side={side} size={28} />
+      ) : (
+        <span
+          className="size-[22px] shrink-0 rounded-[7px] border border-edge"
+          style={{ background: colour ?? 'transparent' }}
+        />
+      )}
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-[15px] font-bold">{name}</span>
         <span className="text-[13px] text-muted-foreground">{detail}</span>
@@ -391,6 +400,7 @@ export function ShareMatchSheet({
               key={side.id}
               name={sideDisplayName(side) ?? `Side ${i + 1}`}
               colour={resolveSideColour(side)}
+              side={side}
               detail={
                 side.max_players != null
                   ? `${side.player_count} of ${side.max_players} spots filled`

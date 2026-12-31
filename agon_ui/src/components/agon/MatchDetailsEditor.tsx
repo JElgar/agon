@@ -100,7 +100,10 @@ export function MatchDetailsEditor({
     Object.fromEntries(
       match.sides.map((s) => [
         s.id,
-        s.colour ?? (isRenameable(s, match.sides) && !s.team_id ? defaultSideColour() : undefined),
+        s.colour ??
+          (isRenameable(s, match.sides) && !s.team_id && !s.identified_by_players
+            ? defaultSideColour()
+            : undefined),
       ]),
     ),
   )
@@ -281,7 +284,7 @@ export function MatchDetailsEditor({
                   )}
                 </>
               )}
-              {renameable && (
+              {renameable && !namedByPlayers && (
                 <div className="mt-2">
                   <Label className="text-xs text-muted-foreground">{label} colour</Label>
                   <div

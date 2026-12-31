@@ -1,4 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
+import { showsPlayerPictures, SidePlayers } from '@/components/agon/SidePlayers'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { ChevronDown, ChevronRight, ChevronUp, Flame, Heart, MessageCircle, MoreVertical, Plus, Route, Share, ShieldMinus, ShieldPlus, User } from 'lucide-react'
@@ -90,6 +91,9 @@ export function SideDisc({ side, index, size = 44 }: { side: MatchSide | undefin
   if (side?.team_logo?.image_url) {
     return <img src={sizedImageUrl(side.team_logo.image_url, size)} alt="" style={style} className="shrink-0 rounded-full border object-cover" />
   }
+  if (showsPlayerPictures(side)) {
+    return <SidePlayers side={side} size={size} />
+  }
   const colour = resolveSideColour(side)
   if (colour) {
     return <span style={{ ...style, background: colour }} className="box-border shrink-0 rounded-full border-2 border-card" />
@@ -119,6 +123,14 @@ export function SideSwatch({ side, index, size = 10 }: { side?: MatchSide; index
       className="box-border inline-block shrink-0 border-solid bg-card"
     />
   )
+}
+
+/** The mark beside a side's name in a heading: a small side's players, else
+ *  its swatch. Charts and their legends use `SideSwatch`, which always
+ *  carries the colour. */
+export function SideMark({ side, index, size = 10 }: { side?: MatchSide; index: number; size?: number }) {
+  if (showsPlayerPictures(side)) return <SidePlayers side={side} size={Math.max(22, size)} />
+  return <SideSwatch side={side} index={index} size={size} />
 }
 
 function sideIndex(match: Match, sideId: string | undefined): number {
@@ -243,7 +255,7 @@ export function FootballScoreStrip({ match, goalsA, goalsB, hasScore }: { match:
   return (
     <div className="flex items-center gap-3 rounded-2xl border bg-card px-4 py-3">
       <span className={cn('flex min-w-0 flex-1 items-center gap-2 text-[15px]', aLost ? 'font-medium text-muted-foreground' : 'font-bold')}>
-        <SideSwatch side={sideA} index={0} size={12} />
+        <SideMark side={sideA} index={0} size={12} />
         <span className="truncate">{sideLabel(sideA, 'Side A')}</span>
       </span>
       <span className="font-display text-2xl font-extrabold">{hasScore ? `${goalsA}–${goalsB}` : 'vs'}</span>
@@ -254,7 +266,7 @@ export function FootballScoreStrip({ match, goalsA, goalsB, hasScore }: { match:
         )}
       >
         <span className="truncate">{sideLabel(sideB, 'Side B')}</span>
-        <SideSwatch side={sideB} index={1} size={12} />
+        <SideMark side={sideB} index={1} size={12} />
       </span>
     </div>
   )
@@ -1370,7 +1382,7 @@ export function TopPerformerCard({ player, detail, value }: { player: MatchPlaye
 export function SideHeading({ side, index, name, meta }: { side?: MatchSide; index: number; name: string; meta?: string }) {
   return (
     <div className="mt-1.5 flex items-center gap-2.5 px-1">
-      <SideSwatch side={side} index={index} size={14} />
+      <SideMark side={side} index={index} size={14} />
       <span className="flex-1 truncate font-display text-[19px] font-bold">{name}</span>
       {meta && <span className="text-[13px] text-muted-foreground">{meta}</span>}
     </div>

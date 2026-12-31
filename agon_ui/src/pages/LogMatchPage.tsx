@@ -616,12 +616,12 @@ export function LogMatchPage() {
     maxPlayers: string,
     teamJoinEnabled: boolean,
   ): CreateMatchInput['sides'][number] => {
-    if (racket) return { client_id: clientId, colour, max_players: racketCap }
+    if (racket) return { client_id: clientId, max_players: racketCap }
     return {
       client_id: clientId,
       name: identity ? customName.trim() || undefined : undefined,
       team_id: team?.id,
-      colour: identity ? colour : undefined,
+      colour: identity && (team || !isSmallSide(Number(maxPlayers) || undefined)) ? colour : undefined,
       max_players: maxPlayers.trim() ? Number(maxPlayers) : undefined,
       team_join_enabled: team ? teamJoinEnabled : undefined,
     }
@@ -1017,7 +1017,7 @@ export function LogMatchPage() {
               <SideSummary
                 label={sideALabel}
                 team={linkedA}
-                colour={racket ? undefined : sideAIdentity ? sideAColour : undefined}
+                colour={!racket && sideAIdentity && (linkedA || !isSmallSide(sideACap)) ? sideAColour : undefined}
                 players={sideA}
                 currentUserId={currentUserId}
                 seriesMode={repeatEnabled}
@@ -1026,7 +1026,7 @@ export function LogMatchPage() {
               <SideSummary
                 label={sideBLabel}
                 team={linkedB}
-                colour={racket ? undefined : sideBIdentity ? sideBColour : undefined}
+                colour={!racket && sideBIdentity && (linkedB || !isSmallSide(sideBCap)) ? sideBColour : undefined}
                 players={sideB}
                 currentUserId={currentUserId}
                 seriesMode={repeatEnabled}

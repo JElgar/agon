@@ -274,22 +274,25 @@ async fn uncapped_small_sides_are_identified_by_players_once_played() {
     assert!(started.sides.iter().all(|s| s.identified_by_players));
 }
 
-/// A small side needs no name even before anyone is on it, so its players
+/// A small side needs no name or colour even before anyone is on it, so its players
 /// can be added after the match is created.
 #[tokio::test]
 async fn empty_unnamed_side_capped_at_two_is_allowed() {
     let (owner_config, _owner) = new_user().await;
+    let mut side = ad_hoc_side("a", None, Some(2));
+    side.colour = None;
     let created = matches_post(
         &owner_config,
-        side_name_rule_match(
-            models::MatchType::Padel,
-            ad_hoc_side("a", None, Some(2)),
-            &[],
-        ),
+        side_name_rule_match(models::MatchType::Padel, side, &[]),
     )
     .await
     .expect("create match");
-    assert!(created.sides.iter().any(|s| s.name.is_none()));
+    assert!(
+        created
+            .sides
+            .iter()
+            .any(|s| s.name.is_none() && s.colour.is_none())
+    );
 }
 
 /// An unnamed side capped at 2 is allowed in any sport: the API returns no

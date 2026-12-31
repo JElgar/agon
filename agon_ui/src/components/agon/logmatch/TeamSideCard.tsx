@@ -70,7 +70,7 @@ export function TeamSideCard(p: TeamSideCardProps) {
         {!p.seriesMode && p.kind === 'oneoff' && (
           <span className="-mt-1 text-xs text-muted-foreground">
             {namedByPlayers
-              ? "Shown by its players' names, so it only needs a colour."
+              ? "Shown by its players' names and pictures."
               : 'A name and colour just for this match, not a saved team.'}
           </span>
         )}
@@ -103,7 +103,9 @@ export function TeamSideCard(p: TeamSideCardProps) {
                 />
               </div>
             )}
-            <ColourSwatches label={`${p.title} colour`} value={p.colour} onChange={p.onColourChange} />
+            {!namedByPlayers && (
+              <ColourSwatches label={`${p.title} colour`} value={p.colour} onChange={p.onColourChange} />
+            )}
           </>
         )}
 

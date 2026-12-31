@@ -1,4 +1,5 @@
 import { Check, Clock, MapPin } from 'lucide-react'
+import { showsPlayerPictures, SidePlayers } from '@/components/agon/SidePlayers'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { RankedBadge } from './RankedBadge'
@@ -437,6 +438,14 @@ function SideMarker({ leading, colour }: { leading: boolean; colour?: string }) 
   )
 }
 
+/** The pictures beside a racket side's name: both players of a small side,
+ *  or a lone player's. */
+function RosterAvatar({ side, name }: { side: MatchSide | undefined; name: string }) {
+  if (showsPlayerPictures(side)) return <SidePlayers side={side} size={24} />
+  if (side?.roster_preview?.length !== 1) return null
+  return <Avatar name={name} imageUrl={side.roster_preview[0].avatar_url} size="sm" />
+}
+
 function WinnerCheck() {
   return <Check className="size-4 shrink-0 text-primary" aria-label="Winner" />
 }
@@ -517,6 +526,7 @@ function SideMarkerOrCrest({
       />
     )
   }
+  if (showsPlayerPictures(side)) return <SidePlayers side={side} size={24} />
   return <SideMarker leading={leading} colour={side?.colour} />
 }
 
@@ -1288,16 +1298,14 @@ export function TennisFeedCardBody({
 
   const scoreRow = (side: MatchSide | undefined, name: string, sets: number[], winner: boolean, mine: 'a' | 'b') => (
     <div className="flex items-center gap-2">
-      {side?.roster_preview?.length === 1 && (
-        <Avatar name={name} imageUrl={side.roster_preview[0].avatar_url} size="sm" />
-      )}
+      <RosterAvatar side={side} name={name} />
       <span
         className={cn(
           'flex min-w-0 flex-1 items-center gap-1.5 truncate text-lg',
           winner ? 'font-bold' : 'font-medium text-muted-foreground',
         )}
       >
-        <span className="truncate">{name}</span>
+        <span className={showsPlayerPictures(side) ? 'line-clamp-2 whitespace-normal leading-tight' : 'truncate'}>{name}</span>
         {!isLive && winner && <WinnerCheck />}
         {isLive && live?.servingSideId === side?.id && (
           <span
@@ -1347,16 +1355,12 @@ export function TennisFeedCardBody({
         {isScheduled ? (
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center gap-2">
-              {sideA?.roster_preview?.length === 1 && (
-                <Avatar name={nameA} imageUrl={sideA.roster_preview[0].avatar_url} size="sm" />
-              )}
+              <RosterAvatar side={sideA} name={nameA} />
               <span className="min-w-0 flex-1 truncate text-lg font-bold">{nameA}</span>
             </div>
             <div className="pl-9 text-xs font-bold tracking-wide text-muted-foreground">VS</div>
             <div className="flex items-center gap-2">
-              {sideB?.roster_preview?.length === 1 && (
-                <Avatar name={nameB} imageUrl={sideB.roster_preview[0].avatar_url} size="sm" />
-              )}
+              <RosterAvatar side={sideB} name={nameB} />
               <span className="min-w-0 flex-1 truncate text-lg font-bold">{nameB}</span>
             </div>
           </div>
@@ -1380,10 +1384,12 @@ export function TennisFeedCardBody({
 
         {!isLive && !isScheduled && winnerName && decided > 0 && (
           <div className="mt-3 flex items-center gap-2.5">
-            <div className="flex">
-              <Avatar name={nameA} size="sm" className="border-2 border-card" />
-              <Avatar name={nameB} size="sm" className="-ml-2 border-2 border-card" />
-            </div>
+            {!showsPlayerPictures(sideA) && !showsPlayerPictures(sideB) && (
+              <div className="flex">
+                <Avatar name={nameA} size="sm" className="border-2 border-card" />
+                <Avatar name={nameB} size="sm" className="-ml-2 border-2 border-card" />
+              </div>
+            )}
             <span className="text-sm text-muted-foreground">
               <b className="font-semibold text-foreground">{winnerName}</b> won in {setsCountWord(decided)} {decided === 1 ? unit : `${unit}s`}
             </span>
@@ -1462,9 +1468,7 @@ export function SquashFeedCardBody({
     mine: 'a' | 'b',
   ) => (
     <div className="flex items-center gap-3">
-      {side?.roster_preview?.length === 1 && (
-        <Avatar name={name} imageUrl={side.roster_preview[0].avatar_url} size="sm" />
-      )}
+      <RosterAvatar side={side} name={name} />
       <div className="min-w-0 flex-1">
         <span
           className={cn(
@@ -1472,7 +1476,7 @@ export function SquashFeedCardBody({
             winner ? 'font-bold' : 'font-medium text-muted-foreground',
           )}
         >
-          <span className="truncate">{name}</span>
+          <span className={showsPlayerPictures(side) ? 'line-clamp-2 whitespace-normal leading-tight' : 'truncate'}>{name}</span>
           {winner && <WinnerCheck />}
         </span>
         {!singleGame && games.length > 0 && (
@@ -1520,16 +1524,12 @@ export function SquashFeedCardBody({
         {isScheduled ? (
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center gap-2">
-              {sideA?.roster_preview?.length === 1 && (
-                <Avatar name={nameA} imageUrl={sideA.roster_preview[0].avatar_url} size="sm" />
-              )}
+              <RosterAvatar side={sideA} name={nameA} />
               <span className="min-w-0 flex-1 truncate text-lg font-bold">{nameA}</span>
             </div>
             <div className="pl-9 text-xs font-bold tracking-wide text-muted-foreground">VS</div>
             <div className="flex items-center gap-2">
-              {sideB?.roster_preview?.length === 1 && (
-                <Avatar name={nameB} imageUrl={sideB.roster_preview[0].avatar_url} size="sm" />
-              )}
+              <RosterAvatar side={sideB} name={nameB} />
               <span className="min-w-0 flex-1 truncate text-lg font-bold">{nameB}</span>
             </div>
           </div>

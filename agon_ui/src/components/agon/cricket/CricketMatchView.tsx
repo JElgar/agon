@@ -30,7 +30,7 @@ import {
   PersonAvatar,
   PlayerRow,
   SideHeading,
-  SideSwatch,
+  SideMark,
   TopPerformerCard,
   cardClass,
   SidesGrid,
@@ -304,7 +304,7 @@ export function CricketScoreStrip({ match, score, live }: { match: Match; score:
         .join(' & ') || '–'
     const row = (side: typeof a, idx: number, lost: boolean) => (
       <div className={cn('flex items-center gap-2 text-[15px]', lost ? 'font-medium text-muted-foreground' : 'font-bold')}>
-        <SideSwatch side={side} index={idx} size={12} />
+        <SideMark side={side} index={idx} size={12} />
         <span className="min-w-0 flex-1 truncate">{sideNameFor(match, side?.id ?? '')}</span>
         <span className="shrink-0 font-display text-xl font-extrabold" style={lost ? { color: LOSER_GREY } : undefined}>
           {text(side?.id)}

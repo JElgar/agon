@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { showsPlayerPictures, SidePlayers } from '@/components/agon/SidePlayers'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronRight, Flame, MailOpen, MessageCircle, Share2, Trophy } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -571,7 +572,11 @@ export function MatchCard({
             >
               <div className="flex items-center justify-between">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <Avatar name={nameA} imageUrl={sideA?.team_logo?.image_url} size="md" ring={aWon ? 'winner' : 'none'} />
+                  {showsPlayerPictures(sideA) ? (
+                    <SidePlayers side={sideA} size={28} />
+                  ) : (
+                    <Avatar name={nameA} imageUrl={sideA?.team_logo?.image_url} size="md" ring={aWon ? 'winner' : 'none'} />
+                  )}
                   <div className="min-w-0">
                     <span className="block truncate text-xs font-medium">{nameA}</span>
                     {sideTeamHint(sideA) && (
@@ -599,7 +604,11 @@ export function MatchCard({
                   <div className="shrink-0 px-3 text-center text-xs text-muted-foreground">vs</div>
                 )}
                 <div className="flex min-w-0 flex-1 flex-row-reverse items-center gap-2 text-right">
-                  <Avatar name={nameB} imageUrl={sideB?.team_logo?.image_url} size="md" ring={bWon ? 'winner' : 'none'} />
+                  {showsPlayerPictures(sideB) ? (
+                    <SidePlayers side={sideB} size={28} />
+                  ) : (
+                    <Avatar name={nameB} imageUrl={sideB?.team_logo?.image_url} size="md" ring={bWon ? 'winner' : 'none'} />
+                  )}
                   <div className="min-w-0">
                     <span className="block truncate text-xs font-medium">{nameB}</span>
                     {sideTeamHint(sideB) && (

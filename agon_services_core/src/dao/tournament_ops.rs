@@ -662,6 +662,32 @@ impl Dao {
         )
         .await
     }
+
+    /// Cancel a match of a cancelled tournament. A completed match keeps its
+    /// result: the write is conditional on the match still being unfinished,
+    /// so a result landing at the same time isn't overwritten.
+    #[tracing::instrument(skip(self))]
+    pub async fn cancel_unfinished_match(&self, match_id: &str) -> DaoResult<()> {
+        let result = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Match(match_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .update_expression("SET #status = :cancelled")
+            .condition_expression("#status IN (:scheduled, :in_progress)")
+            .expression_attribute_names("#status", "status")
+            .expression_attribute_values(":cancelled", s("cancelled"))
+            .expression_attribute_values(":scheduled", s("scheduled"))
+            .expression_attribute_values(":in_progress", s("in_progress"))
+            .send()
+            .await;
+        match result {
+            Ok(_) => Ok(()),
+            Err(e) if is_update_conditional_failure(&e) => Ok(()),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
+    }
 }
 
 fn is_put_conditional_failure(err: &SdkError<PutItemError>) -> bool {

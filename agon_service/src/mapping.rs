@@ -1461,6 +1461,9 @@ pub fn match_side_from_record(rec: &MatchSideRecord) -> MatchSide {
         // (`crate::hydrate::hydrate_sides`), or from the denormalized cache for a
         // feed's `FeedMatch` (`feed_roster_preview`, below).
         roster_preview: None,
+        // Set once the counts are in: see
+        // `crate::hydrate::flag_sides_identified_by_players`.
+        identified_by_players: false,
     }
 }
 

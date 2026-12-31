@@ -100,7 +100,10 @@ export function MatchDetailsEditor({
     Object.fromEntries(
       match.sides.map((s) => [
         s.id,
-        s.colour ?? (isRenameable(s, match.sides) && !s.team_id ? defaultSideColour() : undefined),
+        s.colour ??
+          (isRenameable(s, match.sides) && !s.team_id && !s.identified_by_players
+            ? defaultSideColour()
+            : undefined),
       ]),
     ),
   )
@@ -247,34 +250,41 @@ export function MatchDetailsEditor({
           const canClearColour = renameable && !!side.team_id
           const label =
             i === 0 ? 'Side A' : i === 1 ? 'Side B' : `Side ${i + 1}`
+          const namedByPlayers = side.identified_by_players
           return (
             <div key={side.id}>
-              <Label
-                htmlFor={`side-name-${side.id}`}
-                className="text-xs text-muted-foreground"
-              >
-                {label} name
-              </Label>
-              <Input
-                id={`side-name-${side.id}`}
-                value={sideNames[side.id] ?? ''}
-                onChange={(e) =>
-                  setSideNames((prev) => ({ ...prev, [side.id]: e.target.value }))
-                }
-                placeholder={
-                  renameable
-                    ? (sideDisplayName({ ...side, name: undefined }) ?? 'Optional')
-                    : sideDisplayName(side)
-                }
-                disabled={!renameable}
-                className="mt-1"
-              />
-              {!renameable && (
-                <p className="mt-1 text-xs text-muted-foreground">
-                  Linked to a team — rename the team instead.
-                </p>
+              {namedByPlayers ? (
+                <p className="truncate text-sm font-semibold">{sideDisplayName(side) ?? label}</p>
+              ) : (
+                <>
+                  <Label
+                    htmlFor={`side-name-${side.id}`}
+                    className="text-xs text-muted-foreground"
+                  >
+                    {label} name
+                  </Label>
+                  <Input
+                    id={`side-name-${side.id}`}
+                    value={sideNames[side.id] ?? ''}
+                    onChange={(e) =>
+                      setSideNames((prev) => ({ ...prev, [side.id]: e.target.value }))
+                    }
+                    placeholder={
+                      renameable
+                        ? (sideDisplayName({ ...side, name: undefined }) ?? 'Optional')
+                        : sideDisplayName(side)
+                    }
+                    disabled={!renameable}
+                    className="mt-1"
+                  />
+                  {!renameable && (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Linked to a team — rename the team instead.
+                    </p>
+                  )}
+                </>
               )}
-              {renameable && (
+              {renameable && !namedByPlayers && (
                 <div className="mt-2">
                   <Label className="text-xs text-muted-foreground">{label} colour</Label>
                   <div

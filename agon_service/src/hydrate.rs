@@ -1,13 +1,14 @@
 //! Resolve profile, roster, score and tournament data for API responses.
 
 use crate::mapping::{
-    comment_from_record, dao_internal, rating_ladder, roster_preview_player, score_player_ids,
-    set_score_players, user_profile_from_record,
+    ROSTER_IDENTITY_MAX_PLAYERS, comment_from_record, dao_internal, feed_roster_preview,
+    has_roster_identity, rating_ladder, roster_preview_player, score_player_ids, set_score_players,
+    user_profile_from_record,
 };
 use crate::membership::Member;
 use crate::models::{
-    Comment, ConfirmedScore, Match, MatchPlayer, MatchSide, PendingScore, Photo,
-    RosterPreviewPlayer, Score, UserProfile,
+    Comment, ConfirmedScore, Match, MatchPlayer, MatchSide, MatchStatus, PendingScore, Photo,
+    RosterPreviewPlayer, Score, TournamentMatchSummary, UserProfile,
 };
 use crate::team::TeamMember;
 use agon_services_core::dao;
@@ -140,6 +141,7 @@ async fn hydrate_matches(dao: &dao::Dao, mut matches: Vec<Match>) -> Result<Vec<
     for m in &mut matches {
         apply_player_profiles(m, &user_records);
         hydrate_sides(m, &team_metas);
+        flag_sides_identified_by_players(&mut m.sides, &m.status);
     }
     Ok(matches)
 }
@@ -249,10 +251,62 @@ fn hydrate_sides(
 /// Feed and search results already carry cached counts and roster previews.
 pub(crate) fn hydrate_sides_from_cache(
     sides: &mut [MatchSide],
+    status: &MatchStatus,
     team_metas: &std::collections::HashMap<String, dao::records::TeamRecord>,
 ) {
     for side in sides.iter_mut() {
         hydrate_side_team(side, team_metas);
+    }
+    flag_sides_identified_by_players(sides, status);
+}
+
+/// Fill in tournament fixtures' sides: their teams (squads included) and the
+/// players on them, both from what `records` already caches.
+pub(crate) async fn hydrate_tournament_summaries<'a>(
+    dao: &dao::Dao,
+    records: &[dao::records::MatchRecord],
+    summaries: impl Iterator<Item = &'a mut TournamentMatchSummary>,
+    team_metas: &std::collections::HashMap<String, dao::records::TeamRecord>,
+) -> Result<()> {
+    let summaries: Vec<&mut TournamentMatchSummary> = summaries.collect();
+    let records: std::collections::HashMap<&str, &dao::records::MatchRecord> =
+        records.iter().map(|r| (r.id.as_str(), r)).collect();
+    let user_ids: std::collections::BTreeSet<String> = summaries
+        .iter()
+        .filter_map(|m| records.get(m.id.as_str()))
+        .flat_map(|r| r.sides.values())
+        .flat_map(|s| s.roster_preview.iter().filter_map(|p| p.user_id.clone()))
+        .collect();
+    let users = dao
+        .batch_get_users(&user_ids.into_iter().collect::<Vec<_>>())
+        .await
+        .map_err(dao_internal)?;
+    for summary in summaries {
+        let record = records.get(summary.id.as_str());
+        for side in &mut summary.sides {
+            side.roster_preview = record
+                .and_then(|r| r.sides.get(&side.id))
+                .and_then(|s| feed_roster_preview(s, &users));
+        }
+        hydrate_sides_from_cache(&mut summary.sides, &summary.status, team_metas);
+    }
+    Ok(())
+}
+
+/// Set `MatchSide::identified_by_players`. Before a match starts only a cap
+/// says a side will stay small, as more people may still join; after that,
+/// who actually played does.
+fn flag_sides_identified_by_players(sides: &mut [MatchSide], status: &MatchStatus) {
+    let started = matches!(status, MatchStatus::InProgress | MatchStatus::Completed);
+    let all_small = sides
+        .iter()
+        .all(|s| (1..=ROSTER_IDENTITY_MAX_PLAYERS).contains(&s.player_count));
+    for side in sides {
+        side.identified_by_players = side.team_id.is_none()
+            && match side.max_players {
+                Some(_) => has_roster_identity(side.max_players),
+                None => started && all_small,
+            };
     }
 }
 

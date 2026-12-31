@@ -17,7 +17,7 @@ import {
   KIT_GREY,
   PlayerRow,
   SideHeading,
-  SideSwatch,
+  SideMark, SideSwatch,
   TopPerformerCard,
   cardClass,
   SidesGrid,
@@ -116,7 +116,7 @@ export function QuarterScoresCard({ match, score, live }: { match: Match; score:
   const row = (side: typeof a, idx: number, pick: 'a' | 'b', total: number, otherTotal: number) => (
     <div style={grid} className="grid min-h-10 items-center gap-x-1 border-t border-hairline text-sm tabular-nums">
       <span className="flex min-w-0 items-center gap-2 font-semibold">
-        <SideSwatch side={side} index={idx} size={10} />
+        <SideMark side={side} index={idx} size={10} />
         <span className="truncate">{sideLabel(match, side?.id, idx === 0 ? 'Side A' : 'Side B')}</span>
       </span>
       {perQuarter.map((q) => (

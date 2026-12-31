@@ -38,7 +38,7 @@ import {
   MatchTabBar,
   PersonAvatar,
   PlayerRoleMenuItems,
-  SideSwatch,
+  SideMark, SideSwatch,
   CommentsPreviewCard,
   ViewProfileMenuItem,
 } from '@/components/agon/football/FootballMatchView'
@@ -198,7 +198,7 @@ function TeamRosterCard({
   return (
     <Card className="flex flex-col gap-1 p-[18px]">
       <div className="flex items-center gap-2.5 pb-2">
-        <SideSwatch side={side} index={index} size={14} />
+        <SideMark side={side} index={index} size={14} />
         <span className="font-display flex-grow text-[18px] font-extrabold">{sideLabel(side, fallback)}</span>
         <span className="text-[13px] text-muted-foreground">{players.length} players</span>
       </div>

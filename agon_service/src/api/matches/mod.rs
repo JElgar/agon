@@ -252,7 +252,7 @@ pub(crate) async fn search_matches(
                         .collect(),
                 });
             }
-            hydrate_sides_from_cache(&mut m.sides, &team_metas);
+            hydrate_sides_from_cache(&mut m.sides, &m.status, &team_metas);
             sign_search_match_headers(assets, &mut m);
             items.push(m);
         }

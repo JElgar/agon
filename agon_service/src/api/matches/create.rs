@@ -274,11 +274,13 @@ pub(crate) async fn create_match(
     // source of truth for colour instead — except the same derby
     // exception as name, since two sides sharing one team need a colour
     // each to be told apart the same way they need a name each. An
-    // ad-hoc side always needs one, having no team to fall back on.
+    // ad-hoc side needs one unless it's small enough to be shown by its
+    // players' pictures.
     for side in &input.sides {
-        if side.colour.is_none() && side.team_id.is_none() {
+        if side.colour.is_none() && side.team_id.is_none() && !has_roster_identity(side.max_players)
+        {
             return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
-                "side `{}` needs a colour when it has no team",
+                "side `{}` needs a colour unless it has a team or a max_players of 2 or less",
                 side.client_id
             ))));
         }
@@ -519,22 +521,9 @@ pub(crate) async fn create_match(
         }
     }
 
-    // A side with no players has no roster to fall back on for its display
-    // name (see `MatchSide::name`'s chain: custom name -> team's name ->
-    // a small side's players' names), so it needs a team or an explicit
-    // name to be identifiable at all — e.g.
-    // recording a result against an opposition you don't know the roster of.
+    // No side may start over its cap.
     for side in &input.sides {
         let side_id = &side_ids[&side.client_id];
-        let has_players = player_records
-            .iter()
-            .any(|p| p.side_id.as_deref() == Some(side_id.as_str()));
-        if !has_players && side.team_id.is_none() && side.name.is_none() {
-            return Ok(CreateMatchResponse::ValidationError(PlainText(format!(
-                "side `{}` has no players, so it needs a name or a team",
-                side.client_id
-            ))));
-        }
         if let Some(max) = side.max_players {
             let count = player_records
                 .iter()

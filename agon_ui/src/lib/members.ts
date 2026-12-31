@@ -375,23 +375,32 @@ export function rosterIdentityName(names: string[]): string | undefined {
   return undefined
 }
 
+/** Whether a cap is small enough for a side with no team to be shown by its
+ *  players' names (what the forms go by, before there's a match to ask). */
+export function isSmallSide(maxPlayers: number | null | undefined): boolean {
+  return maxPlayers != null && maxPlayers <= ROSTER_IDENTITY_MAX_PLAYERS
+}
+
 /**
  * A side's display name. The API only returns the name the creator gave the
- * side, so the rest of the chain lives here: that name, else its team's
- * name ("Deleted team" if the team has gone), else, for a side capped at one
- * or two players, its players' names. `undefined` when none apply, which
- * the API's validation makes impossible for new matches; callers pick their
- * own fallback for older ones.
+ * side, so the rest of the chain lives here. A side the server marks
+ * `identified_by_players` shows its players' names. Otherwise: the custom name,
+ * else the team's name ("Deleted team" if the team has gone). `undefined`
+ * when none apply (a small side nobody has joined yet, say); callers pick
+ * their own fallback.
  */
 export function sideDisplayName(side: MatchSide | undefined): string | undefined {
   if (!side) return undefined
+  if (side.identified_by_players) {
+    const players = rosterIdentityName((side.roster_preview ?? []).map((p) => p.name))
+    if (players) return players
+  }
   const custom = side.name?.trim()
   if (custom) return custom
   const team = side.team_name?.trim()
   if (team) return team
   if (side.team_id) return 'Deleted team'
-  if (side.max_players == null || side.max_players > ROSTER_IDENTITY_MAX_PLAYERS) return undefined
-  return rosterIdentityName((side.roster_preview ?? []).map((p) => p.name))
+  return undefined
 }
 
 /**

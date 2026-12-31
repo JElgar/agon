@@ -1,4 +1,5 @@
 import { Link } from "react-router-dom";
+import { showsPlayerPictures, SidePlayers } from "@/components/agon/SidePlayers";
 import type { components } from "@/types/api";
 import { Avatar } from "@/components/agon/Avatar";
 import { GameScores } from "@/components/agon/GameScores";
@@ -69,7 +70,9 @@ export function TournamentMatchRow({
         const won = winnerId === side.id;
         return (
           <div key={side.id} className="@container flex min-h-9 items-center gap-2.5">
-            {side.team_id ? (
+            {showsPlayerPictures(side) ? (
+              <SidePlayers side={side} size={28} />
+            ) : side.team_id ? (
               <Avatar
                 name={name}
                 imageUrl={side.team_logo?.image_url}

@@ -2,7 +2,7 @@ import { racketScoreFrom, scoredInSets } from '@/lib/racket'
 import { headlineBySide, setsBySide, singleGamePoints } from '@/lib/score'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
-import { PlayerRow, SideHeading, SideSwatch, cardClass, SidesGrid, type PlayersLayout } from '@/components/agon/football/FootballMatchView'
+import { PlayerRow, SideHeading, SideMark, cardClass, SidesGrid, type PlayersLayout } from '@/components/agon/football/FootballMatchView'
 import { useViewerFollowing } from '@/hooks/useViewerFollowing'
 import { sideDisplayName } from '@/lib/members'
 
@@ -40,7 +40,7 @@ export function SetsCard({ match, score }: { match: Match; score: Score }) {
   const row = (idx: number, mine: number[], theirs: number[], sets: number, otherSets: number) => (
     <div style={grid} className="grid min-h-11 items-center gap-x-1 border-t border-hairline text-sm tabular-nums">
       <span className="flex min-w-0 items-center gap-2 font-semibold">
-        <SideSwatch side={match.sides[idx]} index={idx} size={10} />
+        <SideMark side={match.sides[idx]} index={idx} size={10} />
         <span className="truncate">{sideLabel(match, idx)}</span>
       </span>
       {Array.from({ length: count }, (_, i) => {

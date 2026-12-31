@@ -30,7 +30,7 @@ import { SetsScoreEditor } from '@/components/agon/logmatch/SetsScoreEditor'
 import { racketFormatSummary } from '@/lib/racket'
 import { formatDefaultHint, playedSets, type SetRow } from '@/lib/logMatch'
 import { cn } from '@/lib/utils'
-import { ROSTER_IDENTITY_MAX_PLAYERS, rosterIdentityName } from '@/lib/members'
+import { isSmallSide, rosterIdentityName } from '@/lib/members'
 import { MAX_START_HOURS_IN_PAST, isTooFarInPast, shortDate, toDateTimeLocal } from '@/lib/datetime'
 import { countOccurrencesThrough, occurrenceDate } from '@/lib/seriesOccurrences'
 import { addPendingMatch } from '@/hooks/usePendingMatches'
@@ -109,18 +109,18 @@ function resolvedSideName(
   cap: number | undefined,
   short = false,
 ): string | undefined {
-  const trimmed = customName.trim()
-  if (trimmed) return trimmed
-  if (team) return team.name
-  if (cap === undefined || cap > ROSTER_IDENTITY_MAX_PLAYERS) return undefined
-  return rosterIdentityName(players.map((p) => (short ? firstName(p.name) : p.name)))
+  const byPlayers =
+    !team && isSmallSide(cap)
+      ? rosterIdentityName(players.map((p) => (short ? firstName(p.name) : p.name)))
+      : undefined
+  return byPlayers ?? (customName.trim() || team?.name)
 }
 
 /** Whether a side still needs a name: the server requires one on a side
  *  with no team unless it's capped small enough to be shown by its
  *  players' names. */
 function needsName(identity: boolean, team: TeamListItem | null, customName: string, cap: number | undefined) {
-  return identity && !team && !customName.trim() && (cap === undefined || cap > ROSTER_IDENTITY_MAX_PLAYERS)
+  return identity && !team && !customName.trim() && !isSmallSide(cap)
 }
 
 function defaultScheduledAt(): string {
@@ -398,8 +398,12 @@ export function LogMatchPage() {
   const capOf = (maxPlayers: string) => (racket ? racketCap : maxPlayers.trim() ? Number(maxPlayers) : undefined)
   const sideACap = capOf(sideAMaxPlayers)
   const sideBCap = capOf(sideBMaxPlayers)
-  const sideALabel = resolvedSideName(sideA, sideAIdentity ? sideAName : '', linkedA, sideACap) ?? 'Your side'
-  const sideBLabel = resolvedSideName(sideB, sideBIdentity ? sideBName : '', linkedB, sideBCap) ?? 'Opposition'
+  // The name each side is saved with: a small side with no team takes none,
+  // as it's shown by its players' names.
+  const sideAOwnName = sideAIdentity && (linkedA || !isSmallSide(sideACap)) ? sideAName : ''
+  const sideBOwnName = sideBIdentity && (linkedB || !isSmallSide(sideBCap)) ? sideBName : ''
+  const sideALabel = resolvedSideName(sideA, sideAOwnName, linkedA, sideACap) ?? 'Your side'
+  const sideBLabel = resolvedSideName(sideB, sideBOwnName, linkedB, sideBCap) ?? 'Opposition'
 
   // A series template only supports team-linked sides, with no players or
   // invites (see `CreateMatchSeriesSideInput`) — racket sports don't have
@@ -493,13 +497,13 @@ export function LogMatchPage() {
     if (sideBKind === 'team' && !sideBTeam) return 'Pick a team for the opposition, or make it a one-off side'
     if (needsName(sideAIdentity, linkedA, sideAName, sideACap)) return 'Give your side a name'
     if (needsName(sideBIdentity, linkedB, sideBName, sideBCap)) return 'Give the opposition a name'
-    if (sideB.length === 0 && !(sideBIdentity && sideBName.trim()) && !linkedB)
-      return 'Name the opposition or invite a player'
+    if (sideB.length === 0 && !sideBOwnName.trim() && !linkedB)
+      return isSmallSide(sideBCap) ? 'Invite a player to the other side' : 'Name the opposition or invite a player'
     return maxError('Your side', sideAMaxPlayers, sideA.length) ?? maxError('Opposition', sideBMaxPlayers, sideB.length)
   }, [
     repeatEnabled, sideA.length, sideB.length, racket, racketFormat, sideAKind, sideBKind, sideATeam, sideBTeam,
     sideAIdentity, sideAName, linkedA, sideACap, sideBIdentity, sideBName, linkedB, sideBCap,
-    sideAMaxPlayers, sideBMaxPlayers,
+    sideAMaxPlayers, sideBMaxPlayers, sideBOwnName,
   ])
 
   const scoreError = useMemo((): string | null => {
@@ -612,12 +616,12 @@ export function LogMatchPage() {
     maxPlayers: string,
     teamJoinEnabled: boolean,
   ): CreateMatchInput['sides'][number] => {
-    if (racket) return { client_id: clientId, colour, max_players: racketCap }
+    if (racket) return { client_id: clientId, max_players: racketCap }
     return {
       client_id: clientId,
       name: identity ? customName.trim() || undefined : undefined,
       team_id: team?.id,
-      colour: identity ? colour : undefined,
+      colour: identity && (team || !isSmallSide(Number(maxPlayers) || undefined)) ? colour : undefined,
       max_players: maxPlayers.trim() ? Number(maxPlayers) : undefined,
       team_join_enabled: team ? teamJoinEnabled : undefined,
     }
@@ -677,8 +681,8 @@ export function LogMatchPage() {
       match_type: sport,
       starts_at: new Date(startsAt).toISOString(),
       sides: [
-        sideInput(SIDE_A, sideAIdentity, sideAName, sideAColour, linkedA, sideAMaxPlayers, sideATeamJoinEnabled),
-        sideInput(SIDE_B, sideBIdentity, sideBName, sideBColour, linkedB, sideBMaxPlayers, sideBTeamJoinEnabled),
+        sideInput(SIDE_A, sideAIdentity, sideAOwnName, sideAColour, linkedA, sideAMaxPlayers, sideATeamJoinEnabled),
+        sideInput(SIDE_B, sideBIdentity, sideBOwnName, sideBColour, linkedB, sideBMaxPlayers, sideBTeamJoinEnabled),
       ],
       invites: buildInvites(),
     }
@@ -1013,7 +1017,7 @@ export function LogMatchPage() {
               <SideSummary
                 label={sideALabel}
                 team={linkedA}
-                colour={racket ? undefined : sideAIdentity ? sideAColour : undefined}
+                colour={!racket && sideAIdentity && (linkedA || !isSmallSide(sideACap)) ? sideAColour : undefined}
                 players={sideA}
                 currentUserId={currentUserId}
                 seriesMode={repeatEnabled}
@@ -1022,7 +1026,7 @@ export function LogMatchPage() {
               <SideSummary
                 label={sideBLabel}
                 team={linkedB}
-                colour={racket ? undefined : sideBIdentity ? sideBColour : undefined}
+                colour={!racket && sideBIdentity && (linkedB || !isSmallSide(sideBCap)) ? sideBColour : undefined}
                 players={sideB}
                 currentUserId={currentUserId}
                 seriesMode={repeatEnabled}
@@ -1064,8 +1068,9 @@ export function LogMatchPage() {
               (() => {
                 const sideAObj: MatchSide = {
                   id: SIDE_A,
-                  name: resolvedSideName(sideA, sideAIdentity ? sideAName : '', linkedA, sideACap),
+                  name: resolvedSideName(sideA, sideAOwnName, linkedA, sideACap),
                   team_id: linkedA?.id,
+                  identified_by_players: false,
                   team_join_enabled: false,
                   player_count: 0,
                   open_join_enabled: false,
@@ -1074,8 +1079,9 @@ export function LogMatchPage() {
                 }
                 const sideBObj: MatchSide = {
                   id: SIDE_B,
-                  name: resolvedSideName(sideB, sideBIdentity ? sideBName : '', linkedB, sideBCap),
+                  name: resolvedSideName(sideB, sideBOwnName, linkedB, sideBCap),
                   team_id: linkedB?.id,
+                  identified_by_players: false,
                   team_join_enabled: false,
                   player_count: 0,
                   open_join_enabled: false,

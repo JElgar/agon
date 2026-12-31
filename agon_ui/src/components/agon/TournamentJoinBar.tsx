@@ -81,7 +81,7 @@ export function TournamentJoinBar({ tournament }: { tournament: Tournament }) {
           disabled={full || busy}
           onClick={() => join.mutate()}
         >
-          {full ? 'Tournament full' : tournament.open_join?.requires_approval ? 'Request to join' : 'Join'}
+          {full ? 'Tournament full' : tournament.open_join?.requires_approval ? 'Request to join' : 'Join tournament'}
         </button>
       )}
     </PinnedActionBar>

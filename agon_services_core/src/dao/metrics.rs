@@ -7,8 +7,8 @@
 //! confirmed score every time, a wearable metric arrives as a live stream
 //! throughout the match itself — there's no "current state" to recompute
 //! from, only an accumulating total. So the raw batch and its derived
-//! summary are both written here, independently of the stats reconciler
-//! (which only carries `heart_rate` forward — see its doc comment).
+//! summary are both written here, independently of the stats reconciler,
+//! which writes only the box-score attributes of the same item.
 
 use aws_sdk_dynamodb::types::AttributeValue;
 

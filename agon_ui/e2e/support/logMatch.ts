@@ -25,10 +25,12 @@ export interface LoggedFootballMatch {
  * Drives the real three-step "Log a match" flow (`LogMatchPage`) to create an upcoming
  * football match with a full-enough roster for live-scoring tests to record
  * goals, an assist, and events on both sides:
- *   - Side A ("Home"): the signed-in user (seeded automatically) plus one
- *     guest teammate — two players, so the goal dialog's assist picker has
- *     someone to offer (`RecordEventDialog` only shows it once
- *     `roster.length > 1`).
+ *   - Side A ("Home"): the signed-in user (seeded automatically) plus two
+ *     guest teammates. The goal dialog's assist picker needs someone to
+ *     offer (`RecordEventDialog` only shows it once `roster.length > 1`),
+ *     and three players keeps both sides shown by their names once the match
+ *     starts: when every side has only one or two players, sides are shown by
+ *     their players' names instead.
  *   - Side B (`opponentName`): one guest player, so a second-half goal can
  *     be attributed to a real player rather than needing an own-goal.
  *
@@ -47,6 +49,7 @@ export async function logFootballMatch(
   const name = `E2E football ${uniqueSuffix()}`
   const homeName = 'Home'
   const teammateName = 'Guest Teammate'
+  const extraTeammateName = 'Squad Filler'
   const awayPlayerName = 'Away Striker'
 
   await page.goto('/matches/new')
@@ -77,6 +80,8 @@ export async function logFootballMatch(
   const inviteInputs = page.getByPlaceholder('Invite a player or add a guest')
   await inviteInputs.nth(0).fill(teammateName)
   await page.getByRole('option', { name: `Add "${teammateName}" as guest` }).click()
+  await inviteInputs.nth(0).fill(extraTeammateName)
+  await page.getByRole('option', { name: `Add "${extraTeammateName}" as guest` }).click()
 
   await inviteInputs.nth(1).fill(awayPlayerName)
   await page.getByRole('option', { name: `Add "${awayPlayerName}" as guest` }).click()

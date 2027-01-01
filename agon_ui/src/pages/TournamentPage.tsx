@@ -78,7 +78,7 @@ import {
 } from "@/pages/TournamentEntriesPage";
 import { TournamentJoinBar, hasTournamentJoinBar } from "@/components/agon/TournamentJoinBar";
 import { ShareTournamentSheet } from "@/components/agon/ShareJoinSheet";
-import { RESULTS_KEEP_MS, resultStaleTime } from "@/lib/resultsCache";
+import { FINISHED_GC_MS, resultStaleTime } from "@/lib/tournaments";
 import { useCurrentUserId } from "@/hooks/useCurrentUserId";
 import { TournamentWhoCanJoin } from "@/components/agon/TournamentJoinSettings";
 
@@ -164,7 +164,7 @@ export function TournamentPage() {
     queryKey: ["tournament", tournamentId],
     enabled: !!tournamentId,
     staleTime: (q) => resultStaleTime(q.state.data?.status),
-    gcTime: RESULTS_KEEP_MS,
+    gcTime: FINISHED_GC_MS,
     queryFn: async (): Promise<Tournament> => {
       const { data, error } = await fetchClient.GET(
         "/tournaments/{tournament_id}",
@@ -189,7 +189,7 @@ export function TournamentPage() {
   const entriesQuery = useQuery({
     queryKey: ["tournament", tournamentId, "entries"],
     staleTime: resultStaleTime(tournament?.status),
-    gcTime: RESULTS_KEEP_MS,
+    gcTime: FINISHED_GC_MS,
     enabled: !!tournamentId,
     queryFn: () => listAllTournamentEntries(tournamentId!),
   });
@@ -197,7 +197,7 @@ export function TournamentPage() {
   const matchesQuery = useQuery({
     queryKey: ["tournament", tournamentId, "matches"],
     staleTime: resultStaleTime(tournament?.status),
-    gcTime: RESULTS_KEEP_MS,
+    gcTime: FINISHED_GC_MS,
     enabled: !!tournamentId && (started || cancelled),
     queryFn: () => listAllTournamentMatches(tournamentId!),
   });
@@ -205,7 +205,7 @@ export function TournamentPage() {
   const standingsQuery = useQuery({
     queryKey: ["tournament", tournamentId, "standings"],
     staleTime: resultStaleTime(tournament?.status),
-    gcTime: RESULTS_KEEP_MS,
+    gcTime: FINISHED_GC_MS,
     enabled:
       !!tournamentId &&
       (started || cancelled) &&
@@ -976,7 +976,7 @@ function TournamentGoalsAssists({
     queries: matches.map((m) => ({
       queryKey: ["match", m.id],
       staleTime: resultStaleTime(m.status),
-      gcTime: RESULTS_KEEP_MS,
+      gcTime: FINISHED_GC_MS,
       queryFn: async (): Promise<Match> => {
         const { data, error } = await fetchClient.GET("/matches/{match_id}", {
           params: { path: { match_id: m.id } },

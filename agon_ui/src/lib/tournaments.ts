@@ -5,6 +5,15 @@ export type Tournament = components['schemas']['Tournament']
 export type TournamentEntry = components['schemas']['TournamentEntry']
 export type TournamentMatchSummary = components['schemas']['TournamentMatchSummary']
 
+/** How long a finished tournament's data stays in memory. */
+export const FINISHED_GC_MS = 24 * 60 * 60 * 1000
+
+/** A `staleTime` for a tournament's or match's data: a finished one isn't
+ *  fetched again for a while. Results can still be corrected, so it's short. */
+export function resultStaleTime(status: string | undefined): number {
+  return status === 'completed' || status === 'cancelled' ? 10 * 60 * 1000 : 0
+}
+
 export function tournamentFormatLabel(format: Tournament['format']): string {
   if (format === 'knockout') return 'Knockout'
   if (format === 'rotating') return 'Rotating teams'

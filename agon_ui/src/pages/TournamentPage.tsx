@@ -78,6 +78,8 @@ import {
 } from "@/pages/TournamentEntriesPage";
 import { TournamentJoinBar, hasTournamentJoinBar } from "@/components/agon/TournamentJoinBar";
 import { ShareTournamentSheet } from "@/components/agon/ShareJoinSheet";
+import { RESULTS_KEEP_MS, resultStaleTime } from "@/lib/resultsCache";
+import { useCurrentUserId } from "@/hooks/useCurrentUserId";
 import { TournamentWhoCanJoin } from "@/components/agon/TournamentJoinSettings";
 
 type Tournament = components["schemas"]["Tournament"];
@@ -161,6 +163,8 @@ export function TournamentPage() {
   const tournamentQuery = useQuery({
     queryKey: ["tournament", tournamentId],
     enabled: !!tournamentId,
+    staleTime: (q) => resultStaleTime(q.state.data?.status),
+    gcTime: RESULTS_KEEP_MS,
     queryFn: async (): Promise<Tournament> => {
       const { data, error } = await fetchClient.GET(
         "/tournaments/{tournament_id}",
@@ -184,18 +188,24 @@ export function TournamentPage() {
   // sides from even once the tournament is under way.
   const entriesQuery = useQuery({
     queryKey: ["tournament", tournamentId, "entries"],
+    staleTime: resultStaleTime(tournament?.status),
+    gcTime: RESULTS_KEEP_MS,
     enabled: !!tournamentId,
     queryFn: () => listAllTournamentEntries(tournamentId!),
   });
 
   const matchesQuery = useQuery({
     queryKey: ["tournament", tournamentId, "matches"],
+    staleTime: resultStaleTime(tournament?.status),
+    gcTime: RESULTS_KEEP_MS,
     enabled: !!tournamentId && (started || cancelled),
     queryFn: () => listAllTournamentMatches(tournamentId!),
   });
 
   const standingsQuery = useQuery({
     queryKey: ["tournament", tournamentId, "standings"],
+    staleTime: resultStaleTime(tournament?.status),
+    gcTime: RESULTS_KEEP_MS,
     enabled:
       !!tournamentId &&
       (started || cancelled) &&
@@ -338,6 +348,20 @@ export function TournamentPage() {
       ? [orderedTabs[1], orderedTabs[2], orderedTabs[0]]
       : orderedTabs;
   const activeTab = tabs.find((x) => x.id === tab)?.id ?? tabs[0].id;
+  // What the open tab draws from, so it never reads as empty while loading.
+  const tabQueries =
+    activeTab === "table"
+      ? tournament.format === "knockout"
+        ? [matchesQuery]
+        : [standingsQuery, matchesQuery]
+      : activeTab === "rounds" || activeTab === "matches"
+        ? [matchesQuery]
+        : [entriesQuery];
+  const tabPending = tabQueries.some((q) => q.isPending);
+  const tabFailed = tabQueries.some((q) => q.isError && q.data === undefined);
+  // Whether a cancelled tournament has tabs depends on its matches.
+  const beforeStartPending =
+    entriesQuery.isPending || (cancelled && matchesQuery.isPending);
 
   return (
     <div
@@ -492,17 +516,19 @@ export function TournamentPage() {
         </FormSection>
       )}
 
-      {isRotating && open && (
+      {(open || cancelled) && !showTabs && beforeStartPending && <Loading />}
+
+      {isRotating && open && !beforeStartPending && (
         <PoolSection tournament={tournament} pool={accepted} />
       )}
-      {!isRotating && (open || (cancelled && matches.length === 0)) && (
+      {!isRotating && !beforeStartPending && (open || (cancelled && matches.length === 0)) && (
         <EnteredSoFar
           tournament={tournament}
           entries={accepted}
           displays={entrantDisplays}
         />
       )}
-      {isRotating && cancelled && matches.length === 0 && (
+      {isRotating && !beforeStartPending && cancelled && matches.length === 0 && (
         <PoolSection tournament={tournament} pool={accepted} />
       )}
 
@@ -510,6 +536,14 @@ export function TournamentPage() {
         <>
           <MatchTabBar tabs={tabs} value={activeTab} onChange={setTab} />
 
+          {tabPending ? (
+            <Loading />
+          ) : tabFailed ? (
+            <p className="py-2 text-center text-sm text-destructive">
+              Couldn't load this. Pull down to try again.
+            </p>
+          ) : (
+            <>
           {activeTab === "players" && (
             <PoolSection
               tournament={tournament}
@@ -562,18 +596,17 @@ export function TournamentPage() {
             <>
               {tournament.format === "league" && (
                 <StandingsTable
+                  title={completed ? "Final table" : "Table"}
                   rows={standingsQuery.data ?? []}
                   entrants={entrantNames}
                   highlight={result?.entrantIds}
                 />
               )}
               {isRotating && (
-                <FormSection title={completed ? "Final table" : "Wins by player"}>
-                  <PlayerStandings
-                    rows={standingsQuery.data ?? []}
-                    highlight={result?.entrantIds}
-                  />
-                </FormSection>
+                <PlayerStandings
+                  title={completed ? "Final table" : "Wins by player"}
+                  rows={standingsQuery.data ?? []}
+                />
               )}
               {tournament.format === "knockout" && (
                 <FixturesList
@@ -595,6 +628,8 @@ export function TournamentPage() {
                   displays={entrantDisplays}
                 />
               )}
+            </>
+          )}
             </>
           )}
         </>
@@ -940,6 +975,8 @@ function TournamentGoalsAssists({
   const matchQueries = useQueries({
     queries: matches.map((m) => ({
       queryKey: ["match", m.id],
+      staleTime: resultStaleTime(m.status),
+      gcTime: RESULTS_KEEP_MS,
       queryFn: async (): Promise<Match> => {
         const { data, error } = await fetchClient.GET("/matches/{match_id}", {
           params: { path: { match_id: m.id } },
@@ -950,12 +987,7 @@ function TournamentGoalsAssists({
     })),
   });
   if (matchQueries.some((q) => q.isLoading)) {
-    return (
-      <div
-        className="h-40 animate-pulse rounded-2xl border bg-card"
-        aria-hidden
-      />
-    );
+    return <Loading />;
   }
   const byIdentity = new Map<string, GoalContributionEntry>();
   for (const match of matchQueries
@@ -1000,6 +1032,16 @@ function TournamentGoalsAssists({
       )}
       <GoalsAssistsList rows={rows} />
     </>
+  );
+}
+
+function Loading() {
+  return (
+    <div
+      className="h-40 animate-pulse rounded-2xl border bg-card"
+      role="status"
+      aria-label="Loading"
+    />
   );
 }
 
@@ -1291,12 +1333,13 @@ function standingsEntrants(
 /** A rotating tournament's table: one row per player, since the sides
  *  change every round. Ranked by wins. */
 function PlayerStandings({
+  title,
   rows,
-  highlight,
 }: {
+  title: string;
   rows: TournamentStandingsRow[];
-  highlight?: string[];
 }) {
+  const viewerId = useCurrentUserId();
   // A guest has no account to look up: the server sends their name.
   const displays = useEntrantDisplays(
     rows.filter((r) => !r.display_name).map((r) => r.entrant_id),
@@ -1308,7 +1351,7 @@ function PlayerStandings({
       return [
         r.entrant_id,
         {
-          name: r.display_name ?? display?.name ?? r.entrant_id,
+          name: r.display_name ?? display?.name ?? "…",
           imageUrl: display?.imageUrl,
         },
       ];
@@ -1316,28 +1359,31 @@ function PlayerStandings({
   );
   return (
     <StandingsTable
+      title={title}
       rows={rows}
       entrants={entrants}
-      entrantHeading="Player"
+      viewerId={viewerId}
       winRate
-      highlight={highlight}
     />
   );
 }
 
-/** Standings with each entrant's crest or profile picture beside its name. */
+/** Standings with each entrant's place, and crest or profile picture beside
+ *  its name. */
 function StandingsTable({
+  title,
   rows,
   entrants,
-  entrantHeading = "Team",
+  viewerId,
   winRate = false,
   highlight,
 }: {
+  title: string;
   rows: TournamentStandingsRow[];
   entrants: Map<string, EntrantDisplay>;
-  entrantHeading?: string;
-  /** Ranks by wins and ends on the share of games won in place of points,
-   *  with draws shown only once there is one. */
+  /** The viewer's own row, which reads "You". */
+  viewerId?: string;
+  /** Ranks by wins and ends on the share of games won, in place of points. */
   winRate?: boolean;
   highlight?: string[];
 }) {
@@ -1350,74 +1396,99 @@ function StandingsTable({
       </div>
     );
   }
-  const numeric = "px-1 py-2 text-center";
-  const showDrawn = !winRate || rows.some((r) => r.drawn > 0);
+  type Row = TournamentStandingsRow;
+  const columns: { title: string; value: (row: Row) => string | number }[] = [
+    { title: "P", value: (r) => r.played },
+    { title: "W", value: (r) => r.won },
+    { title: "D", value: (r) => r.drawn },
+    { title: "L", value: (r) => r.lost },
+    winRate
+      ? {
+          title: "%",
+          value: (r) =>
+            r.played ? Math.round((100 * r.won) / r.played) : 0,
+        }
+      : { title: "PTS", value: (r) => r.points },
+  ];
+  const points = (r: Row) => (winRate ? 0 : r.points);
+  // Rows level on points and wins share a place.
+  const place = (row: Row) =>
+    1 +
+    rows.filter(
+      (o) =>
+        points(o) > points(row) ||
+        (points(o) === points(row) && o.won > row.won),
+    ).length;
+  const nameOf = (id: string) => entrants.get(id)?.name ?? id;
+  const sorted = rows
+    .slice()
+    .sort(
+      (a, b) =>
+        points(b) - points(a) ||
+        b.won - a.won ||
+        a.played - b.played ||
+        nameOf(a.entrant_id)
+          .toLowerCase()
+          .localeCompare(nameOf(b.entrant_id).toLowerCase()) ||
+        a.entrant_id.localeCompare(b.entrant_id),
+    );
+  // The last column holds the widest figures.
+  const width = (col: number) => (col === columns.length - 1 ? "w-8" : "w-6");
   return (
-    <div className={CARD}>
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="text-xs font-bold uppercase text-muted-foreground">
-            <th className="px-1 py-2 text-left">{entrantHeading}</th>
-            <th className={numeric}>P</th>
-            <th className={numeric}>W</th>
-            {showDrawn && <th className={numeric}>D</th>}
-            <th className={numeric}>L</th>
-            <th className={numeric}>{winRate ? "Win %" : "Pts"}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows
-            .slice()
-            .sort(
-              (a, b) =>
-                (winRate ? 0 : b.points - a.points) ||
-                b.won - a.won ||
-                a.played - b.played ||
-                (entrants.get(a.entrant_id)?.name ?? a.entrant_id)
-                  .toLowerCase()
-                  .localeCompare(
-                    (entrants.get(b.entrant_id)?.name ?? b.entrant_id).toLowerCase(),
-                  ) ||
-                a.entrant_id.localeCompare(b.entrant_id),
-            )
-            .map((row) => {
-              const entrant = entrants.get(row.entrant_id);
-              const name = entrant?.name ?? row.entrant_id;
-              return (
-                <tr
-                  key={row.entrant_id}
+    <table className="block rounded-2xl border bg-card px-1 py-2">
+      <caption className="sr-only">{title}</caption>
+      <thead className="block">
+        <tr className="flex gap-2 px-2.5 pb-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
+          <th className="min-w-0 flex-1 text-left">{title}</th>
+          {columns.map((c, col) => (
+            <th key={c.title} className={cn(width(col), "text-right")}>
+              {c.title}
+            </th>
+          ))}
+        </tr>
+      </thead>
+      <tbody className="flex flex-col gap-0.5">
+        {sorted.map((row) => {
+          const entrant = entrants.get(row.entrant_id);
+          const name = nameOf(row.entrant_id);
+          const isViewer = row.entrant_id === viewerId;
+          return (
+            <tr
+              key={row.entrant_id}
+              className={cn(
+                "flex items-center gap-2 rounded-[10px] px-2.5 py-2",
+                isViewer && "bg-primary/10",
+                highlight?.includes(row.entrant_id) && "bg-warning/15",
+              )}
+            >
+              <td className="flex min-w-0 flex-1 items-center gap-2">
+                <span className="w-3.5 shrink-0 text-[13px] font-bold text-muted-foreground">
+                  {place(row)}
+                </span>
+                <Avatar name={name} imageUrl={entrant?.imageUrl} size="sm" />
+                <span className="truncate text-[15px] font-bold">
+                  {isViewer ? "You" : name}
+                </span>
+              </td>
+              {columns.map((c, col) => (
+                <td
+                  key={c.title}
                   className={cn(
-                    "border-t",
-                    highlight?.includes(row.entrant_id) && "bg-warning/15",
+                    width(col),
+                    "text-right",
+                    col === columns.length - 1
+                      ? "text-[15px] font-extrabold"
+                      : "text-[13px] text-muted-foreground",
                   )}
                 >
-                  <td className="px-1 py-2">
-                    <span className="flex items-center gap-2">
-                      <Avatar
-                        name={name}
-                        imageUrl={entrant?.imageUrl}
-                        size="md"
-                      />
-                      <span className="truncate font-bold">{name}</span>
-                    </span>
-                  </td>
-                  <td className={numeric}>{row.played}</td>
-                  <td className={numeric}>{row.won}</td>
-                  {showDrawn && <td className={numeric}>{row.drawn}</td>}
-                  <td className={numeric}>{row.lost}</td>
-                  <td className={cn(numeric, "font-extrabold")}>
-                    {winRate
-                      ? row.played > 0
-                        ? `${Math.round((100 * row.won) / row.played)}%`
-                        : "–"
-                      : row.points}
-                  </td>
-                </tr>
-              );
-            })}
-        </tbody>
-      </table>
-    </div>
+                  {c.value(row)}
+                </td>
+              ))}
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 

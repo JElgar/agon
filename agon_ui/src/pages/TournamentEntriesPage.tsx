@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { RESULTS_KEEP_MS } from '@/lib/resultsCache'
+import { FINISHED_GC_MS } from '@/lib/tournaments'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -68,7 +68,7 @@ export function useEntrantDisplays(
       enabled: audience != null,
       // Names and pictures rarely change.
       staleTime: 10 * 60 * 1000,
-      gcTime: RESULTS_KEEP_MS,
+      gcTime: FINISHED_GC_MS,
       queryFn: async (): Promise<EntrantDisplay> => {
         if (audience === 'teams') {
           const { data, error } = await fetchClient.GET('/teams/{team_id}', {

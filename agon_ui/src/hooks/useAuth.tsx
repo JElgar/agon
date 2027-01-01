@@ -5,7 +5,6 @@ import { createContext, useContext, useEffect, useState } from 'react'
 import { auth, type AuthSession, type AuthUser } from '@/lib/auth'
 import { TransientApiError } from '@/lib/api-client'
 import { resetPosthogUser } from '@/lib/posthog'
-import { clearResults, restoreResults, saveResults } from '@/lib/resultsCache'
 
 interface AuthContextType {
   user: AuthUser,
@@ -64,7 +63,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // TODO Do we want ! here?
   return (
     <AuthContext.Provider value={{ user: user!, session: session!, loading, recovering, finishRecovery: () => setRecovering(false), signOut }}>
-      <AccountQueries key={user?.id ?? "guest"} account={user?.id ?? "guest"}>{children}</AccountQueries>
+      <AccountQueries key={user?.id ?? "guest"}>{children}</AccountQueries>
     </AuthContext.Provider>
   )
 }
@@ -79,16 +78,16 @@ export function useAuth() {
 
 function clearLocalState(account: string) {
   resetPosthogUser()
-  clearResults(account)
   setHasProfileCache(account, false)
   if ('caches' in window) void caches.delete('api-cache').catch(() => {})
 }
 
 // An old mutation may finish after sign-out. It only holds the previous
 // client, so it cannot repopulate the next account's cache.
-function AccountQueries({ account, children }: { account: string; children: React.ReactNode }) {
-  const [client] = useState(() => {
-      const client = new QueryClient({
+function AccountQueries({ children }: { children: React.ReactNode }) {
+  const [client] = useState(
+    () =>
+      new QueryClient({
         defaultOptions: {
           queries: {
             // Retry with backoff when there was no usable answer (no network,
@@ -101,12 +100,8 @@ function AccountQueries({ account, children }: { account: string; children: Reac
             retryDelay: (failures) => 1000 * 2 ** failures,
           },
         },
-      })
-      restoreResults(client, account)
-      return client
-  })
-  // Stops saving before the clear below, which would otherwise be saved too.
-  useEffect(() => saveResults(client, account), [client, account])
+      }),
+  )
   useEffect(() => () => client.clear(), [client])
   return <QueryClientProvider client={client}>{children}</QueryClientProvider>
 }

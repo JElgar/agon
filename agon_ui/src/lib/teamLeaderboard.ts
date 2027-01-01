@@ -83,16 +83,8 @@ export function rankByContributions(rows: TeamLeaderboardRow[], sport: MatchType
     .sort((a, b) => total(b) - total(a) || cols[0].value(b) - cols[0].value(a) || b.played - a.played)
 }
 
-/** The fewest appearances for a win rate to count. */
+/** The fewest appearances for a win rate to rank. */
 export const WIN_RATE_MIN_APPS = 5
-
-/** Rows ranked by win rate, among players with 5+ appearances. */
-export function rankByWinRate(rows: TeamLeaderboardRow[]) {
-  const pct = (r: TeamLeaderboardRow) => (r.played === 0 ? 0 : r.won / r.played)
-  return rows
-    .filter((r) => r.played >= WIN_RATE_MIN_APPS)
-    .sort((a, b) => pct(b) - pct(a) || b.played - a.played)
-}
 
 /** A row's win rate as a whole percentage. */
 export function rowWinPct(row: TeamLeaderboardRow): number {

@@ -1383,8 +1383,7 @@ function StandingsTable({
   entrants: Map<string, EntrantDisplay>;
   /** The viewer's own row, which reads "You". */
   viewerId?: string;
-  /** Ranks by wins and ends on the share of games won, in place of losses and
-   *  points, with draws shown only once there is one. */
+  /** Ranks by wins and ends on the share of games won, in place of points. */
   winRate?: boolean;
   highlight?: string[];
 }) {
@@ -1398,23 +1397,18 @@ function StandingsTable({
     );
   }
   type Row = TournamentStandingsRow;
-  const showDrawn = !winRate || rows.some((r) => r.drawn > 0);
   const columns: { title: string; value: (row: Row) => string | number }[] = [
     { title: "P", value: (r) => r.played },
     { title: "W", value: (r) => r.won },
-    ...(showDrawn ? [{ title: "D", value: (r: Row) => r.drawn }] : []),
-    ...(winRate
-      ? [
-          {
-            title: "%",
-            value: (r: Row) =>
-              r.played ? Math.round((100 * r.won) / r.played) : 0,
-          },
-        ]
-      : [
-          { title: "L", value: (r: Row) => r.lost },
-          { title: "PTS", value: (r: Row) => r.points },
-        ]),
+    { title: "D", value: (r) => r.drawn },
+    { title: "L", value: (r) => r.lost },
+    winRate
+      ? {
+          title: "%",
+          value: (r) =>
+            r.played ? Math.round((100 * r.won) / r.played) : 0,
+        }
+      : { title: "PTS", value: (r) => r.points },
   ];
   const points = (r: Row) => (winRate ? 0 : r.points);
   // Rows level on points and wins share a place.
@@ -1438,16 +1432,16 @@ function StandingsTable({
           .localeCompare(nameOf(b.entrant_id).toLowerCase()) ||
         a.entrant_id.localeCompare(b.entrant_id),
     );
-  // A league has more columns, so they're narrower to leave room for names.
-  const width = columns.length > 3 ? "w-6" : "w-8";
+  // The last column holds the widest figures.
+  const width = (col: number) => (col === columns.length - 1 ? "w-8" : "w-6");
   return (
     <table className="block rounded-2xl border bg-card px-1 py-2">
       <caption className="sr-only">{title}</caption>
       <thead className="block">
         <tr className="flex gap-2 px-2.5 pb-1 text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
           <th className="min-w-0 flex-1 text-left">{title}</th>
-          {columns.map((c) => (
-            <th key={c.title} className={cn(width, "text-right")}>
+          {columns.map((c, col) => (
+            <th key={c.title} className={cn(width(col), "text-right")}>
               {c.title}
             </th>
           ))}
@@ -1480,7 +1474,7 @@ function StandingsTable({
                 <td
                   key={c.title}
                   className={cn(
-                    width,
+                    width(col),
                     "text-right",
                     col === columns.length - 1
                       ? "text-[15px] font-extrabold"

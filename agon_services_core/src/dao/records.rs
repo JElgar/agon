@@ -2114,8 +2114,8 @@ pub struct StatContributionRecord {
     /// `Dao::reconcile_match_contribution` fully recomputes from the match's
     /// confirmed score, there's no "current state" to recompute a live
     /// wearable stream from, only an accumulating total. The reconciler
-    /// carries this field forward unchanged (see its doc comment) rather
-    /// than ever setting it, and — specifically because it accumulates
+    /// never writes this field, so it can't undo a batch that lands while
+    /// it runs, and — specifically because it accumulates
     /// through an unconfirmed, in-progress match, when `played` is still 0
     /// — the reconciler also keeps the item alive instead of deleting it
     /// while this is `Some`. `None` until this player's watch has posted at
@@ -2124,7 +2124,7 @@ pub struct StatContributionRecord {
     pub heart_rate: Option<HeartRateContributionRecord>,
     /// Total distance in metres this player travelled during the match, summed
     /// from `distance`-metric batches (each sample is the metres covered since
-    /// the previous one). Accumulated like `heart_rate`: carried forward by the
+    /// the previous one). Accumulated like `heart_rate` and never written by the
     /// reconciler, `None` until the player's watch has posted a batch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub distance_m: Option<f64>,

@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 
-use aws_sdk_dynamodb::types::{AttributeValue, Delete, Put, TransactWriteItem, Update};
+use aws_sdk_dynamodb::types::{AttributeValue, Delete, TransactWriteItem, Update};
 
 use super::client::Dao;
 use super::error::{DaoError, DaoResult};
-use super::item::{ATTR_PK, ATTR_SK, from_item, item_sk, s, to_item};
+use super::item::{ATTR_PK, ATTR_SK, ATTR_TYPE, from_item, item_sk, s};
 use super::keys::{Pk, Sk};
 use super::records::StatContributionRecord;
 
@@ -115,13 +115,11 @@ impl Dao {
             out.item.map(from_item).transpose()?
         };
 
-        // `heart_rate` is never computed here — it's accumulated live by
-        // `Dao::append_metric_batch`, independently of the match's confirmed
-        // score — so it's carried forward from whatever's already stored
-        // rather than left to default back to `None` on every reconcile.
-        let stored_heart_rate = stored.as_ref().and_then(|c| c.heart_rate);
-        let stored_distance_m = stored.as_ref().and_then(|c| c.distance_m);
-        let stored_gps = stored.as_ref().and_then(|c| c.gps);
+        // Wearable metrics are accumulated live by `Dao::append_metric_batch`,
+        // independently of the match's score, and are never written here.
+        let has_metrics = stored
+            .as_ref()
+            .is_some_and(|c| c.heart_rate.is_some() || c.distance_m.is_some() || c.gps.is_some());
 
         let desired_record = StatContributionRecord {
             match_type: sport.to_string(),
@@ -129,9 +127,9 @@ impl Dao {
             won: matches!(desired.outcome, Some(MatchOutcome::Won)) as u64,
             drawn: matches!(desired.outcome, Some(MatchOutcome::Drawn)) as u64,
             lost: matches!(desired.outcome, Some(MatchOutcome::Lost)) as u64,
-            heart_rate: stored_heart_rate,
-            distance_m: stored_distance_m,
-            gps: stored_gps,
+            heart_rate: None,
+            distance_m: None,
+            gps: None,
         };
 
         // A missing contribution is effectively zero in the desired sport, so a
@@ -167,11 +165,7 @@ impl Dao {
         //    for everyone) that gets reconciled by an unrelated like/comment
         //    event while a watch is mid-match. Deleting here would silently
         //    wipe out heart-rate data that's still accumulating.
-        if desired_record.played == 0
-            && stored_heart_rate.is_none()
-            && stored_distance_m.is_none()
-            && stored_gps.is_none()
-        {
+        if desired_record.played == 0 && !has_metrics {
             let mut b = Delete::builder()
                 .table_name(self.table())
                 .key(ATTR_PK, s(&contrib_pk))
@@ -180,7 +174,14 @@ impl Dao {
                 None => b
                     .condition_expression("attribute_not_exists(#pk)")
                     .expression_attribute_names("#pk", ATTR_PK),
-                Some(c) => guard(b, c),
+                // A metric batch may have landed since the read.
+                Some(c) => b
+                    .condition_expression(format!(
+                        "({}) AND attribute_not_exists(heart_rate) \
+                         AND attribute_not_exists(distance_m) AND attribute_not_exists(gps)",
+                        unchanged_condition()
+                    ))
+                    .set_expression_attribute_values(Some(unchanged_values(c))),
             };
             tx.push(
                 TransactWriteItem::builder()
@@ -188,22 +189,39 @@ impl Dao {
                     .build(),
             );
         } else {
-            let item = to_item(
-                &Pk::Match(match_id.into()),
-                &Sk::StatContribution(user_id.into()),
-                TYPE_STAT_CONTRIBUTION,
-                &desired_record,
-            )?;
-            let mut b = Put::builder().table_name(self.table()).set_item(Some(item));
+            // Only the box-score attributes are written: the metric ones
+            // belong to `append_metric_batch`, which can land at any moment,
+            // so writing back the values read above would undo a batch.
+            let mut b = Update::builder()
+                .table_name(self.table())
+                .key(ATTR_PK, s(&contrib_pk))
+                .key(ATTR_SK, s(&contrib_sk))
+                .update_expression(
+                    "SET #type = :type, match_type = :mt, played = :p, won = :w, \
+                     drawn = :d, lost = :l",
+                )
+                .expression_attribute_names("#type", ATTR_TYPE)
+                .expression_attribute_values(":type", s(TYPE_STAT_CONTRIBUTION))
+                .expression_attribute_values(":mt", s(sport))
+                .expression_attribute_values(":p", n(desired_record.played))
+                .expression_attribute_values(":w", n(desired_record.won))
+                .expression_attribute_values(":d", n(desired_record.drawn))
+                .expression_attribute_values(":l", n(desired_record.lost));
             b = match &stored {
                 None => b
                     .condition_expression("attribute_not_exists(#pk)")
                     .expression_attribute_names("#pk", ATTR_PK),
-                Some(c) => guard(b, c),
+                Some(c) => {
+                    let mut b = b.condition_expression(unchanged_condition());
+                    for (k, v) in unchanged_values(c) {
+                        b = b.expression_attribute_values(k, v);
+                    }
+                    b
+                }
             };
             tx.push(
                 TransactWriteItem::builder()
-                    .put(b.build().map_err(|e| DaoError::Dynamo(e.to_string()))?)
+                    .update(b.build().map_err(|e| DaoError::Dynamo(e.to_string()))?)
                     .build(),
             );
         }
@@ -362,42 +380,26 @@ fn counter_deltas(old: &HashMap<String, u64>, new: &HashMap<String, u64>) -> Has
         .collect()
 }
 
-/// Constrain a contribution `Put`/`Delete` to the value we read (optimistic
-/// lock). An item created by a wearable metric batch has none of these
-/// attributes until the first reconcile writes them.
-fn guard<B: GuardBuilder>(b: B, c: &StatContributionRecord) -> B {
-    b.condition_expression(
-        "attribute_not_exists(played) OR \
-         (played = :op AND won = :ow AND drawn = :od AND lost = :ol AND match_type = :omt)",
-    )
-    .expression_attribute_values(":op", AttributeValue::N(c.played.to_string()))
-    .expression_attribute_values(":ow", AttributeValue::N(c.won.to_string()))
-    .expression_attribute_values(":od", AttributeValue::N(c.drawn.to_string()))
-    .expression_attribute_values(":ol", AttributeValue::N(c.lost.to_string()))
-    .expression_attribute_values(":omt", s(&c.match_type))
+/// Condition for a contribution write that holds only while the box-score
+/// attributes still match what was read (optimistic lock). An item created by
+/// a wearable metric batch has none of these attributes until the first
+/// reconcile writes them.
+fn unchanged_condition() -> &'static str {
+    "attribute_not_exists(played) OR \
+     (played = :op AND won = :ow AND drawn = :od AND lost = :ol AND match_type = :omt)"
 }
 
-/// The subset of `Put`/`Delete` builder methods `guard` needs — lets one
-/// function guard either builder instead of duplicating it per-variant.
-trait GuardBuilder {
-    fn condition_expression(self, expr: impl Into<String>) -> Self;
-    fn expression_attribute_values(self, key: impl Into<String>, value: AttributeValue) -> Self;
+/// The values [`unchanged_condition`] compares against.
+fn unchanged_values(c: &StatContributionRecord) -> HashMap<String, AttributeValue> {
+    HashMap::from([
+        (":op".to_string(), n(c.played)),
+        (":ow".to_string(), n(c.won)),
+        (":od".to_string(), n(c.drawn)),
+        (":ol".to_string(), n(c.lost)),
+        (":omt".to_string(), s(&c.match_type)),
+    ])
 }
 
-impl GuardBuilder for aws_sdk_dynamodb::types::builders::PutBuilder {
-    fn condition_expression(self, expr: impl Into<String>) -> Self {
-        self.condition_expression(expr)
-    }
-    fn expression_attribute_values(self, key: impl Into<String>, value: AttributeValue) -> Self {
-        self.expression_attribute_values(key, value)
-    }
-}
-
-impl GuardBuilder for aws_sdk_dynamodb::types::builders::DeleteBuilder {
-    fn condition_expression(self, expr: impl Into<String>) -> Self {
-        self.condition_expression(expr)
-    }
-    fn expression_attribute_values(self, key: impl Into<String>, value: AttributeValue) -> Self {
-        self.expression_attribute_values(key, value)
-    }
+fn n(value: u64) -> AttributeValue {
+    AttributeValue::N(value.to_string())
 }

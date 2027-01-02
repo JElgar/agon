@@ -18,6 +18,7 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use temporalio_common::protos::temporal::api::common::v1::RetryPolicy;
 use temporalio_macros::{workflow, workflow_methods};
 use temporalio_sdk::{ActivityOptions, ContinueAsNewOptions, WorkflowContext, WorkflowResult};
 
@@ -36,8 +37,29 @@ const REMINDER_LEAD: Duration = Duration::from_secs(24 * 3600);
 const FEED_CHUNK: usize = 500;
 
 /// Default activity timeout. Fan-out chunks and single DAO ops are all quick.
+const ACTIVITY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// With [`MAX_RETRY_INTERVAL`], about 23 hours of retrying: long enough to ride
+/// out an outage, without an activity that can never succeed running forever.
+const MAX_ATTEMPTS: i32 = 150;
+const MAX_RETRY_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// Options for a one-shot workflow's activities. Once the attempts run out, the
+/// activity and its workflow fail.
 fn activity_opts() -> ActivityOptions {
-    ActivityOptions::start_to_close_timeout(Duration::from_secs(30))
+    let mut opts = ActivityOptions::start_to_close_timeout(ACTIVITY_TIMEOUT);
+    opts.retry_policy = Some(RetryPolicy {
+        maximum_attempts: MAX_ATTEMPTS,
+        maximum_interval: MAX_RETRY_INTERVAL.try_into().ok(),
+        ..Default::default()
+    });
+    opts
+}
+
+/// Options for `MaterializeSeries`'s activities, which retry without limit: a
+/// failed workflow would stop the series from ever generating another match.
+fn series_activity_opts() -> ActivityOptions {
+    ActivityOptions::start_to_close_timeout(ACTIVITY_TIMEOUT)
 }
 
 /// An RFC3339 timestamp from the workflow's deterministic clock. Falls back to
@@ -484,7 +506,7 @@ impl MaterializeSeries {
             .start_activity(
                 AgonActivities::get_series,
                 series_id.clone(),
-                activity_opts(),
+                series_activity_opts(),
             )
             .await?
         else {
@@ -564,7 +586,7 @@ impl MaterializeSeries {
                     series_id: series_id.clone(),
                     index,
                 },
-                activity_opts(),
+                series_activity_opts(),
             )
             .await?;
         }
@@ -607,7 +629,7 @@ impl MaterializeSeries {
                         .map(|(uid, _)| uid.clone())
                         .collect(),
                 },
-                activity_opts(),
+                series_activity_opts(),
             )
             .await?;
         }
@@ -623,7 +645,7 @@ impl MaterializeSeries {
             ctx.start_activity(
                 AgonActivities::activate_series,
                 series_id.clone(),
-                activity_opts(),
+                series_activity_opts(),
             )
             .await?;
         }

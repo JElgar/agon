@@ -617,11 +617,13 @@ impl AgonActivities {
 /// activity retries per its retry policy). `DaoError` is a `std::error::Error`
 /// (thiserror), which `ActivityError` accepts via its blanket `From`.
 fn activity_err(err: agon_services_core::dao::error::DaoError) -> ActivityError {
+    tracing::error!(error = %err, "activity failed");
     ActivityError::from(err)
 }
 
 /// Same, for a worker-handler error (used by activities that reuse an inline
 /// handler's logic, e.g. stats reconciliation).
 fn worker_err(err: crate::error::WorkerError) -> ActivityError {
+    tracing::error!(error = %err, "activity failed");
     ActivityError::from(err)
 }

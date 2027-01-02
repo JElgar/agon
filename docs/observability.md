@@ -111,7 +111,9 @@ throughout, just minutes behind `NumberOfMessagesSent`).
 
 Fixed by running several `Consumer::run` loops concurrently against the same
 queue in-process (`AGON_WORKER_CONCURRENCY`, default 4 — see `main.rs`),
-multiplying the in-flight ceiling without needing more replicas. Also bumped
+multiplying the in-flight ceiling without needing more replicas. The handlers now run off the `agon-actions` queue, so that is the queue
+`AGON_WORKER_CONCURRENCY` parallelises; the events queue, which only fans out,
+has a single loop. Also bumped
 both consumer loops' received-batch log from `debug` to `info` (invisible at
 staging's deployed INFO level otherwise), which is what made it possible to
 first rule out "nothing is arriving" before the CloudWatch metrics found the

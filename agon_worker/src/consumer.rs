@@ -18,10 +18,9 @@
 //! Messages within a single receive batch are processed concurrently and each
 //! is independently ACKed, so one poison message never blocks its neighbours.
 //!
-//! `main` runs several `Consumer::run` loops concurrently against the same
-//! queue (`AGON_WORKER_CONCURRENCY`, default 4) — one loop can have at most
-//! `batch_size` (<=10) messages in flight, which isn't enough throughput to
-//! drain a CI-sized burst within the budget an `eventually()` test polls for.
+//! `main` runs one `Consumer::run` loop: fanning an event out is only a batch
+//! send and any workflow start. The parallelism that drains bursts is on the
+//! actions queue (`AGON_WORKER_CONCURRENCY`), where the handlers run.
 
 use std::sync::Arc;
 

@@ -365,37 +365,16 @@ fn counter_deltas(old: &HashMap<String, u64>, new: &HashMap<String, u64>) -> Has
 /// Constrain a contribution `Put`/`Delete` to the value we read (optimistic
 /// lock). An item created by a wearable metric batch has none of these
 /// attributes until the first reconcile writes them.
-///
-/// An item can also lack just some of them. Those read back as zero (or an
-/// empty sport), but a plain `=` never matches a missing attribute, so each
-/// one read as zero or empty also accepts the attribute being absent.
-fn guard<B: GuardBuilder>(mut b: B, c: &StatContributionRecord) -> B {
-    let number = |n: u64| AttributeValue::N(n.to_string());
-    let fields = [
-        ("played", ":op", number(c.played), c.played == 0),
-        ("won", ":ow", number(c.won), c.won == 0),
-        ("drawn", ":od", number(c.drawn), c.drawn == 0),
-        ("lost", ":ol", number(c.lost), c.lost == 0),
-        (
-            "match_type",
-            ":omt",
-            s(&c.match_type),
-            c.match_type.is_empty(),
-        ),
-    ];
-    let mut clauses = Vec::with_capacity(fields.len());
-    for (name, placeholder, value, may_be_absent) in fields {
-        clauses.push(if may_be_absent {
-            format!("(attribute_not_exists({name}) OR {name} = {placeholder})")
-        } else {
-            format!("{name} = {placeholder}")
-        });
-        b = b.expression_attribute_values(placeholder, value);
-    }
-    b.condition_expression(format!(
-        "attribute_not_exists(played) OR ({})",
-        clauses.join(" AND ")
-    ))
+fn guard<B: GuardBuilder>(b: B, c: &StatContributionRecord) -> B {
+    b.condition_expression(
+        "attribute_not_exists(played) OR \
+         (played = :op AND won = :ow AND drawn = :od AND lost = :ol AND match_type = :omt)",
+    )
+    .expression_attribute_values(":op", AttributeValue::N(c.played.to_string()))
+    .expression_attribute_values(":ow", AttributeValue::N(c.won.to_string()))
+    .expression_attribute_values(":od", AttributeValue::N(c.drawn.to_string()))
+    .expression_attribute_values(":ol", AttributeValue::N(c.lost.to_string()))
+    .expression_attribute_values(":omt", s(&c.match_type))
 }
 
 /// The subset of `Put`/`Delete` builder methods `guard` needs — lets one

@@ -14,7 +14,6 @@ type Match = components['schemas']['Match']
 type Tournament = components['schemas']['Tournament']
 type JoinLink = components['schemas']['JoinLink']
 type JoinLinkScope = components['schemas']['JoinLinkScope']
-type TournamentJoinLink = components['schemas']['TournamentJoinLink']
 
 type Mode = 'off' | 'any' | 'specific'
 
@@ -248,7 +247,9 @@ function SheetShell({
   )
 }
 
-function scopeSummary(scope: JoinLinkScope, match: Match): string {
+function scopeSummary(scope: JoinLinkScope | undefined, match: Match): string {
+  // A match link with no scope lets people join any side, or no side.
+  if (!scope) return 'Any team, or no team'
   const ids = scope.side_ids
   // The server sends `null`, not an absent key, for "any side".
   if (ids == null) return scope.allow_unassigned ? 'Any team, or no team' : 'Any team'
@@ -488,7 +489,7 @@ export function ShareTournamentSheet({
     enabled: open && mode === 'any',
     staleTime: Infinity,
     retry: false,
-    queryFn: async (): Promise<TournamentJoinLink> => {
+    queryFn: async (): Promise<JoinLink> => {
       const { data, error } = await fetchClient.POST('/tournaments/{tournament_id}/join-links', {
         params: { path: { tournament_id: tournament.id } },
       })
@@ -501,7 +502,7 @@ export function ShareTournamentSheet({
   const links = useQuery({
     queryKey: linkKey,
     enabled: open,
-    queryFn: async (): Promise<TournamentJoinLink[]> => {
+    queryFn: async (): Promise<JoinLink[]> => {
       const { data, error } = await fetchClient.GET('/tournaments/{tournament_id}/join-links', {
         params: { path: { tournament_id: tournament.id } },
       })

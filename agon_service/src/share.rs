@@ -263,7 +263,7 @@ async fn join_card(
     // `JoinMatchPage`'s own `forcedSideId`) — worth calling out by name;
     // anything else (any side, or a pick among several) isn't specific
     // enough to mention.
-    let forced_side_name = match link.scope.side_ids.as_deref() {
+    let forced_side_name = match link.match_scope().side_ids.as_deref() {
         Some([only]) => m
             .sides
             .iter()

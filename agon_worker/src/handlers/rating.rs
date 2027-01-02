@@ -84,11 +84,17 @@ use crate::event::ChangeEvent;
 
 /// Handle a rating-relevant change event: any non-remove write to a match's
 /// `#META`. Everything else is ignored.
+/// Whether `ev` could concern this handler: a write to a match's `#META`.
+/// Checked before fanning out so other events never enqueue a message for it.
+pub fn applies(ev: &ChangeEvent) -> bool {
+    !ev.kind.is_remove() && matches!((&ev.pk, &ev.sk), (Pk::Match(_), Sk::Meta))
+}
+
 pub async fn handle(dao: &Dao, ev: &ChangeEvent, now: &str) -> WorkerResult<()> {
-    if ev.kind.is_remove() {
+    if !applies(ev) {
         return Ok(());
     }
-    let (Pk::Match(match_id), Sk::Meta) = (&ev.pk, &ev.sk) else {
+    let Pk::Match(match_id) = &ev.pk else {
         return Ok(());
     };
     let done = reconcile_match_rating(dao, match_id, now).await?;
@@ -201,8 +207,9 @@ async fn reconcile_match_rating<S: RatingStore>(
     // What remains is corruption, such as a `winner_side_id` naming a side the
     // match doesn't have, and the engine is emphatic that it must fail loudly
     // rather than rate wrongly (silently, it would score it as a draw). An
-    // `Invariant` parks the message in the DLQ, which is why this handler runs
-    // last in `handlers::route`.
+    // `Invariant` parks this handler's own fanned-out message in the DLQ (see
+    // `action_consumer`) — its own queue message now, not one step that would
+    // hold up its neighbours in a shared one.
     let updates = rate_match(
         &rateable.participants,
         rateable.winner_side_id.as_deref(),

@@ -13,10 +13,10 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::sport::Sport;
+use crate::sport::{Overlap, QUICK_PLAY, Sport};
 
 /// What a racket sport decides for itself.
 pub trait RacketSport {
@@ -622,6 +622,18 @@ impl<S: RacketSport> Sport for S {
                 let format = format.cloned().unwrap_or_else(S::default_format);
                 apply_point::<S>(score, point, &format);
             }
+        }
+    }
+
+    fn overlap(a: &RacketLiveEvent, b: &RacketLiveEvent, apart: TimeDelta) -> Option<Overlap> {
+        use RacketLiveEvent::{Fault, Point};
+        if apart > QUICK_PLAY {
+            return None;
+        }
+        match (a, b) {
+            (Point(a), Point(b)) if a.side_id != b.side_id => Some(Overlap::Differs),
+            (Point(_), Point(_)) | (Fault(_), Fault(_)) => Some(Overlap::Same),
+            _ => None,
         }
     }
 

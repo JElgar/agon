@@ -5,10 +5,10 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::sport::{Sport, two_side_winner};
+use crate::sport::{Overlap, QUICK_PLAY, Sport, two_side_winner};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(poem_openapi::Object))]
@@ -353,6 +353,29 @@ impl Sport for Netball {
                 score.period = Some(p.period);
             }
         }
+    }
+
+    fn overlap(a: &NetballLiveEvent, b: &NetballLiveEvent, apart: TimeDelta) -> Option<Overlap> {
+        let same = match (a, b) {
+            (NetballLiveEvent::Goal(a), NetballLiveEvent::Goal(b)) => {
+                if apart <= QUICK_PLAY && a.side_id != b.side_id {
+                    return Some(Overlap::Differs);
+                }
+                apart <= QUICK_PLAY
+            }
+            (NetballLiveEvent::Foul(a), NetballLiveEvent::Foul(b)) => {
+                apart <= QUICK_PLAY && a.side_id == b.side_id && a.foul_kind == b.foul_kind
+            }
+            // Each happens once in a match.
+            (NetballLiveEvent::Period(a), NetballLiveEvent::Period(b)) => {
+                if a.period == b.period && a.score != b.score {
+                    return Some(Overlap::Differs);
+                }
+                a.period == b.period
+            }
+            _ => false,
+        };
+        same.then_some(Overlap::Same)
     }
 
     fn winner(score: &NetballScore, side_ids: &[String]) -> Option<String> {

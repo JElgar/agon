@@ -445,7 +445,7 @@ impl ServerHandler for AgonMcp {
                     return Ok(tool_error(e.to_string()));
                 }
                 Ok(match get_match_score(&self.dao, args.match_id).await {
-                    Ok(GetMatchScoreResponse::Score(Json(s))) => {
+                    Ok(GetMatchScoreResponse::Score(Json(s), _)) => {
                         tool_ok(s.to_json().unwrap_or(Value::Null))
                     }
                     Ok(GetMatchScoreResponse::NotFound(Json(e))) => tool_error(e.message),

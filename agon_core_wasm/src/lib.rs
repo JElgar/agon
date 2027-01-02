@@ -7,6 +7,7 @@
 //! hand-copies a Rust struct, and a mismatch is a type error at build time.
 
 use agon_core::fold::{FoldInput, FoldOutput};
+use agon_core::reconcile::Overlapping;
 use agon_core::team_builder::{PlanInput, PlanOutput};
 use wasm_bindgen::prelude::*;
 
@@ -28,6 +29,12 @@ pub fn fold_events(input: FoldInput, side_ids: Vec<String>) -> FoldOutput {
 #[wasm_bindgen(js_name = foldEach)]
 pub fn fold_each(input: FoldInput, side_ids: Vec<String>) -> Vec<FoldOutput> {
     agon_core::fold::fold_each(input, &side_ids)
+}
+
+/// What two scorers both recorded before either saw the other's.
+#[wasm_bindgen(js_name = reconcileEvents)]
+pub fn reconcile_events(ours: FoldInput, theirs: FoldInput) -> Vec<Overlapping> {
+    agon_core::reconcile::reconcile(&ours, &theirs)
 }
 
 /// Every scope an app can be approved for, with the wording a consent screen

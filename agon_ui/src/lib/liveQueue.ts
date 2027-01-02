@@ -10,10 +10,14 @@
  * An upload that gets no answer may still have been recorded. Its events stay
  * marked `sent`, and are looked up in the server's log by who recorded them and
  * when, before anything else is sent, so none is lost or recorded twice.
+ *
+ * Two scorers can record the same goal before either sees the other's. The
+ * first to reach the server counts. The second phone finds it in the log when
+ * its own upload is refused, and drops its copy (see `agon_core::reconcile`).
  */
 import type { QueryClient } from '@tanstack/react-query'
 import { currentUserQuery } from '@/hooks/useCurrentUser'
-import { applyLiveEvents } from '@/lib/agonCore'
+import { applyLiveEvents, loadAgonCore, reconcileEvents } from '@/lib/agonCore'
 import { fetchClient } from '@/lib/api-client'
 import { auth } from '@/lib/auth'
 import {
@@ -23,13 +27,19 @@ import {
   fetchLiveSeq,
   undoTargetSeqQueryKey,
 } from '@/lib/liveEvents'
-import { matchScoreQueryKey } from '@/lib/matchScore'
+import { fetchMatchScore, matchScoreQueryKey, type ShownScore } from '@/lib/matchScore'
 import type { components } from '@/types/api'
 
 type Match = components['schemas']['Match']
 type Score = components['schemas']['Score']
 type CurrentUser = components['schemas']['User'] | null
+type LiveEvent = components['schemas']['LiveEvent']
 export type LiveEventInput = components['schemas']['LiveEventInput']
+
+/** The event's type within its sport. The generated union hides the field. */
+export function eventKind(event: LiveEventInput): string {
+  return (event as unknown as { kind: string }).kind
+}
 
 interface QueuedEvent {
   /** To the millisecond, as the server keeps it. No two events in the queue
@@ -42,11 +52,24 @@ interface QueuedEvent {
   undone: boolean
 }
 
+/** An event another scorer recorded at the same time as this device. */
+export interface OverlapNotice {
+  /** This device's event. */
+  occurredAt: string
+  event: LiveEventInput
+  /** The other scorer's user id. */
+  recordedBy: string
+  /** Whether they recorded the same thing, so this device's event was dropped.
+   *  Otherwise both count. */
+  same: boolean
+}
+
 export interface LiveRecord {
   match: Match
   /** The last score the server gave, without `events`. */
   base: Score | null
-  /** The log position to append at. Null when it has to be asked for. */
+  /** The log position `base` goes up to, and the next append goes after. Null
+   *  when it has to be asked for. */
   baseSeq: number | null
   /** `base` with `events` applied: the score to show. */
   view: Score | null
@@ -54,6 +77,8 @@ export interface LiveRecord {
   /** Why the server refused the events. Uploading stops until the scorer
    *  retries or discards them. */
   error: string | null
+  /** Overlaps the scorer hasn't dismissed. Missing for none. */
+  overlaps?: OverlapNotice[]
   savedAt: number
 }
 
@@ -167,18 +192,20 @@ function savedMatchIds(account: string): string[] {
 
 /** Keeps what the scoring screen needs to open without a connection. Does
  *  nothing while events are queued, whose record already has it. */
-export function rememberMatch(ctx: LiveContext, match: Match, score: Score | null | undefined) {
+export function rememberMatch(ctx: LiveContext, match: Match) {
   const record = readLiveRecord(ctx.account, match.id)
   if (record?.events.length) return
-  const base = score === undefined ? (record?.base ?? null) : score
+  const shown = ctx.queryClient.getQueryData<ShownScore>(matchScoreQueryKey(match.id))
+  const base = shown ? shown.score : (record?.base ?? null)
   try {
     writeLiveRecord(ctx.account, {
       match,
       base,
-      baseSeq: record?.baseSeq ?? null,
+      baseSeq: shown ? shown.seq : (record?.baseSeq ?? null),
       view: base,
       events: [],
       error: null,
+      overlaps: record?.overlaps,
       savedAt: 0,
     })
   } catch {
@@ -199,12 +226,14 @@ export async function recordLiveEvent(ctx: LiveContext, match: Match, event: Liv
   await ctx.queryClient.cancelQueries({ queryKey: scoreKey })
   const record = readLiveRecord(ctx.account, match.id)
   const events = record?.events ?? []
-  const shown = ctx.queryClient.getQueryData<Score | null>(scoreKey)
+  const shown = ctx.queryClient.getQueryData<ShownScore>(scoreKey)
+  // What the scorer could see when they recorded this.
+  const from = events.length || !shown ? { score: record?.base ?? null, seq: record?.baseSeq ?? null } : shown
   try {
     writeLiveRecord(ctx.account, {
       match,
-      base: events.length || shown === undefined ? (record?.base ?? null) : shown,
-      baseSeq: record?.baseSeq ?? null,
+      base: from.score,
+      baseSeq: from.seq,
       view: record?.view ?? null,
       events: [
         ...events,
@@ -216,6 +245,7 @@ export async function recordLiveEvent(ctx: LiveContext, match: Match, event: Liv
         },
       ],
       error: record?.error ?? null,
+      overlaps: record?.overlaps,
       savedAt: 0,
     })
   } catch {
@@ -249,9 +279,34 @@ export async function undoServerEvent(ctx: LiveContext, matchId: string, seq: nu
     base: data.score,
     baseSeq: data.last_seq,
   }))
-  await showScore(ctx, matchId, data.score)
+  await showScore(ctx, matchId, { score: data.score, seq: data.last_seq })
   void ctx.queryClient.invalidateQueries({ queryKey: undoTargetSeqQueryKey(matchId) })
   refreshMatch(ctx, matchId)
+}
+
+/** Clears the overlap notices. */
+export function dismissOverlaps(ctx: LiveContext, matchId: string) {
+  updateLiveRecord(ctx.account, matchId, (record) => ({ ...record, overlaps: undefined }))
+}
+
+/** Records the dropped events after all, when they weren't the same as the
+ *  other scorer's. They keep the time they were recorded at. */
+export async function countOverlaps(ctx: LiveContext, matchId: string) {
+  await ctx.queryClient.cancelQueries({ queryKey: matchScoreQueryKey(matchId) })
+  const shown = ctx.queryClient.getQueryData<ShownScore>(matchScoreQueryKey(matchId))
+  updateLiveRecord(ctx.account, matchId, (record) => ({
+    ...record,
+    ...(record.events.length || !shown ? {} : { base: shown.score, baseSeq: shown.seq }),
+    overlaps: undefined,
+    events: [
+      ...record.events,
+      ...(record.overlaps ?? [])
+        .filter((o) => o.same)
+        .map(({ occurredAt, event }) => ({ occurredAt, event, sent: false, undone: false })),
+    ],
+  }))
+  await showScore(ctx, matchId)
+  uploadInBackground(ctx, matchId)
 }
 
 /** Lets a refused upload be tried again. */
@@ -268,7 +323,7 @@ export async function discardQueue(ctx: LiveContext, matchId: string) {
 }
 
 /** Works out the score to show from the record, and shows it. */
-async function showScore(ctx: LiveContext, matchId: string, withoutRecord?: Score) {
+async function showScore(ctx: LiveContext, matchId: string, withoutRecord?: ShownScore) {
   for (;;) {
     const record = readLiveRecord(ctx.account, matchId)
     if (!record) {
@@ -286,7 +341,10 @@ async function showScore(ctx: LiveContext, matchId: string, withoutRecord?: Scor
     writeLiveRecord(ctx.account, { ...record, view })
     await ctx.queryClient.cancelQueries({ queryKey: matchScoreQueryKey(matchId) })
     const latest = readLiveRecord(ctx.account, matchId)
-    ctx.queryClient.setQueryData(matchScoreQueryKey(matchId), latest?.view ?? view)
+    ctx.queryClient.setQueryData<ShownScore>(matchScoreQueryKey(matchId), {
+      score: latest?.view ?? view,
+      seq: (latest ?? record).baseSeq,
+    })
     return
   }
 }
@@ -436,10 +494,7 @@ async function sendBatch(ctx: LiveContext, matchId: string): Promise<boolean> {
     refreshMatch(ctx, matchId)
     return true
   }
-  if (response.status === 409) {
-    updateLiveRecord(ctx.account, matchId, (record) => ({ ...record, baseSeq: null }))
-    return false
-  }
+  if (response.status === 409) return false
   if ([400, 403, 404].includes(response.status)) {
     const message = (error as { message?: string } | undefined)?.message ?? 'the server refused them'
     updateLiveRecord(ctx.account, matchId, (record) => ({
@@ -452,52 +507,97 @@ async function sendBatch(ctx: LiveContext, matchId: string): Promise<boolean> {
   throw new Error(`Failed to upload live events (${response.status})`)
 }
 
+/** Overlaps not worth a mention: both scorers marked the same break. */
+const UNREMARKABLE = ['Period', 'InningsStart', 'InningsEnd']
+
 /** Finds out which `sent` events the server recorded, deletes the ones undone
- *  since, and puts the rest back in the queue. */
+ *  since, drops the ones another scorer recorded too, and puts the rest back in
+ *  the queue. */
 async function settleSentEvents(ctx: LiveContext, matchId: string) {
-  const log = await fetchLiveEvents(matchId)
   const me =
     ctx.queryClient.getQueryData<CurrentUser>(currentUserQuery.queryKey) ??
-    (await ctx.queryClient.fetchQuery(currentUserQuery))
+    // Not through the query client, which waits for a connection rather than fail.
+    (await currentUserQuery.queryFn())
   if (!me) throw new Error('Failed to load the signed-in user')
-  const seqs = new Map(
-    log
-      .filter((e) => e.recorded_by_user_id === me.profile.id)
-      .map((e) => [new Date(e.occurred_at).toISOString(), e.seq] as const),
-  )
+  const ownSeqs = (log: LiveEvent[]) =>
+    new Map(
+      log
+        .filter((e) => e.recorded_by_user_id === me.profile.id)
+        .map((e) => [new Date(e.occurred_at).toISOString(), e.seq] as const),
+    )
 
-  // Newest first: the server only deletes the end of the log.
-  const undone = (readLiveRecord(ctx.account, matchId)?.events ?? [])
-    .filter((e) => e.undone && seqs.has(e.occurredAt))
-    .reverse()
-  for (const e of undone) {
-    try {
-      await deleteLiveEvent(matchId, seqs.get(e.occurredAt)!)
-    } catch (error) {
-      // Another device recorded something after it, so it stays in the score.
-      if (!(error instanceof UndoRefusedError)) throw error
+  const undone = (readLiveRecord(ctx.account, matchId)?.events ?? []).filter((e) => e.undone)
+  if (undone.length) {
+    const seqs = ownSeqs(await fetchLiveEvents(matchId))
+    // Newest first: the server only deletes the end of the log.
+    for (const e of undone.filter((e) => seqs.has(e.occurredAt)).reverse()) {
+      try {
+        await deleteLiveEvent(matchId, seqs.get(e.occurredAt)!)
+      } catch (error) {
+        // Another device recorded something after it, so it stays in the score.
+        if (!(error instanceof UndoRefusedError)) throw error
+      }
     }
   }
 
-  const seq = await fetchLiveSeq(matchId)
-  const { data, response } = await fetchClient.GET('/matches/{match_id}/score', {
-    params: { path: { match_id: matchId } },
-  })
-  if (!data && response.status !== 404) throw new Error('Failed to load score')
+  const shown = await fetchMatchScore(matchId)
+  const seq = shown.seq ?? (await fetchLiveSeq(matchId))
+  // Read after the score, so it has everything the score does.
+  const log = await fetchLiveEvents(matchId)
+  const seqs = ownSeqs(log)
+  // Without the scoring code nothing is compared, and every event counts.
+  const canReconcile = await loadAgonCore().then(
+    () => true,
+    () => false,
+  )
 
   const handled = new Set(undone.map((e) => e.occurredAt))
   updateLiveRecord(ctx.account, matchId, (record) => {
-    // `data` still includes an event undone since the deletes above. Go round
+    // `shown` still includes an event undone since the deletes above. Go round
     // again rather than show it.
     const missed = (e: QueuedEvent) => e.undone && seqs.has(e.occurredAt) && !handled.has(e.occurredAt)
     if (record.events.some(missed)) return record
+
+    // An event of this device's past `seq` isn't in `shown`, so it stays
+    // `sent` for the next round.
+    const left = record.events
+      .filter((e) => !e.sent || (seqs.get(e.occurredAt) ?? Infinity) > seq)
+      .map((e) => ({ ...e, sent: seqs.has(e.occurredAt) }))
+      .filter((e) => e.sent || !e.undone)
+    const mine = left.filter((e) => !e.sent)
+    const queuedTimes = new Set(record.events.map((e) => e.occurredAt))
+    // What others recorded that this scorer hadn't seen. The rest of the log
+    // was already on screen when they recorded theirs.
+    const unseen = log.filter(
+      (e) =>
+        record.baseSeq !== null &&
+        e.seq > record.baseSeq &&
+        e.seq <= seq &&
+        !(
+          e.recorded_by_user_id === me.profile.id && queuedTimes.has(new Date(e.occurred_at).toISOString())
+        ),
+    )
+    const overlaps = canReconcile
+      ? reconcileEvents(
+          mine.map((e) => ({ occurred_at: e.occurredAt, event: e.event })),
+          unseen,
+        ).map(({ ours, theirs, same }) => ({
+          occurredAt: mine[ours].occurredAt,
+          event: mine[ours].event,
+          recordedBy: unseen[theirs].recorded_by_user_id,
+          same,
+        }))
+      : []
+    const dropped = new Set(overlaps.filter((o) => o.same).map((o) => o.occurredAt))
     return {
       ...record,
-      base: data ?? null,
+      base: shown.score,
       baseSeq: seq,
-      events: record.events
-        .filter((e) => !e.sent || !(seqs.has(e.occurredAt) || e.undone))
-        .map((e) => ({ ...e, sent: false })),
+      events: left.filter((e) => !dropped.has(e.occurredAt)),
+      overlaps: [
+        ...(record.overlaps ?? []),
+        ...overlaps.filter((o) => !(o.same && UNREMARKABLE.includes(eventKind(o.event)))),
+      ],
     }
   })
   await showScore(ctx, matchId)

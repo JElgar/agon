@@ -16,6 +16,10 @@ class agonApp extends Application.AppBase {
     //! until MatchPickerView calls `setMatch` once a match is actually
     //! chosen.
     var liveApiClient as LiveApiClient;
+    //! Uploads heart rate and distance while recording.
+    var metricUploader as MetricUploader;
+    //! Moves to the tournament's next match as matches end.
+    var tournamentFollower as TournamentFollower;
 
     function initialize() {
         AppBase.initialize();
@@ -23,6 +27,8 @@ class agonApp extends Application.AppBase {
         matchContext = new MatchContext();
         liveApiClient = new LiveApiClient();
         score = new FootballScore(liveApiClient);
+        metricUploader = new MetricUploader(liveApiClient);
+        tournamentFollower = new TournamentFollower();
     }
 
     // onStart() is called on application start up
@@ -39,6 +45,7 @@ class agonApp extends Application.AppBase {
         // unsaved. A no-op after End match, which has already saved or
         // discarded it.
         activityRecorder.stopAndSave();
+        metricUploader.stop();
         activityRecorder.disableGps();
     }
 
@@ -62,12 +69,22 @@ class agonApp extends Application.AppBase {
 
     //! Called by PairingView once `POST /devices/pair` returns a token —
     //! persists it and moves on to today's sport picker, the same place a
-    //! fresh launch goes once a token is already stored.
+    //! fresh launch goes once a token is already stored. The code that was
+    //! just used is forgotten, so a later re-pair shows a new one.
     function onPaired(accessToken as String) as Void {
         DeviceAuth.setAccessToken(accessToken);
+        PairingCode.clear();
         var sportMenu = new Rez.Menus.SportMenu();
         sportMenu.setTitle("Select sport");
         WatchUi.switchToView(sportMenu, new SportMenuDelegate(), WatchUi.SLIDE_LEFT);
+    }
+
+    //! Called when the server no longer accepts the stored token: forgets
+    //! it and shows PairingView so the watch can be paired again.
+    function onUnpaired() as Void {
+        DeviceAuth.clearAccessToken();
+        var pairingView = new PairingView();
+        WatchUi.switchToView(pairingView, new PairingDelegate(pairingView), WatchUi.SLIDE_RIGHT);
     }
 
 }

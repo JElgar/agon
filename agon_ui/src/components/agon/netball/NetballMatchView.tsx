@@ -17,7 +17,7 @@ import {
   KIT_GREY,
   PlayerRow,
   SideHeading,
-  SideSwatch,
+  SideMark, SideSwatch,
   TopPerformerCard,
   cardClass,
   SidesGrid,
@@ -116,7 +116,7 @@ export function QuarterScoresCard({ match, score, live }: { match: Match; score:
   const row = (side: typeof a, idx: number, pick: 'a' | 'b', total: number, otherTotal: number) => (
     <div style={grid} className="grid min-h-10 items-center gap-x-1 border-t border-hairline text-sm tabular-nums">
       <span className="flex min-w-0 items-center gap-2 font-semibold">
-        <SideSwatch side={side} index={idx} size={10} />
+        <SideMark side={side} index={idx} size={10} />
         <span className="truncate">{sideLabel(match, side?.id, idx === 0 ? 'Side A' : 'Side B')}</span>
       </span>
       {perQuarter.map((q) => (
@@ -590,7 +590,7 @@ export function NetballPlayersTab({
   /** `columns` (desktop) puts the sides side by side and leaves the top
    *  performer out; `top` renders only the top performer card. */
   layout?: PlayersLayout
-  /** Viewer is an owner/admin — shows the make/remove-admin menu on each row. */
+  /** Viewer is an owner/admin — shows the make/remove-admin menu on each row of a live match. */
   canManage?: boolean
 }) {
   const following = useViewerFollowing(currentUserId)
@@ -622,9 +622,9 @@ export function NetballPlayersTab({
       player={p}
       first={i === 0}
       currentUserId={currentUserId}
-      followingIds={following.data}
+      followingIds={finished ? undefined : following.data}
       matchId={match.id}
-      canManage={canManage}
+      canManage={canManage && !finished}
       line={lineFor(p.member.id)}
     />
   )

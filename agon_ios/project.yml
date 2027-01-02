@@ -1,0 +1,59 @@
+name: Agon
+options:
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    GENERATE_INFOPLIST_FILE: YES
+targets:
+  Agon:
+    type: application
+    platform: iOS
+    sources:
+      - Agon
+      - generated/AgonCore.swift
+      - generated/AgonDesign.swift
+      - ../agon_design/res/font
+      - path: ../agon_design/licenses
+        buildPhase: resources
+      - ../agon_mobile_tests/input/roster.json
+    info:
+      path: Agon/Info.plist
+      properties:
+        CFBundleDisplayName: Agon
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UIAppFonts: [fraunces.ttf, dmsans.ttf, bricolagegrotesque.ttf]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.agon
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CURRENT_PROJECT_VERSION: 1
+        MARKETING_VERSION: 0.1.0
+        SWIFT_OBJC_BRIDGING_HEADER: Agon/Agon-Bridging-Header.h
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(SRCROOT)/generated/$(PLATFORM_NAME)"
+        OTHER_LDFLAGS: "$(inherited) -lagon_core_mobile -framework Security -framework CoreFoundation"
+        "ONLY_ACTIVE_ARCH[sdk=iphonesimulator*]": YES
+  AgonUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - AgonUITests
+      - ../agon_mobile_tests/expected/draws.json
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.agon.uitests
+        TEST_TARGET_NAME: Agon
+    dependencies:
+      - target: Agon
+schemes:
+  Agon:
+    build:
+      targets:
+        Agon: all
+    test:
+      targets:
+        - AgonUITests

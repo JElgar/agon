@@ -38,6 +38,13 @@ class PairingCode {
         return regenerate();
     }
 
+    //! Forget the stored code, so the next `getOrCreate()` generates a new
+    //! one. Called once a code has been exchanged for a token: the server
+    //! accepts each code only once, so showing it again could never pair.
+    static function clear() as Void {
+        Application.Storage.deleteValue(PAIRING_CODE_STORAGE_KEY);
+    }
+
     //! Discard whatever code is stored and generate + persist a fresh one
     //! — called when a code goes stale (the client-side give-up timeout)
     //! or the server rejects it as already used/expired.

@@ -44,6 +44,14 @@ class MatchContext {
     //! roster refresh, `LiveApiClient.refreshRoster`) re-orients the same
     //! way without every caller needing to thread the id through again.
     var myUserId as String?;
+    //! The tournament this match is a round or fixture of — `null` for a
+    //! standalone match. Taken from `Match.tournament` on every
+    //! `populateFrom`, so `TournamentFollower` knows which tournament to
+    //! follow from one match to the next.
+    var tournamentId as String?;
+    var tournamentName as String?;
+    //! 0-based, as on the wire.
+    var tournamentRound as Number?;
 
     function initialize() {
         matchId = "";
@@ -55,6 +63,48 @@ class MatchContext {
         side1Players = [];
         myUserId = null;
         numHalves = 2;
+        tournamentId = null;
+        tournamentName = null;
+        tournamentRound = null;
+    }
+
+    //! Back to the defaults (keeping `myUserId`) before `populateFrom`
+    //! loads the next match of a tournament, so nothing of the previous
+    //! match's sides or format carries over.
+    function clearMatch() as Void {
+        matchId = "";
+        side0Id = "";
+        side0Name = "Home";
+        side1Id = "";
+        side1Name = "Away";
+        side0Players = [];
+        side1Players = [];
+        numHalves = 2;
+        tournamentId = null;
+        tournamentName = null;
+        tournamentRound = null;
+    }
+
+    //! Whether the viewer is on either side of this match. `false` for an
+    //! organiser scoring a match they aren't playing in, and before
+    //! `myUserId` is known.
+    function viewerPlays() as Boolean {
+        if (myUserId == null) {
+            return false;
+        }
+        var userId = myUserId as String;
+        return isPlayerOnSide1(userId) || isPlayerOnSide(side0Players, userId);
+    }
+
+    function isPlayerOnSide(players as Array, userId as String) as Boolean {
+        var i = 0;
+        while (i < players.size()) {
+            if (((players[i] as Dictionary).get("id") as String).equals(userId)) {
+                return true;
+            }
+            i += 1;
+        }
+        return false;
     }
 
     //! Set once, by `MatchMenuDelegate.onMatchDetails`, right before the
@@ -83,6 +133,14 @@ class MatchContext {
             if (sidesArray.size() > 1) {
                 populateSide(sidesArray[1] as Dictionary, false);
             }
+        }
+
+        var tournament = match.get("tournament");
+        if (tournament != null) {
+            var tournamentDict = tournament as Dictionary;
+            tournamentId = tournamentDict.get("tournament_id") as String or Null;
+            tournamentName = tournamentDict.get("tournament_name") as String or Null;
+            tournamentRound = tournamentDict.get("round") as Number or Null;
         }
 
         var format = match.get("format");
@@ -131,15 +189,7 @@ class MatchContext {
     //! all" both fall through to `false`, and `orientSides` treats both
     //! the same way: no swap.
     function isPlayerOnSide1(userId as String) as Boolean {
-        var i = 0;
-        while (i < side1Players.size()) {
-            var player = side1Players[i] as Dictionary;
-            if ((player.get("id") as String).equals(userId)) {
-                return true;
-            }
-            i += 1;
-        }
-        return false;
+        return isPlayerOnSide(side1Players, userId);
     }
 
     function swapSides() as Void {
@@ -182,16 +232,25 @@ class MatchContext {
     //! `initialize` if called before `populateFrom` — still a sensible
     //! title, just not this match's real side names.
     function matchName() as String {
+        // One activity spans the whole tournament, so it carries the
+        // tournament's name rather than whichever match it began in.
+        if (tournamentName != null) {
+            return tournamentName as String;
+        }
         return side0Name + " vs " + side1Name;
     }
 
-    //! A side's display name: its custom `name`, else `team_name`
-    //! ("Deleted team" if `team_id` is set without one), else, for a side
-    //! capped at 1 or 2 players, its players' names from `roster_preview`.
-    //! The API only returns the custom name, so this mirrors the web app's
-    //! `sideDisplayName`. `null` when none apply, leaving the Home/Away
-    //! default in place.
+    //! A side's display name. A side marked `identified_by_players` shows
+    //! its players' names from `roster_preview`. Otherwise:
+    //! its custom `name`, else `team_name` ("Deleted team" if `team_id` is
+    //! set without one). The API only returns the custom name, so this
+    //! mirrors the web app's `sideDisplayName`. `null` when none apply,
+    //! leaving the Home/Away default in place.
     function sideDisplayName(side as Dictionary) as String? {
+        var players = playerNames(side);
+        if (players != null) {
+            return players;
+        }
         var name = side.get("name");
         if (name != null) {
             return name as String;
@@ -203,8 +262,13 @@ class MatchContext {
         if (side.get("team_id") != null) {
             return "Deleted team";
         }
-        var maxPlayers = side.get("max_players");
-        if (maxPlayers == null || (maxPlayers as Number) > 2) {
+        return null;
+    }
+
+    //! The names of a small side's players, or `null` for any other side or
+    //! one nobody is on yet.
+    function playerNames(side as Dictionary) as String? {
+        if (side.get("identified_by_players") != true) {
             return null;
         }
         var roster = side.get("roster_preview");

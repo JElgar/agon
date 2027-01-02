@@ -6,7 +6,7 @@ type MatchSide = components['schemas']['MatchSide']
 
 /** Which side(s) (if any) a join scope allows picking, and whether landing
  *  unassigned is offered — the client-side mirror of the server's
- *  `JoinScope`/`resolve_join_target` (see `agon_service/src/main.rs`). The
+ *  `JoinScope`/`resolve_join_target` (see `agon_service/src/joining.rs`). The
  *  server re-validates regardless; this only decides what a picker shows.
  *  Shared by `JoinMatchPage` (the join-link landing screen) and
  *  `JoinLinkBanner` (the same offer, resurfaced on the match detail page for

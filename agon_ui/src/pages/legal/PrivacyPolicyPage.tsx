@@ -1,12 +1,11 @@
-import { LegalPageLayout, LegalSection, Placeholder } from './LegalPageLayout'
+import { LegalPageLayout, LegalSection } from './LegalPageLayout'
 
 /**
  * Not legal advice — drafted from what the Agon codebase actually collects
  * and processes (see the data-sources list in the PR description) and a
  * standard GDPR-oriented structure, for James to review/have reviewed before
  * relying on it for the Google OAuth branding verification or the Garmin
- * Connect IQ store listing. `Placeholder`-flagged values are assumed, not
- * confirmed — see the PR description.
+ * Connect IQ store listing.
  */
 export function PrivacyPolicyPage() {
   return (
@@ -19,10 +18,10 @@ export function PrivacyPolicyPage() {
 
       <LegalSection title="1. Who we are">
         <p>
-          Agon is operated by <Placeholder>[legal entity name — e.g. "James Elgar, trading as Agon," or a registered company name]</Placeholder>,
+          Agon is operated by James Elgar,
           based in the United Kingdom. For any question about this policy or
           your data, contact{' '}
-          <Placeholder>[privacy contact email, e.g. privacy@get-agon.com]</Placeholder>.
+          <a href="mailto:support@get-agon.com" className="underline">support@get-agon.com</a>.
         </p>
       </LegalSection>
 
@@ -185,7 +184,7 @@ export function PrivacyPolicyPage() {
         </ul>
         <p>
           To exercise any of these rights, email{' '}
-          <Placeholder>[privacy contact email]</Placeholder>. You can also
+          <a href="mailto:support@get-agon.com" className="underline">support@get-agon.com</a>. You can also
           delete most of your own content directly in the app, and request
           full account deletion by contacting us.
         </p>
@@ -218,7 +217,7 @@ export function PrivacyPolicyPage() {
       <LegalSection title="11. Contact us">
         <p>
           Questions about this policy or your data:{' '}
-          <Placeholder>[privacy contact email]</Placeholder>.
+          <a href="mailto:support@get-agon.com" className="underline">support@get-agon.com</a>.
         </p>
       </LegalSection>
 

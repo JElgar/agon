@@ -13,6 +13,7 @@ export type MatchType = components['schemas']['MatchType']
 /** Human label for a sport, for pills and headings. */
 const SPORT_LABELS: Record<MatchType, string> = {
   tennis: 'Tennis',
+  padel: 'Padel',
   badminton: 'Badminton',
   squash: 'Squash',
   table_tennis: 'Table Tennis',
@@ -30,6 +31,7 @@ const SPORT_LABELS: Record<MatchType, string> = {
  */
 const SPORT_ICONS: Record<MatchType, LucideIcon> = {
   tennis: CircleDot,
+  padel: CircleDot,
   badminton: CircleDot,
   squash: CircleDot,
   table_tennis: CircleDot,
@@ -67,6 +69,7 @@ export function sportTint(type: MatchType): { bg: string; fg: string } {
 /** Emoji for a sport, used by the compact sport pill (feed cards, match detail). */
 const SPORT_EMOJI: Record<MatchType, string> = {
   tennis: '🎾',
+  padel: '🎾',
   badminton: '🏸',
   squash: '🎾',
   table_tennis: '🏓',
@@ -92,6 +95,7 @@ export const SPORT_ICON_TINT: Partial<Record<MatchType, { bg: string; stroke: st
   cricket: { bg: '#D3E3F0', stroke: '#123E5B' },
   tennis: { bg: '#E4F0B8', stroke: '#3B5B12' },
   squash: { bg: '#F7D9C6', stroke: '#6B2F12' },
+  padel: { bg: '#D5F0F2', stroke: '#0F5A66' },
   // No mock covers these two — same lavender/pink pastel treatment as the
   // above, just a fresh pair of tones so all four racket sports read as a
   // family without colliding with tennis/squash's.
@@ -105,10 +109,22 @@ export const SPORT_ICON_TINT: Partial<Record<MatchType, { bg: string; stroke: st
   netball: { bg: '#E1F3E8', stroke: '#1F6B42' },
 }
 
+/** Whether a match of this sport can be scored point by point as it's played. */
+export function isLiveScoredSport(sport: MatchType): boolean {
+  return sport !== 'other'
+}
+
+/** Where scoring a match live starts: football picks what to track first,
+ *  every other sport goes straight to its scoring page. */
+export function liveScoringPath(match: { id: string; match_type: MatchType }): string {
+  return match.match_type === 'football' ? `/matches/${match.id}/live/setup` : `/matches/${match.id}/live`
+}
+
 /** Racket sports are scored by sets; everything else by a single points total. */
 export function isSetsSport(sport: MatchType): boolean {
   return (
     sport === 'tennis' ||
+    sport === 'padel' ||
     sport === 'badminton' ||
     sport === 'squash' ||
     sport === 'table_tennis'

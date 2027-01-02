@@ -1,34 +1,7 @@
-//! Server-rendered "unfurl" pages for match/invite/join links.
-//!
-//! The web app (`agon_ui`) is a client-only SPA: `index.html` ships one
-//! static `<title>Agon</title>` with no image, so a link pasted into
-//! WhatsApp/iMessage/Slack/etc. always showed the same generic "Agon" card —
-//! those apps generate a preview by fetching the URL and reading its `<head>`
-//! Open Graph tags directly off the response HTML; they never run the SPA's
-//! JS, so per-route tags baked in client-side are invisible to them.
-//!
-//! These routes serve a tiny real HTML page per link instead, with the
-//! match/invite/join/team's own title, description and image baked in
-//! server-side, then bounce a real visitor on to the actual SPA route via a
-//! `<meta http-equiv="refresh">` (crawlers read the `<head>` tags and stop;
-//! they don't fetch again or run the refresh).
-//!
-//! Reached two ways:
-//!
-//! - `agon_ui/nginx.conf` recognizes a link-preview crawler's user agent and
-//!   proxies it here, in place of the SPA shell, for *any* canonical app URL
-//!   — `/matches/:id`, `/teams/:id`, `/invite/:token`, `/join/:token`, or
-//!   anything else (via the catch-all fallback below) — pasted anywhere, not
-//!   just a link built by this app's own share buttons. This is the path
-//!   that matters: it's what makes a copy-pasted address-bar URL unfurl.
-//! - Directly, at `/api/share/...` through the existing `agon-api-ingress`
-//!   `/api` prefix (see `agon_infra/index.ts`) — handy for checking a given
-//!   link's preview by hand (no user-agent spoofing needed) without needing
-//!   the nginx layer at all.
-//!
-//! No auth, mirroring the `by-token` preview endpoints these reuse: the
-//! token/id in the URL is the only credential a visitor (human or crawler)
-//! has before signing in, same as the acceptance flow itself.
+//! Preview crawlers skip client-side JavaScript, so nginx routes them here
+//! for server-rendered Open Graph tags. A meta refresh sends visitors to the SPA.
+//! Use `/api/share/...` to inspect previews directly. These routes are public,
+//! with only the URL token or ID available to identify the resource.
 
 use agon_services_core::dao::{
     self, match_ops::effective_max_players, records::InvitationContextRecord,
@@ -38,13 +11,13 @@ use poem::{
     web::{Data, Html, Path},
 };
 
-use crate::{Api, Match, MatchSide, Member, assets::Assets, mapping, sign_match_headers};
+use crate::hydrate::hydrate_match;
+use crate::media::sign_match_headers;
+use crate::membership::Member;
+use crate::models::{Match, MatchSide};
+use crate::{assets::Assets, mapping};
 
-/// The web app's public base URL (`AGON_UI_URL`, trimmed of a trailing
-/// slash), used to build the SPA URL a preview page bounces a real visitor
-/// on to. Injected once at startup (see `main`'s `RunServer` branch) —
-/// defaults to the local Vite dev server when unset, so `make run` renders
-/// working (if locally-addressed) previews with no extra setup.
+/// SPA redirect base from `AGON_UI_URL`, defaulting to the local Vite server.
 #[derive(Clone)]
 pub struct UiBaseUrl(pub String);
 
@@ -65,8 +38,6 @@ pub fn routes() -> Route {
         .at("/*path", get(share_fallback))
 }
 
-/// Everything the HTML template needs — assembled per link type below, then
-/// rendered identically by `render`.
 struct PreviewCard {
     /// The real SPA URL a human visitor is bounced on to.
     target_url: String,
@@ -135,11 +106,7 @@ async fn share_join(
     Html(render(&card, ui_base_url))
 }
 
-/// Catch-all for any app route with no dedicated preview above (the home
-/// page, `/feed`, `/profile`, `/users/:id`, ...) — the neutral `generic_card`,
-/// pointed at that same route. NOT `not_found_card`: nothing here is invalid
-/// or expired, there's just no richer preview built for this route (yet) —
-/// see `routes`'s doc comment for why this exists at all rather than 404ing.
+/// Valid app routes without a dedicated preview get a neutral card.
 #[handler]
 async fn share_fallback(
     Data(UiBaseUrl(ui_base_url)): Data<&UiBaseUrl>,
@@ -149,9 +116,6 @@ async fn share_fallback(
     Html(render(&generic_card(target_url), ui_base_url))
 }
 
-/// A plain match link's preview: the two (or more) sides as the title, the
-/// sport/kickoff-time/description as the blurb, the header photo as the
-/// image.
 async fn match_card(
     dao: &dao::Dao,
     assets: &Assets,
@@ -166,7 +130,7 @@ async fn match_card(
         false,
         &std::collections::HashMap::new(),
     );
-    let mut m = Api.hydrate_match(dao, raw).await.ok()?;
+    let mut m = hydrate_match(dao, raw).await.ok()?;
     sign_match_headers(assets, &mut m);
     Some(PreviewCard {
         target_url: target_url.to_string(),
@@ -176,8 +140,6 @@ async fn match_card(
     })
 }
 
-/// A single-use invite link's preview — the match/team it's to, plus (for a
-/// match) which side the invitee lands on and how many spots remain.
 async fn invite_card(
     dao: &dao::Dao,
     assets: &Assets,
@@ -195,7 +157,7 @@ async fn invite_card(
                 false,
                 &std::collections::HashMap::new(),
             );
-            let mut m = Api.hydrate_match(dao, raw).await.ok()?;
+            let mut m = hydrate_match(dao, raw).await.ok()?;
             sign_match_headers(assets, &mut m);
 
             let side_name = player_for_invitation(&m, &rec.id).and_then(|p| {
@@ -222,6 +184,14 @@ async fn invite_card(
                 image_url: m.header_photos.first().map(|p| p.image_url.clone()),
             })
         }
+        InvitationContextRecord::Tournament {
+            tournament_name, ..
+        } => Some(PreviewCard {
+            target_url: target_url.to_string(),
+            title: format!("Enter {tournament_name}"),
+            description: format!("You're invited to enter {tournament_name} on Agon."),
+            image_url: None,
+        }),
         InvitationContextRecord::Team { team_id, team_name } => {
             let logo = dao
                 .get_team(team_id)
@@ -239,9 +209,6 @@ async fn invite_card(
     }
 }
 
-/// A plain team page's preview: the team's name and logo, plus a member/
-/// follower-count blurb — the only stats a team carries that are worth
-/// surfacing with no further context.
 async fn team_card(dao: &dao::Dao, team_id: &str, target_url: &str) -> Option<PreviewCard> {
     let agg = dao.get_team(team_id).await.ok()??;
     let member_count = agg.members.len();
@@ -268,8 +235,6 @@ async fn team_card(dao: &dao::Dao, team_id: &str, target_url: &str) -> Option<Pr
     })
 }
 
-/// A many-use join link's preview — the match it joins, which side(s) (if
-/// the scope pins it to one) and how many spots remain.
 async fn join_card(
     dao: &dao::Dao,
     assets: &Assets,
@@ -291,7 +256,7 @@ async fn join_card(
         false,
         &std::collections::HashMap::new(),
     );
-    let mut m = Api.hydrate_match(dao, raw).await.ok()?;
+    let mut m = hydrate_match(dao, raw).await.ok()?;
     sign_match_headers(assets, &mut m);
 
     // A scope naming exactly one side auto-assigns it (mirroring
@@ -325,12 +290,11 @@ async fn join_card(
     })
 }
 
-/// The invited player's roster row, found by matching the standalone
-/// invitation's id against the embedded invitation carried on each hydrated
-/// `MatchPlayer` — the two share an id (see `EmbeddedInvitationRecord`'s doc
-/// comment), so this is how a match invite's target side is recovered:
-/// `InvitationContextRecord::Match` itself carries no `side_id`.
-fn player_for_invitation<'a>(m: &'a Match, invitation_id: &str) -> Option<&'a crate::MatchPlayer> {
+/// Match invitation context omits the side ID. Find it on the roster by invitation ID.
+fn player_for_invitation<'a>(
+    m: &'a Match,
+    invitation_id: &str,
+) -> Option<&'a crate::models::MatchPlayer> {
     m.players.iter().find(|p| {
         let invitation = match &p.member {
             Member::User(u) => u.invitation.as_ref(),
@@ -340,9 +304,7 @@ fn player_for_invitation<'a>(m: &'a Match, invitation_id: &str) -> Option<&'a cr
     })
 }
 
-/// The match's overall roster cap minus how many have joined so far — `None`
-/// when the match is uncapped (see `MatchAggregate::effective_max_players`),
-/// in which case there's nothing worth saying about capacity at all.
+/// Uncapped matches omit the remaining spot count.
 fn spots_left(sides: &[dao::records::MatchSideRecord], total_player_count: u64) -> Option<u32> {
     effective_max_players(sides).map(|max| max.saturating_sub(total_player_count as u32))
 }
@@ -355,33 +317,32 @@ fn spots_left_line(spots: Option<u32>) -> Option<String> {
     })
 }
 
-/// A side's display name, the same chain the apps use (see
-/// `MatchSide::name`): its custom name, else its team's name ("Deleted team"
-/// if that team has gone), else a 1-2-player side's players' names.
+/// Keep the side name fallback order consistent with the apps.
 fn side_display_name(side: &MatchSide) -> Option<String> {
+    let players = side
+        .identified_by_players
+        .then(|| {
+            mapping::roster_identity_name(
+                side.roster_preview
+                    .iter()
+                    .flatten()
+                    .map(|p| p.name.as_str()),
+            )
+        })
+        .flatten();
+    if players.is_some() {
+        return players;
+    }
     if let Some(name) = &side.name {
         return Some(name.clone());
     }
     if let Some(team) = &side.team_name {
         return Some(team.clone());
     }
-    if side.team_id.is_some() {
-        return Some("Deleted team".to_string());
-    }
-    if !mapping::has_roster_identity(side.max_players) {
-        return None;
-    }
-    mapping::roster_identity_name(
-        side.roster_preview
-            .iter()
-            .flatten()
-            .map(|p| p.name.as_str()),
-    )
+    side.team_id.is_some().then(|| "Deleted team".to_string())
 }
 
-/// "{side} vs {side}" for two or more named sides (the common case — every
-/// sport here is played between opposing sides), falling back to the match's
-/// own name when there's nothing to pair up (e.g. a not-yet-populated side).
+/// Fall back to the match name when fewer than two sides have names.
 fn match_title(m: &Match) -> String {
     let names: Vec<String> = m.sides.iter().filter_map(side_display_name).collect();
     if names.len() >= 2 {
@@ -391,9 +352,6 @@ fn match_title(m: &Match) -> String {
     }
 }
 
-/// "Cricket · Sun 14 Sep, 15:00 — {description}" — sport and kickoff time are
-/// always shown (self-explanatory context for a preview reached with no app
-/// state at all), the creator's own description tacked on when they wrote one.
 fn match_blurb(m: &Match) -> String {
     let when = m.starts_at.format("%a %-d %b, %H:%M UTC");
     let heading = format!("{} · {when}", mapping::match_type_label(&m.match_type));
@@ -405,13 +363,7 @@ fn match_blurb(m: &Match) -> String {
     }
 }
 
-/// The card shown for a bad/expired/unknown token or id on an otherwise
-/// recognized link shape (`/matches/:id`, `/invite/:token`, `/join/:token`,
-/// `/teams/:id`) — nothing is lost versus today's behaviour (the SPA itself
-/// renders the proper "invite not found"/"link not found" screen once a
-/// visitor actually opens `target_url`), just no richer preview to offer.
-/// Distinct from `generic_card`: this one specifically means "this link
-/// doesn't work", which would be actively misleading on, say, the homepage.
+/// Reserve this card for invalid or expired links on recognized routes.
 fn not_found_card(target_url: String) -> PreviewCard {
     PreviewCard {
         target_url,
@@ -421,10 +373,7 @@ fn not_found_card(target_url: String) -> PreviewCard {
     }
 }
 
-/// The card shown for any route with no dedicated preview of its own (the
-/// home page, `/feed`, `/profile`, `/users/:id`, ...) — just the app's name
-/// and a neutral strapline, never a claim that anything is wrong. See
-/// `routes`'s doc comment for why this exists at all rather than 404ing.
+/// Neutral preview for routes without a dedicated card.
 fn generic_card(target_url: String) -> PreviewCard {
     PreviewCard {
         target_url,
@@ -434,9 +383,7 @@ fn generic_card(target_url: String) -> PreviewCard {
     }
 }
 
-/// Minimal HTML-escaping, safe for both a text node and a double-quoted
-/// attribute value (every interpolation site below is one or the other) —
-/// covers match/side/team names and descriptions, all user-controlled text.
+/// Escape user content for HTML text and double-quoted attributes.
 fn escape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {

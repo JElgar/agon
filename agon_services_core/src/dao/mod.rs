@@ -34,6 +34,8 @@ pub mod join_link;
 pub mod live_score_ops;
 pub mod match_ops;
 pub mod match_social;
+pub mod match_video;
+pub mod metrics;
 pub mod notification;
 pub mod open_join;
 pub mod paired_device;
@@ -68,6 +70,24 @@ pub(crate) fn describe_transact_error(err: &SdkError<TransactWriteItemsError>) -
     err.to_string()
 }
 
+/// Whether the transact-item at `index` (0-based, matching the order items
+/// were added via `transact_items`) failed its own `ConditionExpression`, for
+/// a cancelled `TransactWriteItems`. `false` for any other kind of failure
+/// (network, throttling, ...) — those should propagate as real errors, not
+/// get misread as "the condition failed".
+pub(super) fn item_condition_failed(err: &SdkError<TransactWriteItemsError>, index: usize) -> bool {
+    match err {
+        SdkError::ServiceError(se) => match se.err() {
+            TransactWriteItemsError::TransactionCanceledException(e) => {
+                e.cancellation_reasons().get(index).and_then(|r| r.code())
+                    == Some("ConditionalCheckFailed")
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// True if a `TransactWriteItems` failure was caused by a condition check (one
 /// of our `attribute_(not_)exists` guards) rather than a transient error.
 /// Shared by every op that runs a guarded transaction.
@@ -87,8 +107,8 @@ pub(crate) fn is_transaction_conditional_failure(err: &SdkError<TransactWriteIte
 /// True if a plain (non-transactional) `UpdateItem` failed its
 /// `ConditionExpression`. Distinguishing that from a real error is what lets
 /// a guarded update mean "not found" (`attribute_exists(PK)`), "somebody else
-/// got there first" (an optimistic lock), or "this match didn't beat the
-/// record" (`update_best_figures`) rather than a 500.
+/// got there first" (an optimistic lock), or "this batch didn't set a new
+/// maximum" (`append_metric_batch`) rather than a 500.
 ///
 /// Lives here, beside [`is_transaction_conditional_failure`], because it is
 /// the same question asked of the other write API. It was previously a

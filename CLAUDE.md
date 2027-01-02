@@ -79,6 +79,17 @@ creds, or uncomment `AWS_ENDPOINT_URL` in `.env` for DynamoDB Local (see
 make generate-schema  # Generates schema.json and rebuilds openapi_client
 ```
 
+### Frontend Changes
+Any change to `agon_ui` must come with screenshots of every screen it
+touches, at phone width (390px). Always attach them to the PR description:
+push the images to the `pr-screenshots` branch in a folder named after the
+change (add a commit, never force-push), and embed them with
+`https://raw.githubusercontent.com/JElgar/agon/pr-screenshots/<folder>/<file>.png`.
+Use mocked data only, never real users' names or photos. Sharing them in the
+session is not a substitute. Without a backend, run
+`npx vite` and mock `/api/*` (and the Supabase session) with Playwright's
+`page.route`, then screenshot from that.
+
 ## Key Implementation Details
 
 ### Authentication Flow
@@ -92,7 +103,7 @@ make generate-schema  # Generates schema.json and rebuilds openapi_client
 
 ### Service Architecture
 - **DAO Layer**: `agon_services_core/src/dao/` handles all DynamoDB operations (keys in `keys.rs`, record shapes in `records.rs`, per-entity ops in the sibling modules)
-- **API Layer**: `agon_service/src/main.rs` defines OpenAPI endpoints and request/response types
+- **API Layer**: `agon_service/src/main.rs` wires startup and the CLI. `agon_service/src/api/mod.rs` registers the endpoint groups. Shared types live in `agon_service/src/models/`.
 - **Async Worker**: `agon_worker` consumes the DynamoDB stream for search indexing and feed fan-out
 - **Auto-generated Client**: Tests use the generated client in `openapi_client/`
 

@@ -5,7 +5,7 @@ import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { sideDisplayName } from '@/lib/members'
+import { isHeadToHead, sideDisplayName } from '@/lib/members'
 
 type Match = components['schemas']['Match']
 
@@ -136,6 +136,7 @@ export function MatchJoinSettingsEditor({
     <div className="rounded-xl border bg-card p-4">
       <p className="mb-3 text-sm font-medium">Join settings</p>
 
+      {!isHeadToHead(match) && (
       <label className="mb-3 flex items-start gap-2 text-sm">
         <input
           type="checkbox"
@@ -151,6 +152,7 @@ export function MatchJoinSettingsEditor({
           </span>
         </span>
       </label>
+      )}
 
       <div className="flex flex-col gap-3">
         {match.sides.map((side, i) => {

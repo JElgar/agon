@@ -9,6 +9,15 @@ import { relativeTime } from '@/lib/datetime'
 
 type PairedDeviceInfo = components['schemas']['PairedDeviceInfo']
 
+/** A device that used its credential this recently counts as connected. */
+const RECENTLY_CONNECTED_MS = 10 * 60 * 1000
+
+function isRecentlyConnected(lastUsedAt?: string | null): boolean {
+  if (!lastUsedAt) return false
+  const t = new Date(lastUsedAt).getTime()
+  return !Number.isNaN(t) && Date.now() - t < RECENTLY_CONNECTED_MS
+}
+
 /**
  * "Paired devices" — everything paired to the viewer's own account via the
  * device-pairing flow (a Garmin watch, so far — see
@@ -58,7 +67,9 @@ export function PairedDevicesPage() {
 
       {query.data && query.data.length > 0 && (
         <div className="flex flex-col gap-2">
-          {query.data.map((device) => (
+          {query.data.map((device) => {
+            const connected = isRecentlyConnected(device.last_used_at)
+            return (
             <div
               key={device.device_sub}
               className="flex items-center justify-between gap-3 rounded-xl border bg-card p-3"
@@ -68,9 +79,23 @@ export function PairedDevicesPage() {
                   <Watch className="size-5" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-medium">Garmin device</p>
+                  <p className="text-sm font-medium">
+                    Garmin device
+                    {device.model ? ` · ${device.model}` : ''}
+                  </p>
                   <p className="text-xs text-muted-foreground">
                     Paired {relativeTime(device.paired_at)}
+                  </p>
+                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span
+                      className={`size-2 rounded-full ${connected ? 'bg-green-500' : 'bg-muted-foreground/40'}`}
+                      aria-hidden
+                    />
+                    {device.last_used_at
+                      ? connected
+                        ? 'Connected now'
+                        : `Last used ${relativeTime(device.last_used_at)}`
+                      : 'Not used yet'}
                   </p>
                 </div>
               </div>
@@ -80,7 +105,8 @@ export function PairedDevicesPage() {
                 </Button>
               </RevokeDeviceDialog>
             </div>
-          ))}
+            )
+          })}
         </div>
       )}
     </div>

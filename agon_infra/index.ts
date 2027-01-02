@@ -13,12 +13,9 @@ const subdomainPrefix = pulumi.getStack();
 // `prod` owns the bare domain; every other stack (staging, dev, ...) gets its
 // own `<stack>.get-agon.com` subdomain, so they can never collide with it.
 const baseDomain = subdomainPrefix === "prod" ? "get-agon.com" : `${subdomainPrefix}.get-agon.com`;
-// The hostname the UI/API are actually served on. Every other stack gets an
-// `agon.` subdomain of its own base domain (e.g. `agon.staging.get-agon.com`);
-// `prod` serves straight off the bare domain itself (`get-agon.com`, no
-// `agon.` prefix) per James's call — that's the production website's domain,
-// not a subdomain of it.
-const uiHostname = subdomainPrefix === "prod" ? baseDomain : `agon.${baseDomain}`;
+// The hostname the UI/API are served on: the stack's bare base domain
+// (`get-agon.com` for prod, `staging.get-agon.com` for staging, ...).
+const uiHostname = baseDomain;
 // The UI's public URL — same host as `fullDomain` further down (kept as a
 // separate constant: that one's a bare hostname for the Ingress `host`
 // field, this is a full URL the worker uses to build push-notification deep
@@ -61,20 +58,17 @@ const dnsRecord = new cloudflare.DnsRecord('record', {
 	proxied: false,
 });
 
-// A DNS wildcard (`*.<base>`) never covers the zone's own apex, so `prod`
-// (served at the bare `get-agon.com`, not an `agon.` subdomain of it) needs
-// its own apex record alongside the wildcard above — the wildcard still
-// covers prod's other subdomains (grafana., temporal.).
-const apexDnsRecord = subdomainPrefix === "prod"
-	? new cloudflare.DnsRecord('record-apex', {
-		zoneId: cloudflareZoneId,
-		name: baseDomain,
-		type: 'A',
-		content: nodeIpv4,
-		ttl: 300,
-		proxied: false,
-	})
-	: undefined;
+// A DNS wildcard (`*.<base>`) never covers the zone's own apex, and the UI/API
+// are served at the bare base domain, so it needs its own record alongside the
+// wildcard above (which still covers grafana., temporal.).
+const apexDnsRecord = new cloudflare.DnsRecord('record-apex', {
+	zoneId: cloudflareZoneId,
+	name: baseDomain,
+	type: 'A',
+	content: nodeIpv4,
+	ttl: 300,
+	proxied: false,
+});
 
 const connection = {
 	host: nodeIpv4,
@@ -82,10 +76,38 @@ const connection = {
 	privateKey,
 };
 
+// Pin the version per stack with `pulumi config set k3sVersion v1.xx.y+k3s1`.
+// Without it the installer follows the `stable` channel. The version is part
+// of the command string, so changing it re-runs the (idempotent) installer,
+// which upgrades k3s in place, restarts it and waits for the node to be Ready
+// before anything that talks to the cluster API runs.
+const k3sVersion = config.get('k3sVersion');
+const k3sInstallEnv = k3sVersion
+	? `INSTALL_K3S_VERSION=${k3sVersion}`
+	: 'INSTALL_K3S_CHANNEL=stable';
+
+// Newer Ubuntu kernels restrict unprivileged processes from running
+// unconfined, which makes AppArmor deny signals between processes inside
+// containers under containerd's default profile (nginx reloads, Postgres'
+// end-of-recovery checkpoint). Turn that restriction off and persist it across
+// reboots. Skipped on kernels that don't have the knob. Idempotent.
+const apparmorSysctl = new command.remote.Command('apparmor-unconfined-sysctl', {
+	connection,
+	create: [
+		'if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_unconfined ]; then',
+		'sysctl -w kernel.apparmor_restrict_unprivileged_unconfined=0',
+		"&& echo 'kernel.apparmor_restrict_unprivileged_unconfined=0' > /etc/sysctl.d/99-apparmor-containers.conf;",
+		'fi',
+	].join(' '),
+})
+
 const installK3s = new command.remote.Command('install-k3s', {
 	connection,
-	create: 'curl -sfL https://get.k3s.io | sh -s - --disable=traefik',
-})
+	create: [
+		`curl -sfL https://get.k3s.io | ${k3sInstallEnv} sh -s - --disable=traefik`,
+		'for i in $(seq 1 60); do k3s kubectl wait --for=condition=Ready node --all --timeout=5s && exit 0; sleep 5; done; exit 1',
+	].join(' && '),
+}, { dependsOn: [apparmorSysctl] })
 
 // OpenSearch refuses to start unless the host allows enough memory-mapped
 // areas. Set it now and persist it across reboots. Idempotent.
@@ -1768,6 +1790,18 @@ new k8s.core.v1.ConfigMap("agon-dashboard", {
 	data: { "agon-api.json": JSON.stringify(agonDashboard) },
 }, { provider: k8sProvider, dependsOn: [kubePrometheusStack] });
 
+// Authorizer (staging only, see the Authorizer section at the end). The API
+// trusts its tokens alongside Supabase's while users move over.
+const authorizerEnabled = pulumi.getStack() === "staging";
+const authorizerUrl = `https://auth.${baseDomain}`;
+// `client_id` of the web app's login client, the one Authorizer seeds from
+// `--client-id`. The API treats tokens issued to it as normal logins; any
+// other client_id (e.g. a dynamically registered MCP client) is a third-party
+// client restricted to the matches API.
+const authorizerWebClientId = "agon-web";
+// The MCP server's resource URL (`/mcp` on the API host).
+const mcpResourceUrl = `${agonUiUrl}/mcp`;
+
 const serviceAppLabels = { app: "agon" };
 new k8s.apps.v1.Deployment("agon-deployment", {
 	metadata: { name: "agon" },
@@ -1848,6 +1882,18 @@ new k8s.apps.v1.Deployment("agon-deployment", {
 							// after rendering their OG tags server-side. Same var/value as
 							// agon_worker's push-notification deep links below.
 							{ name: "AGON_UI_URL", value: agonUiUrl },
+							...(authorizerEnabled ? [
+								{ name: "AUTHORIZER_JWKS_URL", value: `${authorizerUrl}/.well-known/jwks.json` },
+								// Supabase tokens carry `authenticated`; Authorizer's
+								// carry the client they were issued to, or the MCP
+								// resource when the client asked for it.
+								{ name: "AGON_JWT_AUDIENCE", value: ["authenticated", authorizerWebClientId, mcpResourceUrl].join(",") },
+								{ name: "AGON_FIRST_PARTY_CLIENT_IDS", value: authorizerWebClientId },
+								{ name: "AGON_OAUTH_ISSUER", value: authorizerUrl },
+								// Where the API reaches Authorizer for the client
+								// registration it relays (see `/oauth/register`).
+								{ name: "AGON_AUTHORIZER_INTERNAL_URL", value: "http://authorizer.default.svc.cluster.local:8080" },
+							] : []),
 						]
 					},
 				],
@@ -1962,6 +2008,17 @@ new k8s.apps.v1.Deployment("agon-ui-deployment", {
 							{
 								name: "VITE_SUPABASE_ANON_KEY",
 								value: config.get("supabaseAnonKey"),
+							},
+							// Set `authorizerLogin` once the users have been imported
+							// into Authorizer: the web app then signs in there instead of
+							// Supabase.
+							{
+								name: "VITE_AUTHORIZER_URL",
+								value: authorizerEnabled && config.getBoolean("authorizerLogin") ? authorizerUrl : "",
+							},
+							{
+								name: "VITE_AUTHORIZER_CLIENT_ID",
+								value: authorizerWebClientId,
 							},
 							// Firebase Web SDK config for push notifications — all
 							// public/client-safe values, pulled straight from the
@@ -2127,6 +2184,45 @@ new k8s.networking.v1.Ingress("agon-api-ingress", {
 	},
 }, { provider: k8sProvider, dependsOn: [ctrl] });
 
+// The MCP server and its OAuth discovery documents are served from the
+// host root (not under /api), so clients find them at the URL the metadata
+// advertises. No rewrite: the service routes these paths as they are.
+new k8s.networking.v1.Ingress("agon-mcp-ingress", {
+	metadata: {
+		namespace: "default",
+		annotations: {
+			"kubernetes.io/ingress.class": "nginx",
+			// Shares `agon-cert` with `agon-ingress`, see agon-api-ingress.
+		},
+	},
+	spec: {
+		tls: [{
+			hosts: [fullDomain],
+			secretName: "agon-cert",
+		}],
+		rules: [{
+			host: fullDomain,
+			http: {
+				paths: [
+					"/mcp",
+					"/.well-known/oauth-protected-resource",
+					"/.well-known/oauth-authorization-server",
+					"/.well-known/openid-configuration",
+				].map((path) => ({
+					path,
+					pathType: "Prefix",
+					backend: {
+						service: {
+							name: service.metadata.name,
+							port: { number: 7000 },
+						},
+					},
+				})),
+			},
+		}],
+	},
+}, { provider: k8sProvider, dependsOn: [ctrl] });
+
 export const temporalDomain = `temporal.${baseDomain}`;
 const temporalIngress = new k8s.networking.v1.Ingress("temporal-ingress", {
 	metadata: {
@@ -2160,3 +2256,316 @@ const temporalIngress = new k8s.networking.v1.Ingress("temporal-ingress", {
 }, { provider: k8sProvider, dependsOn: [ctrl] });
 
 export const agonDomain = fullDomain;
+
+// ── Authorizer (staging only) ────────────────────────────────────────────────
+// https://github.com/authorizerdev/authorizer, the planned replacement for
+// Supabase Auth. It is deployed alongside, nothing points at it yet: the API
+// verifier, client registration and user migration come later.
+//
+// Persistence is DynamoDB. Authorizer creates and updates its own tables
+// (`authorizer_*`, pay-per-request) on startup, so its IAM user is allowed
+// table management on those names only. Its embedded OpenFGA cannot use
+// DynamoDB, hence `--fga-store`. `memory` means permissions tuples are lost
+// on restart; nothing uses them yet, so move to sqlite/postgres before they
+// matter.
+//
+// The `authorizer_` table prefix is fixed by Authorizer, so two stacks in the
+// same AWS account and region would share tables. That is why this is gated to
+// staging until prod gets its own answer.
+if (authorizerEnabled) {
+	const authorizerDomain = `auth.${baseDomain}`;
+	// 2.5.3-rc.1 is the first release with the DynamoDB session lookup fix
+	// (authorizerdev/authorizer#979).
+	const authorizerImage = config.get("authorizerImage") ?? "quay.io/authorizer/authorizer:2.5.3-rc.1";
+
+	const authorizerAwsUser = new aws.iam.User("authorizer", {
+		name: `authorizer-${pulumi.getStack()}`,
+	});
+
+	const authorizerTableArn = `arn:aws:dynamodb:${awsRegion}:*:table/authorizer_*`;
+	new aws.iam.UserPolicy("authorizer-dynamodb", {
+		user: authorizerAwsUser.name,
+		policy: JSON.stringify({
+			Version: "2012-10-17",
+			Statement: [
+				{
+					Sid: "ManageOwnTables",
+					Effect: "Allow",
+					Action: [
+						"dynamodb:CreateTable",
+						"dynamodb:UpdateTable",
+						"dynamodb:DescribeTable",
+					],
+					Resource: [authorizerTableArn],
+				},
+				{
+					Sid: "TableCrud",
+					Effect: "Allow",
+					Action: [
+						"dynamodb:GetItem",
+						"dynamodb:BatchGetItem",
+						"dynamodb:PutItem",
+						"dynamodb:BatchWriteItem",
+						"dynamodb:UpdateItem",
+						"dynamodb:DeleteItem",
+						"dynamodb:Query",
+						"dynamodb:Scan",
+						"dynamodb:TransactWriteItems",
+						"dynamodb:TransactGetItems",
+						"dynamodb:ConditionCheckItem",
+					],
+					Resource: [authorizerTableArn, `${authorizerTableArn}/index/*`],
+				},
+			],
+		}),
+	});
+
+	const authorizerAccessKey = new aws.iam.AccessKey("authorizer", {
+		user: authorizerAwsUser.name,
+	});
+
+	// Tokens are RS256, signed with a key generated here and kept in Pulumi
+	// state, so the JWKS survives pod restarts.
+	const authorizerJwtKey = new tls.PrivateKey("authorizer-jwt", {
+		algorithm: "RSA",
+		rsaBits: 2048,
+	});
+	const authorizerAdminSecret = new random.RandomPassword("authorizer-admin-secret", {
+		length: 40,
+		special: false,
+	});
+	// Decouples at-rest encryption (TOTP seeds) from the JWT key.
+	const authorizerEncryptionKey = new random.RandomPassword("authorizer-encryption-key", {
+		length: 40,
+		special: false,
+	});
+	const authorizerClientSecret = new random.RandomPassword("authorizer-client-secret", {
+		length: 40,
+		special: false,
+	});
+
+	// Google sign-in is optional and turns on once its config is set:
+	// `authorizerGoogleClientId` and the secret `authorizerGoogleClientSecret`,
+	// with `${authorizerUrl}/oauth_callback/google` as an authorized redirect
+	// URI on that OAuth client.
+	const authorizerGoogleClientId = config.get("authorizerGoogleClientId");
+	const authorizerGoogleClientSecret = config.getSecret("authorizerGoogleClientSecret");
+	const googleEnabled = !!authorizerGoogleClientId && !!authorizerGoogleClientSecret;
+
+	// Email (password reset) goes through Amazon SES, sending as the stack's
+	// domain. Easy DKIM's three CNAMEs are created in Cloudflare, so the
+	// identity verifies itself. SES starts in its sandbox, where it only
+	// delivers to verified addresses until production access is requested in
+	// the AWS console.
+	const sesIdentity = new aws.sesv2.EmailIdentity("authorizer-ses-domain", {
+		emailIdentity: baseDomain,
+	});
+	[0, 1, 2].forEach((i) => {
+		const token = sesIdentity.dkimSigningAttributes.tokens.apply((tokens) => tokens![i]);
+		new cloudflare.DnsRecord(`authorizer-ses-dkim-${i}`, {
+			zoneId: cloudflareZoneId,
+			name: pulumi.interpolate`${token}._domainkey.${baseDomain}`,
+			type: "CNAME",
+			content: pulumi.interpolate`${token}.dkim.amazonses.com`,
+			ttl: 300,
+			proxied: false,
+		});
+	});
+	const sesSmtpUser = new aws.iam.User("authorizer-ses", {
+		name: `authorizer-ses-${pulumi.getStack()}`,
+	});
+	new aws.iam.UserPolicy("authorizer-ses-send", {
+		user: sesSmtpUser.name,
+		policy: sesIdentity.arn.apply((arn) => JSON.stringify({
+			Version: "2012-10-17",
+			Statement: [{
+				Effect: "Allow",
+				Action: ["ses:SendRawEmail"],
+				Resource: [arn],
+			}],
+		})),
+	});
+	const sesSmtpAccessKey = new aws.iam.AccessKey("authorizer-ses", {
+		user: sesSmtpUser.name,
+	});
+	const authorizerSmtpHost = `email-smtp.${awsRegion}.amazonaws.com`;
+	const authorizerSmtpUsername = sesSmtpAccessKey.id;
+	const authorizerSmtpPassword = sesSmtpAccessKey.sesSmtpPasswordV4;
+	const authorizerSmtpSender = `noreply@${baseDomain}`;
+
+	const authorizerSecret = new k8s.core.v1.Secret("authorizer-config", {
+		metadata: { name: "authorizer-config", namespace: "default" },
+		type: "Opaque",
+		stringData: {
+			AWS_ACCESS_KEY_ID: authorizerAccessKey.id,
+			AWS_SECRET_ACCESS_KEY: authorizerAccessKey.secret,
+			ADMIN_SECRET: authorizerAdminSecret.result,
+			ENCRYPTION_KEY: authorizerEncryptionKey.result,
+			CLIENT_ID: authorizerWebClientId,
+			CLIENT_SECRET: authorizerClientSecret.result,
+			JWT_PRIVATE_KEY: authorizerJwtKey.privateKeyPem,
+			JWT_PUBLIC_KEY: authorizerJwtKey.publicKeyPem,
+			...(googleEnabled ? { GOOGLE_CLIENT_SECRET: authorizerGoogleClientSecret! } : {}),
+			SMTP_USERNAME: authorizerSmtpUsername,
+			SMTP_PASSWORD: authorizerSmtpPassword,
+		},
+	}, { provider: k8sProvider });
+
+	const authorizerLabels = { app: "authorizer" };
+	const secretEnv = (name: string) => ({
+		name,
+		valueFrom: { secretKeyRef: { name: "authorizer-config", key: name } },
+	});
+	new k8s.apps.v1.Deployment("authorizer-deployment", {
+		metadata: { name: "authorizer" },
+		spec: {
+			selector: { matchLabels: authorizerLabels },
+			// One replica: the in-memory FGA store is per process.
+			replicas: 1,
+			template: {
+				metadata: { labels: authorizerLabels },
+				spec: {
+					containers: [{
+						name: "authorizer",
+						image: authorizerImage,
+						// Authorizer takes flags only, so secrets come in as env vars
+						// and are expanded into the args by Kubernetes.
+						args: [
+							"--env=production",
+							`--url=${authorizerUrl}`,
+							"--database-type=dynamodb",
+							`--aws-region=${awsRegion}`,
+							"--aws-access-key-id=$(AWS_ACCESS_KEY_ID)",
+							"--aws-secret-access-key=$(AWS_SECRET_ACCESS_KEY)",
+							"--fga-store=memory",
+							"--admin-secret=$(ADMIN_SECRET)",
+							"--encryption-key=$(ENCRYPTION_KEY)",
+							// The web app's login client (a stable id: the API trusts it
+							// as first party, see authorizerWebClientId).
+							"--client-id=$(CLIENT_ID)",
+							"--client-secret=$(CLIENT_SECRET)",
+							// Only the web app and Authorizer's own pages (its hosted
+							// login and consent screens call its GraphQL API from here)
+							// may redirect back to or call it.
+							`--allowed-origins=${agonUiUrl},${authorizerUrl}`,
+							// MCP clients register themselves (RFC 7591). They are
+							// public, self-asserted clients, so Authorizer always shows
+							// a consent screen for them.
+							"--enable-dynamic-client-registration",
+							// Agon has no second-factor screens. With MFA on (the default)
+							// a login answers "Proceed to mfa setup" instead of issuing
+							// tokens, which the web app's own form can't complete.
+							"--disable-mfa",
+							"--jwt-type=RS256",
+							"--jwt-private-key=$(JWT_PRIVATE_KEY)",
+							"--jwt-public-key=$(JWT_PUBLIC_KEY)",
+							"--http-port=8080",
+							// Scraped from other pods, never exposed through the ingress.
+							"--metrics-host=0.0.0.0",
+							// The nginx ingress controller's pod network (k3s default
+							// cluster CIDR), so rate limits and audit logs see real
+							// client IPs.
+							"--trusted-proxies=10.42.0.0/16",
+							...(googleEnabled ? [
+								`--google-client-id=${authorizerGoogleClientId}`,
+								"--google-client-secret=$(GOOGLE_CLIENT_SECRET)",
+							] : []),
+							`--smtp-host=${authorizerSmtpHost}`,
+							"--smtp-port=587",
+							"--smtp-username=$(SMTP_USERNAME)",
+							"--smtp-password=$(SMTP_PASSWORD)",
+							`--smtp-sender-email=${authorizerSmtpSender}`,
+							"--smtp-sender-name=Agon",
+						],
+						env: [
+							secretEnv("AWS_ACCESS_KEY_ID"),
+							secretEnv("AWS_SECRET_ACCESS_KEY"),
+							secretEnv("ADMIN_SECRET"),
+							secretEnv("ENCRYPTION_KEY"),
+							secretEnv("CLIENT_ID"),
+							secretEnv("CLIENT_SECRET"),
+							secretEnv("JWT_PRIVATE_KEY"),
+							secretEnv("JWT_PUBLIC_KEY"),
+							...(googleEnabled ? [secretEnv("GOOGLE_CLIENT_SECRET")] : []),
+							secretEnv("SMTP_USERNAME"),
+							secretEnv("SMTP_PASSWORD"),
+						],
+						ports: [{ containerPort: 8080 }],
+						readinessProbe: {
+							httpGet: { path: "/healthz", port: 8080 },
+							// First start creates the DynamoDB tables.
+							initialDelaySeconds: 10,
+							periodSeconds: 10,
+						},
+						livenessProbe: {
+							httpGet: { path: "/healthz", port: 8080 },
+							initialDelaySeconds: 60,
+							periodSeconds: 30,
+						},
+					}],
+				},
+			},
+		},
+	}, { provider: k8sProvider, dependsOn: [authorizerSecret] });
+
+	const authorizerService = new k8s.core.v1.Service("authorizer-service", {
+		metadata: { name: "authorizer" },
+		spec: {
+			selector: authorizerLabels,
+			ports: [{ port: 8080, targetPort: 8080 }],
+		},
+	}, { provider: k8sProvider });
+
+	new k8s.networking.v1.Ingress("authorizer-ingress", {
+		metadata: {
+			namespace: "default",
+			annotations: {
+				"kubernetes.io/ingress.class": "nginx",
+				"cert-manager.io/cluster-issuer": issuer.metadata.name,
+			},
+		},
+		spec: {
+			tls: [{ hosts: [authorizerDomain], secretName: "authorizer-cert" }],
+			rules: [{
+				host: authorizerDomain,
+				http: {
+					paths: [{
+						path: "/",
+						pathType: "Prefix",
+						backend: { service: { name: authorizerService.metadata.name, port: { number: 8080 } } },
+					}],
+				},
+			}],
+		},
+	}, { provider: k8sProvider, dependsOn: [ctrl] });
+
+	// Dynamic client registration goes to the API first, which turns a request
+	// for a confidential client into a public one (Authorizer refuses those) and
+	// relays the rest to Authorizer. Everything else on this host is Authorizer.
+	new k8s.networking.v1.Ingress("authorizer-register-ingress", {
+		metadata: {
+			namespace: "default",
+			annotations: {
+				"kubernetes.io/ingress.class": "nginx",
+				// Shares `authorizer-cert` with `authorizer-ingress`, which carries
+				// the cert-manager annotation.
+			},
+		},
+		spec: {
+			tls: [{ hosts: [authorizerDomain], secretName: "authorizer-cert" }],
+			rules: [{
+				host: authorizerDomain,
+				http: {
+					paths: [{
+						path: "/oauth/register",
+						pathType: "Exact",
+						backend: { service: { name: service.metadata.name, port: { number: 7000 } } },
+					}],
+				},
+			}],
+		},
+	}, { provider: k8sProvider, dependsOn: [ctrl] });
+
+	module.exports.authorizerUrl = authorizerUrl;
+	module.exports.authorizerAdminSecret = pulumi.secret(authorizerAdminSecret.result);
+}

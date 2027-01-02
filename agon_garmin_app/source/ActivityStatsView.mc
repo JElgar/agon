@@ -7,9 +7,10 @@ import Toybox.Timer;
 
 //! Shows the underlying Garmin activity recording's own live stats
 //! (current-half time, total time, distance, heart rate) alongside the
-//! football score — the second match page, paged to with up/down from
-//! the score screen (see `agonDelegate.onNextPage`), the way a native
-//! Garmin activity cycles its data screens.
+//! football score — the second match page (`HeartRateStatsView` is the
+//! third), paged to with up/down from the score screen (see
+//! `agonDelegate.onNextPage`), the way a native Garmin activity cycles
+//! its data screens.
 //!
 //! Laid out as a boxed 2x2 grid with thin divider lines under a small
 //! score/period header — the same "gridded fields" look a stock Garmin
@@ -52,7 +53,7 @@ class ActivityStatsView extends WatchUi.View {
     const RECT_CONTENT_MARGIN = 14;
     //! Fraction of the content area's height given to the score/period
     //! header above the stat grid.
-    const HEADER_FRACTION = 0.24;
+    const HEADER_FRACTION = 0.34;
 
     var _pollTimer as Timer.Timer?;
     var _tickCount as Number;
@@ -113,15 +114,19 @@ class ActivityStatsView extends WatchUi.View {
         var y = bounds[1];
         var w = bounds[2];
         var h = bounds[3];
-        var headerHeight = (h * HEADER_FRACTION).toNumber();
+        // With a sub-window taking the top of the screen there's no room
+        // left for the score header; the score page already shows it.
+        var headerHeight = ScreenInsets.topInset() > 0 ? 0 : (h * HEADER_FRACTION).toNumber();
         var gridY = y + headerHeight;
         var gridHeight = h - headerHeight;
 
-        drawHeader(dc, x, y, w, headerHeight);
+        if (headerHeight > 0) {
+            drawHeader(dc, x, y, w, headerHeight);
 
-        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawLine(x, gridY, x + w, gridY);
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawLine(x, gridY, x + w, gridY);
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        }
 
         drawStatGrid(dc, x, gridY, w, gridHeight, info);
     }
@@ -136,26 +141,36 @@ class ActivityStatsView extends WatchUi.View {
         var height = dc.getHeight();
         if (System.getDeviceSettings().screenShape == System.SCREEN_SHAPE_RECTANGLE) {
             var m = RECT_CONTENT_MARGIN;
-            return [m, m, width - 2 * m, height - 2 * m];
+            return belowSubscreen([m, m, width - 2 * m, height - 2 * m]);
         }
         var shorterSide = width;
         if (height < shorterSide) {
             shorterSide = height;
         }
         var side = (shorterSide * ROUND_CONTENT_FRACTION).toNumber();
-        return [(width - side) / 2, (height - side) / 2, side, side];
+        return belowSubscreen([(width - side) / 2, (height - side) / 2, side, side]);
+    }
+
+    //! `bounds` moved down so it starts below the sub-window some watches
+    //! have in the top corner (see ScreenInsets), keeping its bottom edge.
+    function belowSubscreen(bounds as Array<Number>) as Array<Number> {
+        var top = ScreenInsets.topInset();
+        if (top <= bounds[1]) {
+            return bounds;
+        }
+        return [bounds[0], top, bounds[2], bounds[1] + bounds[3] - top];
     }
 
     //! Score first, then period, both small — `agonView` is the primary
     //! place to read either, this is just "while I'm here".
     function drawHeader(dc as Dc, x as Number, y as Number, w as Number, h as Number) as Void {
         var cx = x + w / 2;
-        var scoreY = y + (h * 30) / 100;
-        var periodY = y + (h * 75) / 100;
+        var scoreY = y + (h * 38) / 100;
+        var periodY = y + (h * 82) / 100;
 
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(
-            cx, scoreY, Graphics.FONT_XTINY, scoreLabel(),
+            cx, scoreY, fitFont(dc, scoreLabel(), w, [Graphics.FONT_LARGE, Graphics.FONT_MEDIUM, Graphics.FONT_SMALL, Graphics.FONT_XTINY]), scoreLabel(),
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
         );
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
@@ -170,6 +185,11 @@ class ActivityStatsView extends WatchUi.View {
     //! data screen's own fields are. Order is reading order: time (this
     //! screen's original primary stat) top, effort/distance bottom.
     function drawStatGrid(dc as Dc, x as Number, y as Number, w as Number, h as Number, info as Activity.Info) as Void {
+        var sub = ScreenInsets.subscreenBounds();
+        if (sub != null) {
+            drawSubscreenGrid(dc, sub, info);
+            return;
+        }
         var halfW = w / 2;
         var halfH = h / 2;
         var rightW = w - halfW;
@@ -181,8 +201,44 @@ class ActivityStatsView extends WatchUi.View {
 
         drawTimeBox(dc, x, y, halfW, halfH, "HALF", durationLabel(getApp().activityRecorder.currentHalfTimerTimeMs()));
         drawTimeBox(dc, x + halfW, y, rightW, halfH, "TOTAL", durationLabel(info.timerTime));
-        drawTextBox(dc, x, y + halfH, halfW, bottomH, "DIST", distanceLabel(info.elapsedDistance));
-        drawTextBox(dc, x + halfW, y + halfH, rightW, bottomH, "HR", heartRateLabel(info.currentHeartRate));
+        drawTimeBox(dc, x, y + halfH, halfW, bottomH, "DIST " + distanceUnit(), distanceLabel(info.elapsedDistance));
+        drawTimeBox(dc, x + halfW, y + halfH, rightW, bottomH, "HR bpm", heartRateLabel(info.currentHeartRate));
+    }
+
+    //! Layout for watches with a sub-window in the top-right corner: heart
+    //! rate inside it, half time beside it, and total time and distance
+    //! side by side underneath.
+    function drawSubscreenGrid(dc as Dc, sub as Array<Number>, info as Activity.Info) as Void {
+        var width = dc.getWidth();
+        var height = dc.getHeight();
+        var subX = sub[0];
+        var subY = sub[1];
+        var subW = sub[2];
+        var subH = sub[3];
+
+        var hrText = heartRateLabel(info.currentHeartRate);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(
+            subX + subW / 2, subY + subH / 2 - dc.getFontHeight(Graphics.FONT_XTINY) / 2,
+            fitFont(dc, hrText, subW - 12, [Graphics.FONT_SMALL, Graphics.FONT_XTINY]), hrText,
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+        );
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(
+            subX + subW / 2, subY + subH / 2 + dc.getFontHeight(Graphics.FONT_SMALL) / 2,
+            Graphics.FONT_XTINY, "bpm",
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
+        );
+
+        var margin = width / 12;
+        var topH = subY + subH;
+        drawTimeBox(dc, margin, 0, subX - margin, topH, "DIST " + distanceUnit(), distanceLabel(info.elapsedDistance));
+
+        var bottomY = topH + 2;
+        var bottomH = height - bottomY - margin;
+        var colW = (width - 2 * margin) / 2;
+        drawTimeBox(dc, margin, bottomY, colW, bottomH, "HALF", durationLabel(getApp().activityRecorder.currentHalfTimerTimeMs()));
+        drawTimeBox(dc, margin + colW, bottomY, colW, bottomH, "TOTAL", durationLabel(info.timerTime));
     }
 
     //! A boxed field whose value is pure digits/colon (mm:ss) — safe to
@@ -196,29 +252,31 @@ class ActivityStatsView extends WatchUi.View {
         var valueY = y + (h * 65) / 100;
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.drawText(
-            cx, valueY, Graphics.FONT_NUMBER_MILD, value,
+            cx, valueY, fitFont(dc, value, w, [Graphics.FONT_SMALL, Graphics.FONT_XTINY]), value,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
         );
     }
 
-    //! A boxed field whose value has real letters in it (a unit suffix —
-    //! "km"/"mi"/"bpm"). Garmin's number fonts only have glyphs for
-    //! digits/colon/decimal point, so these two need a regular text font
-    //! instead — same reason this view's very first version used
-    //! `FONT_SMALL`/`FONT_XTINY` rather than a number font for these.
-    function drawTextBox(dc as Dc, x as Number, y as Number, w as Number, h as Number, label as String, value as String) as Void {
-        drawBoxLabel(dc, x, y, w, h, label);
-        var cx = x + w / 2;
-        var valueY = y + (h * 65) / 100;
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(
-            cx, valueY, Graphics.FONT_MEDIUM, value,
-            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER
-        );
+    //! The first font in `fonts` (largest first) whose rendering of `text`
+    //! fits within `maxWidth` minus a small margin, or the last (smallest)
+    //! one if none do. Stat values are sized this way, not with one fixed
+    //! font, because how wide e.g. "1:03:14" or "148 bpm" renders varies
+    //! with each watch's fonts and screen, and the grid cells are only
+    //! half the content width.
+    function fitFont(dc as Dc, text as String, maxWidth as Number, fonts as Array) as Graphics.FontType {
+        var limit = maxWidth - maxWidth / 10;
+        var i = 0;
+        while (i < fonts.size() - 1) {
+            if (dc.getTextWidthInPixels(text, fonts[i] as Graphics.FontType) <= limit) {
+                return fonts[i] as Graphics.FontType;
+            }
+            i += 1;
+        }
+        return fonts[fonts.size() - 1] as Graphics.FontType;
     }
 
     //! The small caps label near the top of a boxed field — shared by
-    //! `drawTimeBox`/`drawTextBox` so both draw it identically.
+    //! `drawTimeBox` for each of the four boxes.
     function drawBoxLabel(dc as Dc, x as Number, y as Number, w as Number, h as Number, label as String) as Void {
         var cx = x + w / 2;
         var labelY = y + (h * 24) / 100;
@@ -254,25 +312,28 @@ class ActivityStatsView extends WatchUi.View {
     //! `System.DeviceSettings.distanceUnits`) — never hardcoded, since
     //! this app's product list spans plenty of watches sold in
     //! statute-unit markets.
+    function distanceUnit() as String {
+        var isStatute = System.getDeviceSettings().distanceUnits == System.UNIT_STATUTE;
+        return isStatute ? "mi" : "km";
+    }
+
     function distanceLabel(elapsedDistanceMeters as Float?) as String {
         if (elapsedDistanceMeters == null) {
-            return "-- km";
+            return "--";
         }
         var meters = elapsedDistanceMeters as Float;
         var isStatute = System.getDeviceSettings().distanceUnits == System.UNIT_STATUTE;
         if (isStatute) {
-            var miles = meters / 1609.34;
-            return miles.format("%.2f") + " mi";
+            return (meters / 1609.34).format("%.2f");
         }
-        var km = meters / 1000.0;
-        return km.format("%.2f") + " km";
+        return (meters / 1000.0).format("%.2f");
     }
 
     function heartRateLabel(currentHeartRate as Number?) as String {
         if (currentHeartRate == null) {
-            return "-- bpm";
+            return "--";
         }
-        return (currentHeartRate as Number).toString() + " bpm";
+        return (currentHeartRate as Number).toString();
     }
 }
 
@@ -298,7 +359,11 @@ class ActivityStatsDelegate extends WatchUi.BehaviorDelegate {
     }
 
     function onNextPage() as Boolean {
-        WatchUi.switchToView(new agonView(), new agonDelegate(), WatchUi.SLIDE_UP);
+        if (!ScreenInsets.hasHeartRatePage()) {
+            WatchUi.switchToView(new agonView(), new agonDelegate(), WatchUi.SLIDE_UP);
+            return true;
+        }
+        WatchUi.switchToView(new HeartRateStatsView(), new HeartRateStatsDelegate(), WatchUi.SLIDE_UP);
         return true;
     }
 

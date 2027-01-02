@@ -52,6 +52,8 @@ pub struct MatchFilters<'a> {
     /// (whatever the invitation status). Also the subject of each hit's
     /// [`MatchHit::outcome`].
     pub participant: Option<&'a str>,
+    /// Only request line-ups for the caller's own history.
+    pub include_lineup: bool,
     /// Matches these teams played in: any one of them, or every one when
     /// `all_teams` is set (head-to-head).
     pub team_ids: &'a [&'a str],
@@ -79,6 +81,7 @@ pub fn search_query(filters: MatchFilters, offset: u32, size: u32) -> Value {
         from,
         to,
         participant,
+        include_lineup,
         team_ids,
         all_teams,
         kind,
@@ -137,6 +140,9 @@ pub fn search_query(filters: MatchFilters, offset: u32, size: u32) -> Value {
     let mut source = SOURCE_FIELDS.to_vec();
     if participant.is_some() {
         source.extend(OUTCOME_FIELDS);
+        if include_lineup {
+            source.extend(["sides.side_id", "sides.player_ids", "sides.outcome"]);
+        }
     }
     let dir = if ascending { "asc" } else { "desc" };
     json!({
@@ -156,6 +162,17 @@ pub struct MatchHit {
     pub row: MatchRow,
     /// `None` without a `participant`, or until the score is confirmed.
     pub outcome: Option<ParticipantOutcome>,
+    pub lineup: Option<PlayedSide>,
+}
+
+/// Unlike the invitation-aware outcome lists, these are the account
+/// holders who actually occupied a spot. Only confirmed sides have an outcome.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PlayedSide {
+    pub side_id: String,
+    #[serde(default)]
+    pub player_ids: Vec<String>,
+    outcome: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,6 +186,8 @@ pub enum ParticipantOutcome {
 /// them.
 #[derive(Debug, Default, Deserialize)]
 struct OutcomeLists {
+    #[serde(default)]
+    sides: Vec<PlayedSide>,
     #[serde(default)]
     winning_participant_ids: Vec<String>,
     #[serde(default)]
@@ -186,9 +205,17 @@ pub fn parse_search(resp: &Value, participant: Option<&str>) -> (Vec<MatchHit>, 
         .flatten()
         .filter_map(|h| {
             let row: MatchRow = serde_json::from_value(h["_source"].clone()).ok()?;
+            let mut lineup = None;
             let outcome = participant.and_then(|p| {
                 let lists: OutcomeLists =
                     serde_json::from_value(h["_source"].clone()).unwrap_or_default();
+                // As for match_stats, prefer the winning side if a player
+                // occupied slots on more than one side.
+                lineup = lists
+                    .sides
+                    .into_iter()
+                    .filter(|s| s.outcome.is_some() && s.player_ids.iter().any(|id| id == p))
+                    .max_by_key(|s| s.outcome.as_deref() == Some("won"));
                 let has = |ids: &[String]| ids.iter().any(|id| id == p);
                 if has(&lists.winning_participant_ids) {
                     Some(ParticipantOutcome::Won)
@@ -200,7 +227,11 @@ pub fn parse_search(resp: &Value, participant: Option<&str>) -> (Vec<MatchHit>, 
                     None
                 }
             });
-            Some(MatchHit { row, outcome })
+            Some(MatchHit {
+                row,
+                outcome,
+                lineup,
+            })
         })
         .collect();
     let total = resp["hits"]["total"]["value"].as_u64().unwrap_or(0);
@@ -395,5 +426,41 @@ mod tests {
                 None
             ]
         );
+    }
+
+    #[test]
+    fn lineup_requires_a_confirmed_spot_not_just_an_invitation() {
+        let response = json!({"hits":{"hits":[{"_source":{
+            "match_id":"m","name":"Cup","sport":"football","status":"completed",
+            "starts_at":"2025-06-15T10:00:00Z",
+            "winning_participant_ids":["invited","me"],
+            "sides":[
+                {"side_id":"a","player_ids":["me","mate"],"outcome":"won"},
+                {"side_id":"b","player_ids":["me"],"outcome":"lost"},
+                {"side_id":"c","player_ids":["pending"]}
+            ]
+        }}]}});
+        let side = |id| parse_search(&response, Some(id)).0.remove(0).lineup;
+        assert_eq!(side("me").unwrap().player_ids, ["me", "mate"]);
+        assert!(side("invited").is_none());
+        assert!(side("pending").is_none());
+        for include_lineup in [false, true] {
+            let query = search_query(
+                MatchFilters {
+                    participant: Some("me"),
+                    include_lineup,
+                    ..Default::default()
+                },
+                0,
+                50,
+            );
+            assert_eq!(
+                query["_source"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("sides.player_ids")),
+                include_lineup
+            );
+        }
     }
 }

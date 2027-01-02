@@ -30,8 +30,9 @@ function isoToTime(iso: string): string {
  * local, which is what made the single combined editor confusing enough
  * that this split exists.
  *
- * Saves this match (via `PATCH /matches/{id}`) then, from the same submit,
- * every future occurrence in the series (`GET
+ * Saves the series itself (`PATCH /match-series/{series_id}`, so matches
+ * generated later get the changes), this match (`PATCH /matches/{id}`) and
+ * every future occurrence already generated (`GET
  * /match-series/{series_id}/occurrences`) — the same fields, plus the new
  * time of day applied to each occurrence's own date rather than overwriting
  * it outright.
@@ -50,7 +51,7 @@ export function MatchSeriesDetailsEditor({
   const [description, setDescription] = useState(match.description)
   const [time, setTime] = useState(isoToTime(match.starts_at))
 
-  const [location, setLocation] = useState<LocationValue | null>(
+  const [initialLocation] = useState<LocationValue | null>(
     match.location
       ? {
           text: match.location.text,
@@ -61,6 +62,7 @@ export function MatchSeriesDetailsEditor({
         }
       : null,
   )
+  const [location, setLocation] = useState(initialLocation)
 
   const existingHeaderAssetIds = match.header_photos.map((p) => p.asset_id!)
   const [headerAssetIds, setHeaderAssetIds] = useState<string[]>(existingHeaderAssetIds)
@@ -77,7 +79,7 @@ export function MatchSeriesDetailsEditor({
       if (JSON.stringify(headerAssetIds) !== JSON.stringify(existingHeaderAssetIds)) {
         body.header_photo_asset_ids = headerAssetIds
       }
-      if (JSON.stringify(location) !== JSON.stringify(match.location ?? null)) {
+      if (JSON.stringify(location) !== JSON.stringify(initialLocation)) {
         if (location) body.location = location
       }
 
@@ -90,6 +92,21 @@ export function MatchSeriesDetailsEditor({
       }
 
       if (Object.keys(body).length === 0) return // nothing changed
+
+      // The series first: it's what later matches are generated from, and
+      // saving it before listing means one generated meanwhile is either
+      // already up to date or in the list below.
+      const series = await fetchClient.PATCH('/match-series/{series_id}', {
+        params: { path: { series_id: match.series_id! } },
+        body: {
+          name: body.name,
+          description: body.description,
+          location: body.location,
+          starts_at: body.starts_at,
+          header_photo_asset_ids: body.header_photo_asset_ids,
+        },
+      })
+      if (series.error) throw new Error('Failed to save changes to the series')
 
       const { error } = await fetchClient.PATCH('/matches/{match_id}', {
         params: { path: { match_id: match.id } },

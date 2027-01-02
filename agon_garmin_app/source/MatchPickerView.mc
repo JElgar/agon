@@ -50,11 +50,17 @@ function buildMatchList(items as Array) as Array {
             if (name == null || (name as String).length() == 0) {
                 name = "Match";
             }
+            var tournament = item.get("tournament");
+            var round = null;
+            if (tournament != null) {
+                round = (tournament as Dictionary).get("round");
+            }
             matches = matches.add({
                 "id" => id,
                 "name" => name,
                 "starts_at" => item.get("starts_at"),
-                "status" => item.get("status")
+                "status" => item.get("status"),
+                "round" => round
             });
         }
         i += 1;
@@ -65,6 +71,9 @@ function buildMatchList(items as Array) as Array {
 //! Weekday abbreviations for `matchSubLabel`, indexed by
 //! `Gregorian.Info.day_of_week - 1` (that field is 1 = Sunday).
 const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+//! Month abbreviations for `matchSubLabel`, indexed by `Gregorian.Info.month - 1`.
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 //! `starts_at` parsed into a `Time.Moment`, or `null` if it's missing or
 //! unparseable — see `parseIso` (`LiveApiClient.mc`), reused here rather
@@ -95,12 +104,33 @@ function matchIsToday(match as Dictionary) as Boolean {
     return info.year == nowInfo.year && info.month == nowInfo.month && info.day == nowInfo.day;
 }
 
+//! Whether `starts_at` falls on the watch's next local calendar day.
+function matchIsTomorrow(match as Dictionary) as Boolean {
+    var moment = matchStartsAtMoment(match);
+    if (moment == null) {
+        return false;
+    }
+    var info = Gregorian.info(moment as Time.Moment, Time.FORMAT_SHORT);
+    var tomorrow = Gregorian.info(Time.now().add(new Time.Duration(86400)), Time.FORMAT_SHORT);
+    return info.year == tomorrow.year && info.month == tomorrow.month && info.day == tomorrow.day;
+}
+
 //! The menu row's sub-label: "Live now" for an in-progress match
 //! (status, not time, is what the wearer needs to see — the kickoff time
 //! of a match already underway isn't useful), otherwise the local
-//! kickoff time, "Today HH:MM" for today's matches and "<weekday>
-//! HH:MM" otherwise. "" if `starts_at` is missing/unparseable.
+//! kickoff time: "Today HH:MM", "Tomorrow HH:MM", or
+//! "<weekday> <day> <month> HH:MM" (e.g. "Mon 14 Dec 19:00") otherwise, so
+//! weekly matches on the same weekday and time stay distinguishable. "" if `starts_at` is missing/unparseable.
 function matchSubLabel(match as Dictionary) as String {
+    var label = matchTimeLabel(match);
+    var round = match.get("round");
+    if (round != null) {
+        return "Round " + ((round as Number) + 1) + " · " + label;
+    }
+    return label;
+}
+
+function matchTimeLabel(match as Dictionary) as String {
     if (matchIsLive(match)) {
         return "Live now";
     }
@@ -113,7 +143,10 @@ function matchSubLabel(match as Dictionary) as String {
     if (matchIsToday(match)) {
         return "Today " + timePart;
     }
-    return WEEKDAY_NAMES[info.day_of_week - 1] + " " + timePart;
+    if (matchIsTomorrow(match)) {
+        return "Tomorrow " + timePart;
+    }
+    return WEEKDAY_NAMES[info.day_of_week - 1] + " " + info.day + " " + MONTH_NAMES[info.month - 1] + " " + timePart;
 }
 
 //! Orders the picker list: today's matches first, then live matches,
@@ -268,6 +301,14 @@ class MatchPickerView extends WatchUi.View {
                 }
             }
         }
+        // `/users/me` is the first authenticated call, so a token the
+        // server rejects shows up here: 401 (unknown signing key), 404
+        // (its pairing was revoked) or -400, which is how the device
+        // reports a non-JSON error body such as the 401's.
+        if (responseCode == 401 || responseCode == 404 || responseCode == -400) {
+            getApp().onUnpaired();
+            return;
+        }
         setStatus("Couldn't load matches.", "Select to retry.");
     }
 
@@ -390,6 +431,7 @@ class MatchMenuDelegate extends WatchUi.Menu2InputDelegate {
             // comment on why this is set once here rather than passed
             // into populateFrom itself.
             getApp().matchContext.setMyUserId(_userId);
+            getApp().tournamentFollower.reset();
             getApp().matchContext.populateFrom(match);
             getApp().liveApiClient.setMatch(getApp().matchContext.matchId);
             // Start acquiring a GPS fix now, while the wearer waits for

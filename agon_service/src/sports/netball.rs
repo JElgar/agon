@@ -5,36 +5,31 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 
-use poem_openapi::{Enum, Object, Union};
+use poem_openapi::Object;
 
 use agon_services_core::sports::netball::{Netball, NetballBestsRecord, NetballSideResultRecord};
 use agon_services_core::sports::netball::{
     NetballFormatRecord, NetballFoulEventRecord, NetballFoulKindRecord, NetballGoalEventRecord,
     NetballLiveEventRecord, NetballMatchStatsRecord, NetballPeriodEventRecord, NetballPeriodRecord,
-    NetballPositionRecord, NetballScoreRecord, NetballStatsRecord,
+    NetballPositionRecord, NetballScoreRecord,
 };
 
-use crate::GenericPlayerStats;
-use crate::mapping::{generic_stats_from_record, parse_ts, parse_ts_opt};
+use crate::mapping::{parse_ts, parse_ts_opt};
 use crate::sports::Sport;
+use agon_core::netball as scoring;
+use agon_core::sport::Sport as CoreSport;
 
 impl Sport for Netball {
     type Score = NetballScore;
     type Format = NetballFormat;
     type LiveEvent = NetballLiveEvent;
-    type PlayerStats = NetballPlayerStats;
     type MatchStats = NetballMatchStats;
     type Bests = NetballBests;
     type SideResult = NetballSideResult;
 
-    fn new_score() -> NetballScore {
+    fn new_score(side_ids: &[String]) -> NetballScore {
         NetballScore {
-            score: HashMap::new(),
-            goals: Some(Vec::new()),
-            fouls: Some(Vec::new()),
-            period: None,
-            period_times: Some(HashMap::new()),
-            period_scores: Some(HashMap::new()),
+            inner: <scoring::Netball as CoreSport>::new_score(side_ids),
             players: HashMap::new(),
         }
     }
@@ -43,46 +38,13 @@ impl Sport for Netball {
         score: &mut NetballScore,
         occurred_at: DateTime<Utc>,
         event: &NetballLiveEvent,
-        _format: Option<&NetballFormat>,
+        format: Option<&NetballFormat>,
     ) {
-        match event {
-            NetballLiveEvent::Goal(g) => {
-                *score.score.entry(g.side_id.clone()).or_insert(0) +=
-                    if g.two_points { 2 } else { 1 };
-                // Stamp with the envelope's own `occurred_at` — the
-                // recording device's clock — regardless of whatever (if
-                // anything) the client sent in the payload itself. This is
-                // what makes `occurred_at`, not the quarter-relative
-                // `minute`, the authoritative order for a live-scored goal
-                // (see `NetballGoalEvent::occurred_at`'s doc comment).
-                let mut g = g.clone();
-                g.occurred_at = Some(occurred_at);
-                score.goals.get_or_insert_with(Vec::new).push(g);
-            }
-            NetballLiveEvent::Foul(fo) => {
-                let mut fo = fo.clone();
-                fo.occurred_at = Some(occurred_at);
-                score.fouls.get_or_insert_with(Vec::new).push(fo);
-            }
-            NetballLiveEvent::Period(p) => {
-                score
-                    .period_times
-                    .get_or_insert_with(HashMap::new)
-                    .insert(p.period, occurred_at);
-                score
-                    .period_scores
-                    .get_or_insert_with(HashMap::new)
-                    .insert(p.period, p.score.clone());
-                // The one line that unifies both live-scoring methods — see
-                // `NetballPeriodEvent::score`'s doc comment.
-                score.score = p.score.clone();
-                score.period = Some(p.period);
-            }
-        }
+        <scoring::Netball as CoreSport>::apply_event(&mut score.inner, occurred_at, event, format);
     }
 
     fn winner(score: &NetballScore, side_ids: &[String]) -> Option<String> {
-        crate::two_side_winner(side_ids, |sid| *score.score.get(sid).unwrap_or(&0) as i64)
+        <scoring::Netball as CoreSport>::winner(&score.inner, side_ids)
     }
 
     fn side_ids(score: &NetballScore) -> Vec<&str> {
@@ -166,19 +128,21 @@ impl Sport for Netball {
             None => None,
         };
         Some(NetballScore {
-            score,
-            goals,
-            fouls,
-            period: s.period,
-            period_times: s.period_times.clone(),
-            period_scores,
+            inner: scoring::NetballScore {
+                score,
+                goals,
+                fouls,
+                period: s.period,
+                period_times: s.period_times.clone(),
+                period_scores,
+            },
             players: HashMap::new(),
         })
     }
 
     fn set_players(
         score: &mut NetballScore,
-        resolved: HashMap<String, crate::RosterPreviewPlayer>,
+        resolved: HashMap<String, crate::models::RosterPreviewPlayer>,
     ) {
         score.players = resolved;
     }
@@ -215,27 +179,29 @@ impl Sport for Netball {
 
     fn score_from_record(rec: &NetballScoreRecord) -> NetballScore {
         NetballScore {
-            score: rec.score.clone(),
-            goals: rec
-                .goals
-                .as_ref()
-                .map(|gs| gs.iter().map(goal_event_from_record).collect()),
-            fouls: rec
-                .fouls
-                .as_ref()
-                .map(|fs| fs.iter().map(foul_event_from_record).collect()),
-            period: rec.period.as_ref().map(period_from_record),
-            period_times: rec.period_times.as_ref().map(|pts| {
-                pts.iter()
-                    .map(|(p, t)| (period_from_record(p), parse_ts(t)))
-                    .collect()
-            }),
-            period_scores: rec.period_scores.as_ref().map(|pss| {
-                pss.iter()
-                    .map(|(p, entries)| (period_from_record(p), entries.clone()))
-                    .collect()
-            }),
-            // Not stored — `Api::hydrate_score_players` fills this afterward.
+            inner: scoring::NetballScore {
+                score: rec.score.clone(),
+                goals: rec
+                    .goals
+                    .as_ref()
+                    .map(|gs| gs.iter().map(goal_event_from_record).collect()),
+                fouls: rec
+                    .fouls
+                    .as_ref()
+                    .map(|fs| fs.iter().map(foul_event_from_record).collect()),
+                period: rec.period.as_ref().map(period_from_record),
+                period_times: rec.period_times.as_ref().map(|pts| {
+                    pts.iter()
+                        .map(|(p, t)| (period_from_record(p), parse_ts(t)))
+                        .collect()
+                }),
+                period_scores: rec.period_scores.as_ref().map(|pss| {
+                    pss.iter()
+                        .map(|(p, entries)| (period_from_record(p), entries.clone()))
+                        .collect()
+                }),
+            },
+            // Not stored — `crate::hydrate::hydrate_score_players` fills this afterward.
             players: HashMap::new(),
         }
     }
@@ -282,13 +248,6 @@ impl Sport for Netball {
         }
     }
 
-    fn stats_from_record(rec: &NetballStatsRecord) -> NetballPlayerStats {
-        NetballPlayerStats {
-            common: generic_stats_from_record(&rec.common),
-            goals: rec.goals as i32,
-        }
-    }
-
     fn bests_from_record(_: &NetballBestsRecord) -> NetballBests {
         NetballBests {}
     }
@@ -307,260 +266,33 @@ impl Sport for Netball {
 
 // ---- API types ----------------------------------------------------------
 
-#[derive(Object, Clone)]
-pub struct NetballFormat {
-    /// Quarters per match — normally 4; some social leagues play 2 longer
-    /// halves instead, so this isn't hardcoded to 4.
-    pub num_quarters: u32,
-    /// Minutes per quarter, e.g. 15 for a standard game or 12 for Fast5.
-    pub quarter_length_minutes: u32,
-    /// Whether a goal from the two-point zone counts double (Fast5/Netball
-    /// Superleague Power Play rules). `false` for standard scoring, where
-    /// every goal is worth one regardless of where it's shot from.
-    pub two_point_zone: bool,
-    /// Whether an extra period is played (typically "first to score" /
-    /// golden goal) if the match is level after full time.
-    pub extra_time: bool,
-}
+pub use agon_core::netball::{
+    NetballFormat, NetballFoulEvent, NetballFoulKind, NetballGoalEvent, NetballLiveEvent,
+    NetballPeriod, NetballPeriodEvent, NetballPosition,
+};
 
-/// GS/GA are the only positions that can legally shoot, but (same stance as
-/// `CricketFormat`'s doc comment) that isn't enforced here — purely
-/// descriptive, for stat display.
-#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[oai(rename_all = "snake_case")]
-pub enum NetballPosition {
-    GoalShooter,
-    GoalAttack,
-    WingAttack,
-    Centre,
-    WingDefence,
-    GoalDefence,
-    GoalKeeper,
-}
-
-#[derive(Object, Clone)]
-pub struct NetballGoalEvent {
-    /// The side this goal counts for.
-    pub side_id: String,
-    pub scorer_player_id: Option<String>,
-    pub scorer_position: Option<NetballPosition>,
-    /// Fast5/Power-Play-style two-point zone. `false` for standard scoring,
-    /// where every goal is worth one.
-    pub two_points: bool,
-    /// Free-text minutes-into-the-match, only ever set by a manually logged
-    /// historical result (no live clock to timestamp against — see
-    /// `agon_ui`'s `NetballScoreFields`). A live-scored goal leaves this
-    /// unset; `occurred_at` is its source of truth instead.
-    pub minute: Option<u32>,
-    /// When this actually happened, wall-clock — always overwritten by the
-    /// server from the live event envelope's own `occurred_at` for anything
-    /// recorded through `/live/events` (see `Netball::apply_event`),
-    /// ignoring whatever a client sends here. `None` for a manually logged
-    /// historical result, same as `minute` above.
-    ///
-    /// This — not the quarter-relative `minute` — is what the events list
-    /// sorts by: `minute` resets every quarter, so sorting on it alone
-    /// scrambles a match's later quarters in with its earlier ones. Second
-    /// precision (not just minutes) also means two goals recorded a few
-    /// seconds apart no longer collide on the same displayed time.
-    pub occurred_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
-#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
-#[oai(rename_all = "snake_case")]
-pub enum NetballFoulKind {
-    Contact,
-    Obstruction,
-    Footwork,
-    Offside,
-    HeldBall,
-    Other,
-}
-
-/// A non-scoring infringement — recorded for stats only, same role as
-/// `FootballCardEvent`. Doesn't touch `score`.
-#[derive(Object, Clone)]
-pub struct NetballFoulEvent {
-    /// The side penalised (the conceding side, not the side benefiting).
-    pub side_id: String,
-    /// The offending player, when tracked — a casual scorer may log fouls
-    /// against the side only.
-    pub player_id: Option<String>,
-    /// Named `foul_kind`, not `kind` — `NetballLiveEvent`'s own
-    /// discriminator (`Goal`/`Foul`/`Period`) is itself called `kind`, and
-    /// nesting a *second*, differently-typed `kind` field inside the `Foul`
-    /// variant would collide with it once flattened onto the same JSON
-    /// object (the two would fight over one wire key). `NetballGoalEvent`
-    /// has no such field, so it doesn't need the same care.
-    pub foul_kind: NetballFoulKind,
-    /// Same convention as `NetballGoalEvent::minute` — manual entry only.
-    pub minute: Option<u32>,
-    /// Same convention as `NetballGoalEvent::occurred_at` — the source of
-    /// truth for a live-scored foul's time and sort order.
-    pub occurred_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
-/// A netball match's quarters, plus an optional golden-goal-style decider if
-/// still level after full time — same shape/role as `FootballPeriod`.
-///
-/// Each quarter after the first has its own explicit `*Start` marker rather
-/// than the *End* marker before it doubling as the next quarter's start —
-/// unlike football's, netball's breaks (and half-time) are a real interval
-/// of unknown length, not a token gap, so the scorer has to tap "start" once
-/// play actually resumes. `ExtraTimeStart` already worked this way (the
-/// existing precedent this follows); `Start` itself doesn't need a separate
-/// pre-match marker since there's no "break" before the match has begun.
-#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[oai(rename_all = "snake_case")]
-pub enum NetballPeriod {
-    /// First centre pass — the moment the match clock actually starts.
-    Start,
-    QuarterOneEnd,
-    /// The 2nd quarter actually starting, after the break following
-    /// `QuarterOneEnd` — see the enum's doc comment.
-    QuarterTwoStart,
-    /// = half time.
-    QuarterTwoEnd,
-    /// The 3rd quarter (2nd half) actually starting, after half-time.
-    QuarterThreeStart,
-    QuarterThreeEnd,
-    /// The 4th quarter actually starting, after the break following
-    /// `QuarterThreeEnd`.
-    QuarterFourStart,
-    FullTime,
-    ExtraTimeStart,
-    ExtraTimeEnd,
-}
-
-/// `ToString`/`FromStr` (via `Display`) mirroring the `#[oai(rename_all =
-/// "snake_case")]` wire form above — needed so `NetballPeriod` can be used as
-/// a `HashMap` key (`period_times`/`period_scores`), which poem-openapi
-/// represents as a plain JSON object keyed by this string form. Same
-/// convention as `FootballPeriod`.
-impl std::fmt::Display for NetballPeriod {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            NetballPeriod::Start => "start",
-            NetballPeriod::QuarterOneEnd => "quarter_one_end",
-            NetballPeriod::QuarterTwoStart => "quarter_two_start",
-            NetballPeriod::QuarterTwoEnd => "quarter_two_end",
-            NetballPeriod::QuarterThreeStart => "quarter_three_start",
-            NetballPeriod::QuarterThreeEnd => "quarter_three_end",
-            NetballPeriod::QuarterFourStart => "quarter_four_start",
-            NetballPeriod::FullTime => "full_time",
-            NetballPeriod::ExtraTimeStart => "extra_time_start",
-            NetballPeriod::ExtraTimeEnd => "extra_time_end",
-        })
-    }
-}
-
-impl std::str::FromStr for NetballPeriod {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "start" => Ok(NetballPeriod::Start),
-            "quarter_one_end" => Ok(NetballPeriod::QuarterOneEnd),
-            "quarter_two_start" => Ok(NetballPeriod::QuarterTwoStart),
-            "quarter_two_end" => Ok(NetballPeriod::QuarterTwoEnd),
-            "quarter_three_start" => Ok(NetballPeriod::QuarterThreeStart),
-            "quarter_three_end" => Ok(NetballPeriod::QuarterThreeEnd),
-            "quarter_four_start" => Ok(NetballPeriod::QuarterFourStart),
-            "full_time" => Ok(NetballPeriod::FullTime),
-            "extra_time_start" => Ok(NetballPeriod::ExtraTimeStart),
-            "extra_time_end" => Ok(NetballPeriod::ExtraTimeEnd),
-            other => Err(format!("unknown netball period: {other}")),
-        }
-    }
-}
-
-/// A netball match's result: the goal tally, plus optional richer detail.
-/// See the module doc comment for how the two live-scoring methods
-/// (event-by-event, quarter-only) both fold into this one shape.
+/// A netball score: the shared score plus live name/avatar for every player
+/// id referenced anywhere in it (goals' scorer, fouls' player), keyed by that
+/// same (match-scoped) player id. Same mechanism and rationale as
+/// `FootballScore.players`.
 #[derive(Object)]
 pub(crate) struct NetballScore {
-    /// Goal tally, keyed by side id — exactly one entry per side, same
-    /// "map, not a list" convention as `FootballScore.score`. In
-    /// event-by-event mode this is folded from `goals`; in quarter-only mode
-    /// it's just whatever the last `Period` marker said.
-    score: HashMap<String, u32>,
-    /// Every goal scored, if there's a goal-by-goal breakdown to hand over —
-    /// `None` for a quarter-only-scored or manually-entered result, which
-    /// has no such detail.
-    goals: Option<Vec<NetballGoalEvent>>,
-    /// Non-scoring infringements, for stat display — same role as
-    /// `FootballScore.cards`. `None` for a quarter-only-scored or
-    /// manually-entered result.
-    fouls: Option<Vec<NetballFoulEvent>>,
-    /// The most recent period marker seen, if any. `None` for a result with
-    /// no live detail behind it.
-    period: Option<NetballPeriod>,
-    /// When each period marker was recorded, keyed by kind — same convention
-    /// as `FootballScore.period_times`.
-    period_times: Option<HashMap<NetballPeriod, chrono::DateTime<chrono::Utc>>>,
-    /// The score *as of* each quarter-end marker — this is what lets a
-    /// client render "Q1 12-9, Q2 22-18, ..." regardless of which
-    /// live-scoring method produced it (see `NetballPeriodEvent::score`'s
-    /// doc comment).
-    period_scores: Option<HashMap<NetballPeriod, HashMap<String, u32>>>,
-    /// Live name/avatar for every player id referenced anywhere else in this
-    /// score — goals' scorer, fouls' player — keyed by that same
-    /// (match-scoped) player id. Same mechanism and rationale as
-    /// `FootballScore.players`.
-    players: HashMap<String, crate::RosterPreviewPlayer>,
-}
-
-/// Netball live-scoring events, nested under the outer sport union
-/// (`LiveEventInput::Netball`), discriminated by `kind`. Corrections are
-/// handled by directly deleting or amending the stored event (see
-/// `DELETE`/`PATCH /matches/:id/live/events/:seq`), not a variant here.
-///
-/// The same three variants serve both of netball's live-scoring methods —
-/// there's no separate vocabulary per method:
-///
-/// - **Event-by-event**: `Goal`/`Foul` as they happen, plus a `Period`
-///   marker at each quarter's end for time-tracking. `NetballScore::score`
-///   is folded from `Goal` events; the `Period` marker's own `score` should
-///   just agree with that running total (see `NetballPeriodEvent::score`'s
-///   doc comment for what happens if it doesn't).
-/// - **Quarter-only**: no `Goal`/`Foul` events at all — just a `Period`
-///   marker at each quarter's end, each one carrying the score directly.
-///   `NetballScore::score` comes *only* from these markers.
-#[derive(Union, Clone)]
-#[oai(one_of, discriminator_name = "kind")]
-pub enum NetballLiveEvent {
-    Goal(NetballGoalEvent),
-    Foul(NetballFoulEvent),
-    Period(NetballPeriodEvent),
-}
-
-#[derive(Object, Clone)]
-pub struct NetballPeriodEvent {
-    pub period: NetballPeriod,
-    /// Cumulative score per side as of this marker — always present, not
-    /// `Option`, unlike `FootballPeriodEvent` (which carries no score at
-    /// all, since football's score is always derivable from `Goal` events
-    /// alone). This is what lets both of netball's live-scoring methods
-    /// share one event vocabulary: for event-by-event scoring this is a
-    /// checkpoint that should already agree with the total folded from
-    /// `Goal` events; for quarter-only scoring it's the *only* place the
-    /// score ever comes from. Either way, `Netball::apply_event`
-    /// simply overwrites `score` with this value — it doesn't need to know
-    /// which method a given match is using.
-    pub score: HashMap<String, u32>,
-}
-
-/// Lifetime netball stats: the common counters plus goals scored, derived
-/// from every confirmed match's goal log. A quarter-only-scored or
-/// manually-entered match has no goal-by-goal log, so it still counts
-/// towards matches played/won/drawn/lost but adds no goals.
-#[derive(Object)]
-pub struct NetballPlayerStats {
     #[oai(flatten)]
-    pub common: GenericPlayerStats,
-    /// Goals scored (career total) — successful shots, so a two-point-zone
-    /// goal counts once here even though it's worth two on the scoreboard.
-    pub goals: i32,
+    pub(crate) inner: scoring::NetballScore,
+    players: HashMap<String, crate::models::RosterPreviewPlayer>,
+}
+
+impl std::ops::Deref for NetballScore {
+    type Target = scoring::NetballScore;
+    fn deref(&self) -> &scoring::NetballScore {
+        &self.inner
+    }
+}
+
+impl std::ops::DerefMut for NetballScore {
+    fn deref_mut(&mut self) -> &mut scoring::NetballScore {
+        &mut self.inner
+    }
 }
 
 /// Netball keeps no personal bests.
@@ -570,7 +302,7 @@ pub struct NetballBests {}
 /// Netball counters summed over a set of matches, for a team or a player.
 #[derive(Object, Debug, Clone, PartialEq, Eq)]
 pub struct NetballMatchStats {
-    /// Goals scored, counted as in `NetballPlayerStats::goals`.
+    /// Goals scored, a two-point goal counting once.
     pub goals: u64,
 }
 
@@ -763,7 +495,7 @@ mod tests {
             ),
         ];
 
-        let score = Netball::from_events(&events, None);
+        let score = Netball::from_events(&events, None, &[]);
 
         assert_eq!(score.score.get("kestrels"), Some(&2));
         assert_eq!(score.score.get("harriers"), Some(&1));
@@ -818,7 +550,7 @@ mod tests {
             ),
         ];
 
-        let score = Netball::from_events(&events, None);
+        let score = Netball::from_events(&events, None, &[]);
 
         assert_eq!(score.score.get("kestrels"), Some(&22));
         assert_eq!(score.score.get("harriers"), Some(&18));
@@ -853,7 +585,7 @@ mod tests {
             }),
         )];
 
-        let score = Netball::from_events(&events, None);
+        let score = Netball::from_events(&events, None, &[]);
         assert_eq!(score.score.get("kestrels"), Some(&2));
     }
 
@@ -882,7 +614,7 @@ mod tests {
             (ts(2), goal("kestrels", 2)),
         ];
 
-        let score = Netball::from_events(&events, None);
+        let score = Netball::from_events(&events, None, &[]);
         let goals = score.goals.as_ref().unwrap();
         assert_eq!(goals.len(), 2);
         assert_eq!(goals[0].occurred_at, Some(ts(0)));
@@ -909,15 +641,17 @@ mod tests {
             ),
         ];
 
-        let full = Netball::from_events(&events, None);
+        let full = Netball::from_events(&events, None, &[]);
 
         let mut incremental = NetballScore {
-            score: HashMap::new(),
-            goals: Some(Vec::new()),
-            fouls: Some(Vec::new()),
-            period: None,
-            period_times: Some(HashMap::new()),
-            period_scores: Some(HashMap::new()),
+            inner: scoring::NetballScore {
+                score: HashMap::new(),
+                goals: Some(Vec::new()),
+                fouls: Some(Vec::new()),
+                period: None,
+                period_times: Some(HashMap::new()),
+                period_scores: Some(HashMap::new()),
+            },
             players: HashMap::new(),
         };
         for (occurred_at, event) in &events {
@@ -983,67 +717,83 @@ mod tests {
 
     #[test]
     fn netball_score_round_trips_through_dao_mirror() {
-        use crate::Score;
+        use crate::models::Score;
 
         let scores = vec![
             // A manually-entered / quarter-only-scored netball result: goal
             // tally only, no goal-by-goal detail.
             Score::Netball(NetballScore {
-                score: HashMap::from([("kestrels".to_string(), 45), ("harriers".to_string(), 38)]),
-                goals: None,
-                fouls: None,
-                period: Some(NetballPeriod::FullTime),
-                period_times: None,
-                period_scores: Some(HashMap::from([
-                    (
-                        NetballPeriod::QuarterOneEnd,
-                        HashMap::from([("kestrels".to_string(), 12), ("harriers".to_string(), 9)]),
-                    ),
-                    (
-                        NetballPeriod::FullTime,
-                        HashMap::from([("kestrels".to_string(), 45), ("harriers".to_string(), 38)]),
-                    ),
-                ])),
+                inner: scoring::NetballScore {
+                    score: HashMap::from([
+                        ("kestrels".to_string(), 45),
+                        ("harriers".to_string(), 38),
+                    ]),
+                    goals: None,
+                    fouls: None,
+                    period: Some(NetballPeriod::FullTime),
+                    period_times: None,
+                    period_scores: Some(HashMap::from([
+                        (
+                            NetballPeriod::QuarterOneEnd,
+                            HashMap::from([
+                                ("kestrels".to_string(), 12),
+                                ("harriers".to_string(), 9),
+                            ]),
+                        ),
+                        (
+                            NetballPeriod::FullTime,
+                            HashMap::from([
+                                ("kestrels".to_string(), 45),
+                                ("harriers".to_string(), 38),
+                            ]),
+                        ),
+                    ])),
+                },
                 players: HashMap::new(),
             }),
             // A live-scored (event-by-event) netball result: full goal/foul
             // detail.
             Score::Netball(NetballScore {
-                score: HashMap::from([("kestrels".to_string(), 2), ("harriers".to_string(), 1)]),
-                goals: Some(vec![
-                    NetballGoalEvent {
-                        side_id: "kestrels".into(),
-                        scorer_player_id: Some("player_1".into()),
-                        scorer_position: Some(NetballPosition::GoalShooter),
-                        two_points: false,
-                        minute: Some(3),
-                        occurred_at: Some(parse_ts("2024-05-01T20:03:00.000Z")),
-                    },
-                    NetballGoalEvent {
-                        side_id: "kestrels".into(),
-                        scorer_player_id: Some("player_2".into()),
-                        scorer_position: Some(NetballPosition::GoalAttack),
-                        two_points: true,
-                        minute: Some(7),
-                        occurred_at: Some(parse_ts("2024-05-01T20:07:00.000Z")),
-                    },
-                ]),
-                fouls: Some(vec![NetballFoulEvent {
-                    side_id: "harriers".into(),
-                    player_id: Some("player_3".into()),
-                    foul_kind: NetballFoulKind::Obstruction,
-                    minute: Some(5),
-                    occurred_at: Some(parse_ts("2024-05-01T20:05:00.000Z")),
-                }]),
-                period: Some(NetballPeriod::QuarterOneEnd),
-                period_times: Some(HashMap::from([(
-                    NetballPeriod::QuarterOneEnd,
-                    parse_ts("2024-05-01T20:15:00.000Z"),
-                )])),
-                period_scores: Some(HashMap::from([(
-                    NetballPeriod::QuarterOneEnd,
-                    HashMap::from([("kestrels".to_string(), 2), ("harriers".to_string(), 1)]),
-                )])),
+                inner: scoring::NetballScore {
+                    score: HashMap::from([
+                        ("kestrels".to_string(), 2),
+                        ("harriers".to_string(), 1),
+                    ]),
+                    goals: Some(vec![
+                        NetballGoalEvent {
+                            side_id: "kestrels".into(),
+                            scorer_player_id: Some("player_1".into()),
+                            scorer_position: Some(NetballPosition::GoalShooter),
+                            two_points: false,
+                            minute: Some(3),
+                            occurred_at: Some(parse_ts("2024-05-01T20:03:00.000Z")),
+                        },
+                        NetballGoalEvent {
+                            side_id: "kestrels".into(),
+                            scorer_player_id: Some("player_2".into()),
+                            scorer_position: Some(NetballPosition::GoalAttack),
+                            two_points: true,
+                            minute: Some(7),
+                            occurred_at: Some(parse_ts("2024-05-01T20:07:00.000Z")),
+                        },
+                    ]),
+                    fouls: Some(vec![NetballFoulEvent {
+                        side_id: "harriers".into(),
+                        player_id: Some("player_3".into()),
+                        foul_kind: NetballFoulKind::Obstruction,
+                        minute: Some(5),
+                        occurred_at: Some(parse_ts("2024-05-01T20:05:00.000Z")),
+                    }]),
+                    period: Some(NetballPeriod::QuarterOneEnd),
+                    period_times: Some(HashMap::from([(
+                        NetballPeriod::QuarterOneEnd,
+                        parse_ts("2024-05-01T20:15:00.000Z"),
+                    )])),
+                    period_scores: Some(HashMap::from([(
+                        NetballPeriod::QuarterOneEnd,
+                        HashMap::from([("kestrels".to_string(), 2), ("harriers".to_string(), 1)]),
+                    )])),
+                },
                 players: HashMap::new(),
             }),
         ];
@@ -1054,34 +804,5 @@ mod tests {
                 crate::mapping::score_from_record(&crate::mapping::score_to_record(&score));
             assert_eq!(original_json, round_tripped.to_json());
         }
-    }
-
-    /// `UserStats.netball` carries the common counters flattened in next to
-    /// `goals` (the same shape as cricket's/football's stats), so a client
-    /// reading only `matches_played`/`wins`/... keeps working unchanged.
-    #[test]
-    fn netball_stats_serialize_flat_with_goals() {
-        use agon_services_core::dao::records::{GenericSportStatsRecord, UserStatsRecord};
-
-        let stats = crate::mapping::user_stats_from_record(&UserStatsRecord {
-            netball: Some(NetballStatsRecord {
-                common: GenericSportStatsRecord {
-                    matches_played: 4,
-                    wins: 3,
-                    draws: 0,
-                    losses: 1,
-                },
-                goals: 17,
-            }),
-            ..Default::default()
-        });
-        let json = stats.to_json().expect("serializes");
-        let netball = json["netball"].as_object().expect("netball stats present");
-        assert_eq!(netball["matches_played"], 4);
-        assert_eq!(netball["wins"], 3);
-        assert_eq!(netball["losses"], 1);
-        assert_eq!(netball["win_percentage"], 75.0);
-        assert_eq!(netball["goals"], 17);
-        assert!(json["football"].is_null(), "no stats for an unplayed sport");
     }
 }

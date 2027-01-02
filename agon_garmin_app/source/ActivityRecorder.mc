@@ -164,6 +164,7 @@ class ActivityRecorder {
             :sport => Activity.SPORT_SOCCER,
         });
         _session.start();
+        getApp().metricUploader.start();
     }
 
     //! The start of any half (kick-off, second-half kick-off, extra time's
@@ -264,6 +265,7 @@ class ActivityRecorder {
         }
         _session.save();
         _session = null;
+        getApp().metricUploader.stop();
     }
 
     //! Stop and throw the recorded activity away (End match's "Discard
@@ -278,5 +280,6 @@ class ActivityRecorder {
         }
         _session.discard();
         _session = null;
+        getApp().metricUploader.stop();
     }
 }

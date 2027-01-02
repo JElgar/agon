@@ -17,7 +17,7 @@ class MatchApiClient {
 
     //! Same base URL as `PairingApiClient` — see its own doc comment on
     //! the `/api` prefix and the local-dev alternative.
-    const API_BASE_URL = "https://agon.staging.get-agon.com/api";
+    const API_BASE_URL = "https://get-agon.com/api";
 
     //! `GET /users/me` — resolves the paired account's own internal user
     //! id, needed to filter `GET /matches` to "matches I'm on". `callback`
@@ -75,6 +75,29 @@ class MatchApiClient {
             :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
         };
         Communications.makeWebRequest(url, null, options, callback);
+    }
+
+    //! `GET /matches?tournament_id=..&status=..` — one small page of a
+    //! tournament's matches in a given state, soonest first. `userId`
+    //! limits it to matches that user plays in; `null` lists everyone's.
+    //! Same page size as `fetchMatches`, for the same response-size reason.
+    function fetchTournamentMatches(tournamentId as String, userId as String?, status as String, callback as Method) as Void {
+        var url = API_BASE_URL + "/matches";
+        var params = {
+            "tournament_id" => tournamentId,
+            "status" => status,
+            "sort" => "asc",
+            "limit" => "3"
+        };
+        if (userId != null) {
+            params.put("participant", userId);
+        }
+        var options = {
+            :method => Communications.HTTP_REQUEST_METHOD_GET,
+            :headers => authHeaders(),
+            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+        };
+        Communications.makeWebRequest(url, params, options, callback);
     }
 
     function authHeaders() as Dictionary {

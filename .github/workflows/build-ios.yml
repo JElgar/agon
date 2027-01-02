@@ -1,0 +1,54 @@
+name: iOS
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - run: brew install xcodegen
+      - run: agon_ios/prepare.sh
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Maestro
+        run: agon_mobile_tests/install-maestro.sh "$RUNNER_TEMP"
+      - name: Build and run XCUITests
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime in sorted(devices, reverse=True)
+                     if ".iOS-" in runtime for d in devices[runtime] if d["name"].startswith("iPhone")))
+          ')
+          echo "SIMULATOR_UDID=$device" >> "$GITHUB_ENV"
+          # Boot before Xcode takes ownership so the simulator stays warm for Maestro.
+          xcrun simctl bootstatus "$device" -b
+          xcodebuild test -project agon_ios/Agon.xcodeproj -scheme Agon \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO
+      - name: Run Maestro on the same iPhone simulator
+        env:
+          # Maestro 2.14 defaults to 120 seconds for the XCTest driver on iOS.
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: '300000'
+        run: |
+          xcrun simctl bootstatus "$SIMULATOR_UDID" -b
+          xcrun simctl install "$SIMULATOR_UDID" "$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/Agon.app"
+          "$RUNNER_TEMP/maestro/bin/maestro" --device "$SIMULATOR_UDID" test agon_mobile_tests/flows --test-output-dir "$RUNNER_TEMP/maestro-results"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: maestro-ios
+          path: ${{ runner.temp }}/maestro-results
+          if-no-files-found: ignore

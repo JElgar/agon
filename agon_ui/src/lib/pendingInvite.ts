@@ -3,7 +3,7 @@
  * auth round-trip.
  *
  * When someone opens an invite link (`/invite/:token`), a join link
- * (`/join/:token`), or a device-pairing link (`/pair?code=...`, scanned from
+ * (`/join/:token`, or `/join-tournament/:token` for a tournament), or a device-pairing link (`/pair?code=...`, scanned from
  * a Garmin watch's QR code — see docs/garmin-live-scoring.md) they may not
  * be signed in yet. Login — especially OAuth, which redirects back to the
  * app origin and drops the path — would otherwise lose the token/code. We
@@ -12,7 +12,7 @@
  */
 const KEY = 'agon-pending-invite'
 
-export type PendingInviteKind = 'invite' | 'join' | 'pair'
+export type PendingInviteKind = 'invite' | 'join' | 'join-tournament' | 'pair'
 
 export interface PendingInvite {
   kind: PendingInviteKind
@@ -39,7 +39,10 @@ export function getPendingInvite(): PendingInvite | null {
       parsed !== null &&
       'kind' in parsed &&
       'token' in parsed &&
-      (parsed.kind === 'invite' || parsed.kind === 'join' || parsed.kind === 'pair') &&
+      (parsed.kind === 'invite' ||
+        parsed.kind === 'join' ||
+        parsed.kind === 'join-tournament' ||
+        parsed.kind === 'pair') &&
       typeof parsed.token === 'string'
     ) {
       return parsed as PendingInvite

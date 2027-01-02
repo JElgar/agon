@@ -18,4 +18,4 @@ import Toybox.Lang;
 //! ingress in front of it) and run `make run`; the Connect IQ simulator's
 //! network requests are proxied through the desktop it runs on, so
 //! `localhost` reaches it directly.
-const API_BASE_URL = "https://agon.staging.get-agon.com/api";
+const API_BASE_URL = "https://get-agon.com/api";

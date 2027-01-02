@@ -2,7 +2,7 @@ import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { relativeTime } from '@/lib/datetime'
 import { sportLabel } from '@/lib/sports'
-import { displayScore, headlineBySide } from '@/lib/score'
+import { displayScore, matchHeadline } from '@/lib/score'
 import { sideDisplayName } from '@/lib/members'
 
 type SearchMatch = components['schemas']['SearchMatch']
@@ -29,7 +29,7 @@ function badgeFor(match: SearchMatch): { label: string; bg: string; fg: string; 
 function scoreLabel(match: SearchMatch): string {
   const info = displayScore(match)
   if (!info) return match.status === 'in_progress' ? '•' : ''
-  const headline = headlineBySide(info.score)
+  const headline = matchHeadline(match, info.score)
   const values = match.sides.map((s) => headline[s.id] ?? 0)
   if (values.length < 2 || match.match_type === 'cricket') {
     // Cricket's headline isn't a plain per-side number (see

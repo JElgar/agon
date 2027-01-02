@@ -22,6 +22,9 @@ use super::records::{
     TournamentRecord,
 };
 
+mod rounds;
+pub use rounds::RoundConversion;
+
 pub const TYPE_TOURNAMENT: &str = "tournament";
 pub const TYPE_TOURNAMENT_ENTRY: &str = "tournament_entry";
 pub const TYPE_TOURNAMENT_BRACKET_EDGE: &str = "tournament_bracket_edge";
@@ -30,18 +33,7 @@ impl Dao {
     /// Create a tournament meta item. `Conflict` if the id already exists.
     #[tracing::instrument(skip(self, tournament), fields(tournament_id = %tournament.id))]
     pub async fn create_tournament(&self, tournament: &TournamentRecord) -> DaoResult<()> {
-        let item = ItemBuilder::new(to_item(
-            &Pk::Tournament(tournament.id.clone()),
-            &Sk::Meta,
-            TYPE_TOURNAMENT,
-            tournament,
-        )?)
-        .entity(
-            super::entity_index::EntityKind::Tournament,
-            &tournament.created_at,
-            &tournament.id,
-        )
-        .build();
+        let item = Self::tournament_item(tournament)?;
         let result = self
             .client
             .put_item()
@@ -61,7 +53,9 @@ impl Dao {
         }
     }
 
-    /// Fetch a tournament by id. `None` if absent.
+    /// Fetch a tournament by id. Status transitions read this record to build
+    /// their response and to validate the very next request, so both reads
+    /// must see the last committed write.
     #[tracing::instrument(skip(self))]
     pub async fn get_tournament(&self, tournament_id: &str) -> DaoResult<Option<TournamentRecord>> {
         let out = self
@@ -70,6 +64,7 @@ impl Dao {
             .table_name(self.table())
             .key(ATTR_PK, s(Pk::Tournament(tournament_id.into()).to_string()))
             .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .consistent_read(true)
             .send()
             .await
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
@@ -146,6 +141,22 @@ impl Dao {
         }
     }
 
+    fn tournament_item(tournament: &TournamentRecord) -> DaoResult<super::item::Item> {
+        let item = ItemBuilder::new(to_item(
+            &Pk::Tournament(tournament.id.clone()),
+            &Sk::Meta,
+            TYPE_TOURNAMENT,
+            tournament,
+        )?)
+        .entity(
+            super::entity_index::EntityKind::Tournament,
+            &tournament.created_at,
+            &tournament.id,
+        )
+        .build();
+        Ok(item)
+    }
+
     /// Set (or replace) one squad's name/colour on the tournament meta item
     /// (`TournamentRecord::squad_labels`), keyed by squad index. No
     /// existence check on the squad itself — a squad is just an index an
@@ -182,15 +193,39 @@ impl Dao {
         }
     }
 
-    /// Add an entry (a fresh request, an organiser's direct add, or an
-    /// approved request's acceptance) and bump the tournament's
-    /// `entry_count` atomically in one `TransactWriteItems`, so the counter
-    /// can never drift from the actual entry rows (e.g. on a crash between
-    /// the two writes). `Conflict` if this entrant already has an entry —
-    /// at most one entry per entrant, the same "doubles as the uniqueness
-    /// guard" convention as `Sk::WaitlistEntry`.
+    /// Add an entry: an admin's direct add, a self-join, or a join request
+    /// awaiting approval. An `"accepted"` entry bumps the tournament's
+    /// `entry_count` in the same `TransactWriteItems`, so the counter can
+    /// never drift from the entry rows; a `"requested"` one doesn't count
+    /// until `approve_tournament_entry`. Returns a conflict for duplicate
+    /// entries or if the last place has already been taken.
     #[tracing::instrument(skip(self, entry), fields(tournament_id = %entry.tournament_id, entrant_id = %entry.entrant_id))]
     pub async fn create_tournament_entry(&self, entry: &TournamentEntryRecord) -> DaoResult<()> {
+        let mut tx = self
+            .client
+            .transact_write_items()
+            .transact_items(self.entry_put(entry)?);
+        if entry.status == "accepted" {
+            tx = tx.transact_items(
+                TransactWriteItem::builder()
+                    .update(self.tournament_entry_count_counter(&entry.tournament_id, 1)?)
+                    .build(),
+            );
+        }
+        match tx.send().await {
+            Ok(_) => Ok(()),
+            Err(e) if super::item_condition_failed(&e, 1) => {
+                Err(DaoError::Conflict("this tournament is full".into()))
+            }
+            Err(e) if super::item_condition_failed(&e, 0) => Err(DaoError::Conflict(format!(
+                "{} already has an entry in tournament {}",
+                entry.entrant_id, entry.tournament_id
+            ))),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
+    }
+
+    fn entry_put(&self, entry: &TournamentEntryRecord) -> DaoResult<TransactWriteItem> {
         let item = to_item(
             &Pk::Tournament(entry.tournament_id.clone()),
             &Sk::Entry(entry.entrant_id.clone()),
@@ -205,38 +240,134 @@ impl Dao {
             .build()
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
 
+        Ok(TransactWriteItem::builder().put(put).build())
+    }
+
+    /// Accept a `"requested"` entry and count it, in one transaction.
+    /// `NotFound` if there's no entry still awaiting approval.
+    #[tracing::instrument(skip(self))]
+    pub async fn approve_tournament_entry(
+        &self,
+        tournament_id: &str,
+        entrant_id: &str,
+    ) -> DaoResult<()> {
+        let accept = Update::builder()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Tournament(tournament_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Entry(entrant_id.into()).to_string()))
+            .update_expression("SET #status = :to")
+            .condition_expression("attribute_exists(#pk) AND #status = :from")
+            .expression_attribute_names("#pk", ATTR_PK)
+            .expression_attribute_names("#status", "status")
+            .expression_attribute_values(":to", s("accepted"))
+            .expression_attribute_values(":from", s("requested"))
+            .build()
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
         let result = self
             .client
             .transact_write_items()
-            .transact_items(TransactWriteItem::builder().put(put).build())
+            .transact_items(TransactWriteItem::builder().update(accept).build())
             .transact_items(
                 TransactWriteItem::builder()
-                    .update(self.tournament_entry_count_counter(&entry.tournament_id, 1)?)
+                    .update(self.tournament_entry_count_counter(tournament_id, 1)?)
                     .build(),
             )
             .send()
             .await;
         match result {
             Ok(_) => Ok(()),
-            Err(e) if super::is_transaction_conditional_failure(&e) => {
-                Err(DaoError::Conflict(format!(
-                    "{} already has an entry in tournament {}",
-                    entry.entrant_id, entry.tournament_id
-                )))
+            Err(e) if super::item_condition_failed(&e, 1) => {
+                Err(DaoError::Conflict("this tournament is full".into()))
+            }
+            Err(e) if super::item_condition_failed(&e, 0) => Err(DaoError::NotFound(format!(
+                "request {entrant_id} in tournament {tournament_id}"
+            ))),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
+    }
+
+    /// Set or clear a tournament's open-join policy
+    /// (`TournamentRecord::open_join`). `NotFound` if the tournament is gone.
+    #[tracing::instrument(skip(self, policy))]
+    pub async fn set_tournament_open_join(
+        &self,
+        tournament_id: &str,
+        policy: Option<&super::records::OpenJoinPolicyRecord>,
+    ) -> DaoResult<()> {
+        let mut req = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Tournament(tournament_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .condition_expression("attribute_exists(#pk)")
+            .expression_attribute_names("#pk", ATTR_PK)
+            .expression_attribute_names("#oj", "open_join");
+        req = match policy {
+            Some(p) => req
+                .update_expression("SET #oj = :oj")
+                .expression_attribute_values(
+                    ":oj",
+                    serde_dynamo::to_attribute_value(p)
+                        .map_err(|e| DaoError::Dynamo(e.to_string()))?,
+                ),
+            None => req.update_expression("REMOVE #oj"),
+        };
+        match req.send().await {
+            Ok(_) => Ok(()),
+            Err(e) if is_update_conditional_failure(&e) => {
+                Err(DaoError::NotFound(format!("tournament {tournament_id}")))
             }
             Err(e) => Err(DaoError::Dynamo(e.to_string())),
         }
     }
 
     fn tournament_entry_count_counter(&self, tournament_id: &str, delta: i64) -> DaoResult<Update> {
-        Update::builder()
+        let mut counter = Update::builder()
             .table_name(self.table())
             .key(ATTR_PK, s(Pk::Tournament(tournament_id.into()).to_string()))
             .key(ATTR_SK, s(Sk::Meta.to_string()))
             .update_expression("ADD entry_count :delta")
-            .expression_attribute_values(":delta", AttributeValue::N(delta.to_string()))
-            .build()
-            .map_err(|e| DaoError::Dynamo(e.to_string()))
+            .expression_attribute_values(":delta", AttributeValue::N(delta.to_string()));
+        if delta == 1 {
+            // A concurrent conversion or another organiser may take the
+            // last place after the handler checks capacity.
+            counter = counter.condition_expression(
+                "attribute_exists(PK) AND (attribute_not_exists(max_teams) OR entry_count < max_teams)"
+            );
+        }
+        counter.build().map_err(|e| DaoError::Dynamo(e.to_string()))
+    }
+
+    /// Set (or, with `None`, remove) the tournament's entry cap. The caller
+    /// checks it isn't below the current entry count.
+    #[tracing::instrument(skip(self))]
+    pub async fn set_tournament_max_teams(
+        &self,
+        tournament_id: &str,
+        max: Option<u32>,
+    ) -> DaoResult<()> {
+        let mut req = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Tournament(tournament_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .condition_expression("attribute_exists(#pk)")
+            .expression_attribute_names("#pk", ATTR_PK);
+        req = match max {
+            Some(m) => req
+                .update_expression("SET max_teams = :m")
+                .expression_attribute_values(":m", AttributeValue::N(m.to_string())),
+            None => req.update_expression("REMOVE max_teams"),
+        };
+        match req.send().await {
+            Ok(_) => Ok(()),
+            Err(e) if is_update_conditional_failure(&e) => {
+                Err(DaoError::NotFound(format!("tournament {tournament_id}")))
+            }
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
     }
 
     /// Fetch one entrant's entry. `None` if absent.
@@ -286,38 +417,6 @@ impl Dao {
         .await
     }
 
-    /// Move an entry from status `from` to `to` (e.g. an organiser approving
-    /// a `"requested"` entry into `"accepted"`), guarded on it still reading
-    /// `from` — same idempotency role as `Dao::set_tournament_status`.
-    #[tracing::instrument(skip(self))]
-    pub async fn set_tournament_entry_status(
-        &self,
-        tournament_id: &str,
-        entrant_id: &str,
-        from: &str,
-        to: &str,
-    ) -> DaoResult<()> {
-        let result = self
-            .client
-            .update_item()
-            .table_name(self.table())
-            .key(ATTR_PK, s(Pk::Tournament(tournament_id.into()).to_string()))
-            .key(ATTR_SK, s(Sk::Entry(entrant_id.into()).to_string()))
-            .update_expression("SET #status = :to")
-            .condition_expression("attribute_exists(#pk) AND #status = :from")
-            .expression_attribute_names("#pk", ATTR_PK)
-            .expression_attribute_names("#status", "status")
-            .expression_attribute_values(":to", s(to))
-            .expression_attribute_values(":from", s(from))
-            .send()
-            .await;
-        match result {
-            Ok(_) => Ok(()),
-            Err(e) if is_update_conditional_failure(&e) => Ok(()),
-            Err(e) => Err(DaoError::Dynamo(e.to_string())),
-        }
-    }
-
     /// Assign (or reassign) an entrant's fixed squad, for a teamless
     /// tournament under manual `team_formation`. No idempotency guard
     /// needed — unlike a status transition, the organiser can change their
@@ -351,38 +450,44 @@ impl Dao {
         }
     }
 
-    /// Withdraw/remove an entry outright (only while the tournament is
-    /// still `"open"` — enforced by the caller, not here).
-    #[tracing::instrument(skip(self))]
-    /// Remove an entry and decrement the tournament's `entry_count`
-    /// atomically in one `TransactWriteItems` — same reasoning as
-    /// `create_tournament_entry`: the counter must never be able to drift
-    /// from the actual entry rows.
-    #[tracing::instrument(skip(self))]
-    pub async fn delete_tournament_entry(
-        &self,
-        tournament_id: &str,
-        entrant_id: &str,
-    ) -> DaoResult<()> {
+    /// Remove an entry (a withdrawal, a player leaving, or a declined
+    /// request). Removing an `"accepted"` entry decrements `entry_count` in
+    /// the same `TransactWriteItems`, guarded on the row still being
+    /// accepted, so the counter can never drift from the entry rows.
+    /// `entry` is the row as last read; `Conflict` if it changed since.
+    #[tracing::instrument(skip(self, entry), fields(tournament_id = %entry.tournament_id, entrant_id = %entry.entrant_id))]
+    pub async fn delete_tournament_entry(&self, entry: &TournamentEntryRecord) -> DaoResult<()> {
         let delete = Delete::builder()
             .table_name(self.table())
-            .key(ATTR_PK, s(Pk::Tournament(tournament_id.into()).to_string()))
-            .key(ATTR_SK, s(Sk::Entry(entrant_id.into()).to_string()))
+            .key(
+                ATTR_PK,
+                s(Pk::Tournament(entry.tournament_id.clone()).to_string()),
+            )
+            .key(ATTR_SK, s(Sk::Entry(entry.entrant_id.clone()).to_string()))
+            .condition_expression("#status = :status")
+            .expression_attribute_names("#status", "status")
+            .expression_attribute_values(":status", s(entry.status.as_str()))
             .build()
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
 
-        self.client
+        let mut tx = self
+            .client
             .transact_write_items()
-            .transact_items(TransactWriteItem::builder().delete(delete).build())
-            .transact_items(
+            .transact_items(TransactWriteItem::builder().delete(delete).build());
+        if entry.status == "accepted" {
+            tx = tx.transact_items(
                 TransactWriteItem::builder()
-                    .update(self.tournament_entry_count_counter(tournament_id, -1)?)
+                    .update(self.tournament_entry_count_counter(&entry.tournament_id, -1)?)
                     .build(),
-            )
-            .send()
-            .await
-            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
-        Ok(())
+            );
+        }
+        match tx.send().await {
+            Ok(_) => Ok(()),
+            Err(e) if super::is_transaction_conditional_failure(&e) => Err(DaoError::Conflict(
+                format!("entry {} changed while removing it", entry.entrant_id),
+            )),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
     }
 
     /// Write a knockout bracket edge. Generation-time only (one put per
@@ -556,6 +661,32 @@ impl Dao {
             limit,
         )
         .await
+    }
+
+    /// Cancel a match of a cancelled tournament. A completed match keeps its
+    /// result: the write is conditional on the match still being unfinished,
+    /// so a result landing at the same time isn't overwritten.
+    #[tracing::instrument(skip(self))]
+    pub async fn cancel_unfinished_match(&self, match_id: &str) -> DaoResult<()> {
+        let result = self
+            .client
+            .update_item()
+            .table_name(self.table())
+            .key(ATTR_PK, s(Pk::Match(match_id.into()).to_string()))
+            .key(ATTR_SK, s(Sk::Meta.to_string()))
+            .update_expression("SET #status = :cancelled")
+            .condition_expression("#status IN (:scheduled, :in_progress)")
+            .expression_attribute_names("#status", "status")
+            .expression_attribute_values(":cancelled", s("cancelled"))
+            .expression_attribute_values(":scheduled", s("scheduled"))
+            .expression_attribute_values(":in_progress", s("in_progress"))
+            .send()
+            .await;
+        match result {
+            Ok(_) => Ok(()),
+            Err(e) if is_update_conditional_failure(&e) => Ok(()),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
     }
 }
 

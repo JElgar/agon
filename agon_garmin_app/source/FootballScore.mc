@@ -54,6 +54,17 @@ class FootballScore {
         _apiClient = apiClient;
     }
 
+    //! Back to a match that has not started, for the next match of a
+    //! tournament.
+    function reset() as Void {
+        homeGoals = 0;
+        awayGoals = 0;
+        period = PERIOD_NOT_STARTED;
+        hasServerState = false;
+        currentHalfStartedAt = null;
+        periodWire = null;
+    }
+
     //! `scorer`/`assist` are player ids, `null` when skipped (the on-watch
     //! flow's "Unknown"/"No assist" options — see GoalFlow.mc) — a goal
     //! doesn't require picking a player, same as the backend's

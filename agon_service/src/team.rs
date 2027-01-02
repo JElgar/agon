@@ -1,7 +1,7 @@
 use poem_openapi::{Enum, Object};
 
-use crate::Photo;
 use crate::membership::Member;
+use crate::models::Photo;
 
 /// A persistent team/squad's metadata. The pool of people a match side can be
 /// drawn from; a match never derives its roster live from this (see

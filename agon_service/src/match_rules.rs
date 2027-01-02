@@ -1,0 +1,117 @@
+//! Match validation, scoring and tournament restrictions.
+
+use std::cmp::Ordering;
+
+use crate::mapping::{dao_internal, winner_from_score};
+use crate::models::{MatchStatus, Score, UpdateMatchInput};
+use agon_services_core::dao;
+use poem::Result;
+
+/// Grace period for backdating scheduled matches and tournaments without results.
+pub(crate) const MAX_SCHEDULED_START_IN_PAST: chrono::Duration = chrono::Duration::hours(24);
+
+/// For head-to-head matches a tie is a complete outcome. Never fall back
+/// to an earlier live result or a conflicting winner sent by the client.
+pub(crate) fn submitted_winner(
+    score: &Score,
+    ids: &[String],
+    reported: Option<String>,
+) -> Option<String> {
+    let [a, b] = ids else {
+        return reported.filter(|id| ids.contains(id));
+    };
+    match score {
+        Score::Simple(s) => two_side_winner(ids, |id| i64::from(*s.entries.get(id).unwrap_or(&0))),
+        Score::Sets(s) => {
+            let left = s.entries.get(a)?;
+            let right = s.entries.get(b)?;
+            let margin = left
+                .iter()
+                .zip(right)
+                .fold(0_i64, |sum, (x, y)| sum + x.cmp(y) as i64);
+            match margin.cmp(&0) {
+                Ordering::Greater => Some(a.clone()),
+                Ordering::Less => Some(b.clone()),
+                Ordering::Equal => None,
+            }
+        }
+        _ => winner_from_score(score, ids),
+    }
+}
+
+#[test]
+fn tied_sets_clear_an_explicit_winner() {
+    use crate::models::SetsScore;
+    use std::collections::HashMap;
+    let sides = ["a".to_string(), "b".to_string()];
+    let score = Score::Sets(SetsScore {
+        entries: HashMap::from([("a".into(), vec![6, 4]), ("b".into(), vec![0, 6])]),
+    });
+    assert_eq!(submitted_winner(&score, &sides, Some("a".into())), None);
+}
+
+/// Return the higher-scoring side only for a two-sided match with no tie.
+pub(crate) fn two_side_winner(
+    side_ids: &[String],
+    score_for: impl Fn(&str) -> i64,
+) -> Option<String> {
+    let [a_id, b_id] = side_ids else { return None };
+    match score_for(a_id).cmp(&score_for(b_id)) {
+        Ordering::Greater => Some(a_id.clone()),
+        Ordering::Less => Some(b_id.clone()),
+        Ordering::Equal => None,
+    }
+}
+
+/// Side admins may submit scores and optionally mark the match completed.
+/// No other status or field changes are allowed.
+pub(crate) fn update_match_input_is_scoring_only(input: &UpdateMatchInput) -> bool {
+    input.name.is_none()
+        && input.description.is_none()
+        && input.starts_at.is_none()
+        && input.location.is_none()
+        && matches!(input.status, None | Some(MatchStatus::Completed))
+        && input.added_players.is_none()
+        && input.side_assignments.is_none()
+        && input.removed_player_ids.is_none()
+        && input.side_names.is_none()
+        && input.side_colours.is_none()
+        && input.header_photo_asset_ids.is_none()
+        && input.format.is_none()
+        && input.allow_unassigned.is_none()
+        && input.side_join_settings.is_none()
+        && input.ranked.is_none()
+}
+
+/// Tournament squads can only play in the tournament that created them.
+pub(crate) async fn tournament_team_side_refusal(
+    dao: &dao::Dao,
+    team_ids: impl Iterator<Item = String>,
+) -> Result<Option<String>> {
+    let ids: Vec<String> = team_ids.collect();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let metas = dao.batch_get_team_metas(&ids).await.map_err(dao_internal)?;
+    Ok(metas.values().find(|t| t.is_tournament_team()).map(|t| {
+        format!(
+            "team `{}` is a tournament squad and can only play in its tournament",
+            t.name
+        )
+    }))
+}
+
+/// Manage squads through their tournament. Leave missing teams to the endpoint.
+pub(crate) async fn tournament_team_refusal(
+    dao: &dao::Dao,
+    team_id: &str,
+) -> Result<Option<String>> {
+    Ok(dao
+        .get_team_meta(team_id)
+        .await
+        .map_err(dao_internal)?
+        .filter(|t| t.is_tournament_team())
+        .map(|_| {
+            "this is a tournament squad's team; manage it from its tournament instead".to_string()
+        }))
+}

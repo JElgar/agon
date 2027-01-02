@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { FileText, Info, LogOut, Search, Settings, Share2, Users, Watch, Youtube } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
@@ -12,6 +12,7 @@ import { SportBreakdownBar } from '@/components/agon/SportBreakdownBar'
 import { SportProgressRow } from '@/components/agon/SportProgressRow'
 import { ProfileMatchRow } from '@/components/agon/ProfileMatchRow'
 import { Chip } from '@/components/agon/Chip'
+import { Dialog, DialogTrigger } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import {
@@ -36,6 +37,8 @@ import {
   type LadderPlacement,
 } from '@/lib/rating'
 
+const MatchdayAnnual = lazy(() => import('@/components/agon/annual/MatchdayAnnual'))
+
 type UserProfile = components['schemas']['UserProfile']
 type SearchMatch = components['schemas']['SearchMatch']
 
@@ -44,9 +47,9 @@ type SearchMatch = components['schemas']['SearchMatch']
 const MATCHES_LIMIT = 50
 
 /**
- * The profile page, serving both the viewer's own profile (`/profile`, via
- * `GET /users/me`) and another user's (`/users/:userId`, via
- * `GET /users/{user_id}`) — restyled to the "Agon redesign" canvas's Profile
+ * The profile page, serving both the viewer's own profile (`/profile`, or
+ * `/users/:userId` with their own id, via `GET /users/me`) and another
+ * user's (`/users/:userId`, via `GET /users/{user_id}`) — restyled to the "Agon redesign" canvas's Profile
  * board, including its "viewing someone else" state (head-to-head +
  * playing-together records, folded into this same page rather than a
  * separate screen).
@@ -54,10 +57,13 @@ const MATCHES_LIMIT = 50
 export function ProfilePage() {
   const { userId } = useParams()
   const navigate = useNavigate()
-  const isOwnProfile = !userId
   const currentUserId = useCurrentUserId()
+  // `/users/<your own id>` (e.g. a link from a match or a list) is your own
+  // profile, not someone else's: the "other" view's Follow button and
+  // head-to-head records make no sense against yourself.
+  const isOwnProfile = !userId || userId === currentUserId
 
-  const profileQuery = useProfileView(userId)
+  const profileQuery = useProfileView(isOwnProfile ? undefined : userId)
 
   if (profileQuery.isLoading) return <ProfileSkeleton />
 
@@ -225,6 +231,12 @@ function OwnProfile({
   const narrowed = filter !== 'all' || q.trim() !== ''
 
   const { data: summary } = useUserSummary(profile.id)
+  // A shared annual link (`/profile?annual=2026`) opens your own annual for
+  // that year.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const sharedYear = Number(searchParams.get('annual')) || undefined
+  const [annualOpen, setAnnualOpen] = useState(sharedYear !== undefined)
+  const latestAppearance = matches.find(m => m.viewer_lineup && m.confirmed_score)
   const matches_played = summary ? totalMatches(summary) : 0
   const wins = summary ? totalWins(summary) : 0
   const winRate = summary ? overallWinRate(summary) : null
@@ -244,6 +256,7 @@ function OwnProfile({
               size="xl"
               ring="you"
               className="size-[84px] text-2xl"
+              imagePx={84}
             />
             <div className="flex min-w-0 flex-col gap-1">
               <h2 className="truncate font-display text-2xl font-extrabold tracking-tight">
@@ -290,6 +303,30 @@ function OwnProfile({
           />
         </div>
       </div>
+
+      <Dialog
+        open={annualOpen}
+        onOpenChange={(open) => {
+          setAnnualOpen(open)
+          if (!open && sharedYear) setSearchParams({}, { replace: true })
+        }}
+      >
+        <DialogTrigger className="flex items-center justify-between rounded-xl bg-[#f8edd4] px-5 py-4 text-left text-[#201e1a]">
+          <span className="font-display text-xl font-extrabold">
+            Matchday <em className="font-serif text-[#ba311b]">Annual</em>
+          </span>
+          <span className="text-sm font-bold">Your year →</span>
+        </DialogTrigger>
+        {annualOpen && (
+          <Suspense fallback={<span role="status">Opening annual…</span>}>
+            <MatchdayAnnual
+              userId={profile.id}
+              name={profile.name}
+              initialYear={sharedYear ?? (latestAppearance ? new Date(latestAppearance.starts_at).getFullYear() : new Date().getFullYear())}
+            />
+          </Suspense>
+        )}
+      </Dialog>
 
       {/* Below the header, desktop splits into "Your matches" (primary,
           grows) beside "Your sports" (a fixed 380px rail) — DOM order
@@ -456,6 +493,7 @@ function OtherProfile({
               imageUrl={profile.profile_image?.image_url}
               size="xl"
               className="size-[84px] text-2xl"
+              imagePx={84}
             />
             <div className="flex min-w-0 flex-col gap-1">
               <h2 className="truncate font-display text-2xl font-extrabold tracking-tight">

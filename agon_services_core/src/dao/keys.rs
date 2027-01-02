@@ -42,6 +42,44 @@ pub const DELIMITER: char = '#';
 /// generality when every value in these keys is ASCII by construction.
 pub const RATING_RANGE_SENTINEL: char = '~';
 
+/// Which wearable metric a `METRIC#` batch holds. The sort-key segment is the
+/// variant's `as_str`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Metric {
+    HeartRate,
+    Distance,
+    Gps,
+}
+
+impl Metric {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Metric::HeartRate => "heart_rate",
+            Metric::Distance => "distance",
+            Metric::Gps => "gps",
+        }
+    }
+}
+
+impl fmt::Display for Metric {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Metric {
+    type Err = KeyError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "heart_rate" => Ok(Metric::HeartRate),
+            "distance" => Ok(Metric::Distance),
+            "gps" => Ok(Metric::Gps),
+            _ => Err(KeyError::Malformed(s.to_string())),
+        }
+    }
+}
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum KeyError {
     #[error("key is empty")]
@@ -266,11 +304,19 @@ pub enum Sk {
     /// revoke). The actual credential is `AUTH#<device_sub>`
     /// (`Pk::AuthGuard`) — revoking deletes both together.
     PairedDevice(String),
+    /// Lookup from a paired device's hardware id to its current
+    /// `device_sub`, in the user partition: `PAIREDHW#<hardware_id>`. Lets a
+    /// re-pairing find the pairing it replaces with one `GetItem` instead of
+    /// listing every paired device.
+    PairedDeviceHw(String),
     /// A user's connected YouTube channel (see `dao::youtube`), in the user
     /// partition. `#YOUTUBE` — a singleton marker, not a value key: a user
     /// has at most one connection, reconnecting replaces it in place rather
     /// than creating a second item.
     YoutubeConnection,
+    /// A video of a match (see `dao::match_video`), in the match's partition.
+    /// `VIDEO#<videoId>` — a match can have any number.
+    MatchVideo(String),
     /// Records what a match contributed to one participant's per-sport stats
     /// (`{ played, won }`), in the match's partition. `STATCONTRIB#<userId>`.
     /// The async stats reconciler diffs the desired contribution (from the
@@ -295,6 +341,32 @@ pub enum Sk {
     /// that "every contribution for this match" stays one `begins_with` query
     /// instead of one per kind.
     RatingContribution(String),
+
+    /// A batch of raw wearable-metric samples (heart rate, and later things
+    /// like GPS/cadence) for one user, posted by a paired device during a
+    /// match. `METRIC#<metric>#<userId>#<startedAt>`.
+    ///
+    /// Keyed on `user_id`, not a match-specific `player_id`, so it lines up
+    /// with `Sk::StatContribution`'s own key — `Dao::append_metric_batch`
+    /// updates both for the same identifier in one call, and a device can
+    /// only ever attribute samples to its own paired account's internal id
+    /// (never a caller-supplied player/roster id), so there's no
+    /// impersonation surface.
+    ///
+    /// `metric` leads so every user's batches for one metric can be listed
+    /// together in one query (`Sk::metric_prefix`, e.g. every player's GPS
+    /// points for a heat map); `user_id` is next so one user's own trace for
+    /// one metric is also a single prefix (`Sk::metric_player_prefix`, e.g.
+    /// one player's HR graph); `started_at` trails so that per-user trace is
+    /// time-ordered and range-queryable, the same reasoning as
+    /// [`Sk::Rating`]'s `played_at` placement. Never mutated once written — a
+    /// new batch is always a new item, the same append-only shape as
+    /// [`Sk::LiveEvent`].
+    MetricBatch {
+        metric: Metric,
+        user_id: String,
+        started_at: String,
+    },
 
     /// One match's effect on one player's rating, in that player's own
     /// partition (`USER#<uid>`). `RATING#<ladder>#<played_at>#<matchId>`.
@@ -344,6 +416,7 @@ impl Sk {
             Sk::Meta => "#META",
             Sk::Guard => "#GUARD",
             Sk::YoutubeConnection => "#YOUTUBE",
+            Sk::MatchVideo(_) => "VIDEO",
             Sk::Follower(_) => "FOLLOWER",
             Sk::Member(_) => "MEMBER",
             Sk::Side(_) => "SIDE",
@@ -360,8 +433,10 @@ impl Sk {
             Sk::Notification(_) => "NOTIF",
             Sk::Device(_) => "DEVICE",
             Sk::PairedDevice(_) => "PAIREDDEV",
+            Sk::PairedDeviceHw(_) => "PAIREDHW",
             Sk::StatContribution(_) => "STATCONTRIB",
             Sk::Feed { .. } => "FEED",
+            Sk::MetricBatch { .. } => "METRIC",
             Sk::RatingContribution(_) => "RATINGCONTRIB",
             Sk::Rating { .. } => "RATING",
             Sk::Entry(_) => "ENTRY",
@@ -425,6 +500,11 @@ impl Sk {
         format!("{}{DELIMITER}", Sk::Occurrence(String::new()).prefix())
     }
 
+    /// Lists a match's videos: `VIDEO#`.
+    pub fn match_video_prefix() -> String {
+        format!("{}{DELIMITER}", Sk::MatchVideo(String::new()).prefix())
+    }
+
     /// Lists a match's likes: `LIKE#`.
     pub fn like_prefix() -> String {
         format!("{}{DELIMITER}", Sk::Like(String::new()).prefix())
@@ -453,6 +533,33 @@ impl Sk {
             }
             .prefix()
         )
+    }
+
+    /// The stem every metric's prefix extends: `METRIC#`. Parameterized the
+    /// same way [`Sk::rating_stem`] is — private, because no caller wants a
+    /// query over every metric at once (HR and GPS are read independently).
+    fn metric_stem() -> String {
+        format!(
+            "{}{DELIMITER}",
+            Sk::MetricBatch {
+                metric: Metric::HeartRate,
+                user_id: String::new(),
+                started_at: String::new(),
+            }
+            .prefix()
+        )
+    }
+
+    /// Lists every player's batches for one metric in a match: `METRIC#<metric>#`
+    /// — e.g. every player's GPS points for a heat map.
+    pub fn metric_prefix(metric: Metric) -> String {
+        format!("{}{metric}{DELIMITER}", Sk::metric_stem())
+    }
+
+    /// Lists one player's batches for one metric, time-ordered:
+    /// `METRIC#<metric>#<playerId>#` — e.g. one player's HR trace.
+    pub fn metric_player_prefix(metric: Metric, user_id: &str) -> String {
+        format!("{}{user_id}{DELIMITER}", Sk::metric_prefix(metric))
     }
 
     /// Lists a match's rating contributions: `RATINGCONTRIB#`.
@@ -561,12 +668,14 @@ impl fmt::Display for Sk {
             | Sk::Occurrence(v)
             | Sk::Score(v)
             | Sk::Like(v)
+            | Sk::MatchVideo(v)
             | Sk::ScoreSubmission(v)
             | Sk::Comment(v)
             | Sk::Reply(v)
             | Sk::Notification(v)
             | Sk::Device(v)
             | Sk::PairedDevice(v)
+            | Sk::PairedDeviceHw(v)
             | Sk::StatContribution(v)
             | Sk::RatingContribution(v)
             | Sk::Entry(v)
@@ -581,6 +690,19 @@ impl fmt::Display for Sk {
                 match_id,
             } => {
                 write!(f, "FEED{DELIMITER}{starts_at}{DELIMITER}{match_id}")
+            }
+
+            // Metric batches keep the metric, player and batch start time in
+            // the key (list-only, ordered within a player by when recorded).
+            Sk::MetricBatch {
+                metric,
+                user_id,
+                started_at,
+            } => {
+                write!(
+                    f,
+                    "METRIC{DELIMITER}{metric}{DELIMITER}{user_id}{DELIMITER}{started_at}"
+                )
             }
 
             // Rating history keeps the ladder and the match's start time in
@@ -649,6 +771,7 @@ impl FromStr for Sk {
             "OCCURRENCE" => Ok(Sk::Occurrence(rest.into())),
             "LIVESCORE" => Ok(Sk::Score(rest.into())),
             "LIKE" => Ok(Sk::Like(rest.into())),
+            "VIDEO" => Ok(Sk::MatchVideo(rest.into())),
             "LIVEEVT" => rest
                 .parse::<u32>()
                 .map(Sk::LiveEvent)
@@ -659,12 +782,21 @@ impl FromStr for Sk {
             "NOTIF" => Ok(Sk::Notification(rest.into())),
             "DEVICE" => Ok(Sk::Device(rest.into())),
             "PAIREDDEV" => Ok(Sk::PairedDevice(rest.into())),
+            "PAIREDHW" => Ok(Sk::PairedDeviceHw(rest.into())),
             "STATCONTRIB" => Ok(Sk::StatContribution(rest.into())),
             "FEED" => {
                 let (starts_at, match_id) = two(rest)?;
                 Ok(Sk::Feed {
                     starts_at,
                     match_id,
+                })
+            }
+            "METRIC" => {
+                let (metric, user_id, started_at) = three(rest)?;
+                Ok(Sk::MetricBatch {
+                    metric: metric.parse()?,
+                    user_id,
+                    started_at,
                 })
             }
             "RATINGCONTRIB" => Ok(Sk::RatingContribution(rest.into())),
@@ -730,6 +862,7 @@ mod tests {
         sk_roundtrip(Sk::Meta, "#META");
         sk_roundtrip(Sk::Guard, "#GUARD");
         sk_roundtrip(Sk::YoutubeConnection, "#YOUTUBE");
+        sk_roundtrip(Sk::MatchVideo("v1".into()), "VIDEO#v1");
     }
 
     #[test]
@@ -770,6 +903,7 @@ mod tests {
             Sk::PairedDevice("device:abc123".into()),
             "PAIREDDEV#device:abc123",
         );
+        sk_roundtrip(Sk::PairedDeviceHw("hw1".into()), "PAIREDHW#hw1");
         sk_roundtrip(Sk::StatContribution("u4".into()), "STATCONTRIB#u4");
         sk_roundtrip(Sk::Entry("t1".into()), "ENTRY#t1");
         sk_roundtrip(Sk::BracketEdge("m1".into()), "BRACKET#m1");
@@ -784,6 +918,18 @@ mod tests {
                 match_id: "m1".into(),
             },
             "FEED#2026-06-01T10:00:00Z#m1",
+        );
+    }
+
+    #[test]
+    fn sk_metric_batch_variant_roundtrips() {
+        sk_roundtrip(
+            Sk::MetricBatch {
+                metric: Metric::HeartRate,
+                user_id: "p1".into(),
+                started_at: "2026-06-01T10:00:00.000Z".into(),
+            },
+            "METRIC#heart_rate#p1#2026-06-01T10:00:00.000Z",
         );
     }
 
@@ -972,6 +1118,11 @@ mod tests {
             "RATING#squash#2026-06-01T10:00:00Z"
         );
         assert_eq!(Sk::rating_history_end("squash"), "RATING#squash#~");
+        assert_eq!(Sk::metric_prefix(Metric::HeartRate), "METRIC#heart_rate#");
+        assert_eq!(
+            Sk::metric_player_prefix(Metric::HeartRate, "p1"),
+            "METRIC#heart_rate#p1#"
+        );
     }
 
     #[test]
@@ -1032,6 +1183,19 @@ mod tests {
                 assert!(
                     prefix.starts_with(&stem),
                     "{prefix:?} must extend the guarded stem {stem:?}"
+                );
+            }
+        }
+
+        let metric_stem = Sk::metric_stem();
+        for metric in [Metric::HeartRate, Metric::Gps] {
+            for prefix in [
+                Sk::metric_prefix(metric),
+                Sk::metric_player_prefix(metric, "p1"),
+            ] {
+                assert!(
+                    prefix.starts_with(&metric_stem),
+                    "{prefix:?} must extend the guarded stem {metric_stem:?}"
                 );
             }
         }

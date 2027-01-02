@@ -1,10 +1,8 @@
 //! Types for the admin panel. Named plainly (`User`, not `AdminUser`) since
 //! that bare name reads as "a user who is an admin", when it's really just
 //! an account record modeled for the admin panel — any account can have one,
-//! `is_admin` or not. Always referenced qualified, as `admin_models::User`
-//! (main.rs imports this module `as admin_models`), never pulled in bare —
-//! bare `User` would also collide with the unrelated `/users/me` response
-//! type of the same name in `main.rs`.
+//! `is_admin` or not. Use `models::User` inside the admin module to
+//! distinguish this from the `/users/me` response in `crate::models`.
 //!
 //! `#[oai(rename = ...)]` keeps the OpenAPI schema names (`AdminUser`, etc)
 //! as they were — this rename is Rust-side only, so the wire contract and

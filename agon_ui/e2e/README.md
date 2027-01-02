@@ -5,7 +5,7 @@ against a real running Agon environment — real Supabase login, real API
 calls, real DynamoDB/OpenSearch on the far end. This is deliberately
 different from `agon_tests`, which talks to the API directly via the
 generated OpenAPI client and never touches a browser or Supabase at all (see
-`agon_tests/tests/api.rs`'s doc comment) — that suite is faster and covers
+`agon_tests/tests/api/main.rs`'s doc comment) — that suite is faster and covers
 far more of the API surface, but can't catch a UI bug (wrong endpoint called,
 a broken form, a gate that doesn't unlock). This suite exists for the things
 only a real browser session can catch: login → profile gate → the actual
@@ -142,13 +142,13 @@ npm run test:e2e
 ```
 
 By default this starts the local Vite dev server (`npm run dev`), which
-already proxies `/api` to `https://agon.staging.get-agon.com` and points at
+already proxies `/api` to `https://staging.get-agon.com` and points at
 staging Supabase via `.env` (see `vite.config.ts`) — so against staging,
 that's all you need. To test an already-deployed UI instead of spawning a
 local server, set `E2E_BASE_URL` (e.g. a preview URL):
 
 ```bash
-E2E_BASE_URL=https://agon.staging.get-agon.com \
+E2E_BASE_URL=https://staging.get-agon.com \
 E2E_TEST_EMAIL=... E2E_TEST_PASSWORD=... E2E_SECONDARY_EMAIL=... \
 npm run test:e2e
 ```
@@ -264,8 +264,8 @@ server) still need to be up first.
   selecting a *real* registered user (not just tagging a guest) from
   `PlayerSideEditor`'s combobox, then confirming the invite actually landed.
   Uses the secondary account above.
-- `tests/match-join-link.spec.ts` — minting a general ("any side, or
-  unassigned") join link from a match's "Join links" dialog, then landing on
+- `tests/match-join-link.spec.ts` — getting a general ("any team, or
+  unassigned") join link from a match's share sheet, then landing on
   it as a different real account and joining unassigned. Uses the secondary
   account above.
 

@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react'
+import { showsPlayerPictures, SidePlayers } from '@/components/agon/SidePlayers'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, Flame, MailOpen, MessageCircle, Share2 } from 'lucide-react'
+import { Check, ChevronRight, Flame, MailOpen, MessageCircle, Share2, Trophy } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import type { components } from '@/types/api'
+import { isLiveScoredSport } from '@/lib/sports'
+import { gamePointLabel, racketFormat, racketLiveExtras, racketSport } from '@/lib/racket'
 import { cn } from '@/lib/utils'
 import { useToggleLike } from '@/hooks/useToggleLike'
 import { isStartingSoon, relativeTime, scheduledDateTime } from '@/lib/datetime'
@@ -40,10 +44,12 @@ import { cricketFormat } from '@/lib/matchFormat'
 import {
   displayScore,
   footballGoalsFromScore,
-  headlineBySide,
+  matchHeadline,
+  singleGamePoints,
   headlineLabel,
   setLine,
-  setsScoreFrom,
+  decidedSets,
+  setsBySide,
 } from '@/lib/score'
 import {
   myPendingInvitation,
@@ -203,6 +209,39 @@ function ShareMatchButton({ match }: { match: Match | FeedMatch | SearchMatch })
   )
 }
 
+/** "Riverside Cup · Round 2": the tournament a match belongs to, linking to
+ *  it, with the tournament's state underneath. */
+function TournamentStrip({
+  tournament,
+}: {
+  tournament: NonNullable<Match['tournament']>
+}) {
+  const stage =
+    tournament.format === 'league' ? `Matchday ${tournament.round + 1}` : `Round ${tournament.round + 1}`
+  const state =
+    tournament.status === 'completed'
+      ? 'Tournament complete'
+      : tournament.status === 'open'
+        ? 'Tournament not started'
+        : 'Tournament in progress'
+  return (
+    <Link
+      to={`/tournaments/${tournament.tournament_id}`}
+      onClick={(e) => e.stopPropagation()}
+      className="mx-3.5 mt-3.5 flex items-center gap-2 rounded-xl bg-primary/10 px-3 py-2.5 text-primary"
+    >
+      <Trophy className="size-4 shrink-0" aria-hidden />
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-sm font-bold">
+          {tournament.tournament_name} · {stage}
+        </span>
+        <span className="text-xs font-semibold opacity-80">{state}</span>
+      </span>
+      <ChevronRight className="size-4 shrink-0" aria-hidden />
+    </Link>
+  )
+}
+
 /**
  * A match card for the feed: the two sides, the score, sport, confirmation
  * state, and social actions. Presentational — data comes from a `Match`
@@ -226,7 +265,7 @@ export function MatchCard({
   const orderedMatch = { ...match, sides: orderedSides }
   const [sideA, sideB] = orderedSides
   const scoreInfo = displayScore(match)
-  const headline = scoreInfo ? headlineBySide(scoreInfo.score) : {}
+  const headline = scoreInfo ? matchHeadline(match, scoreInfo.score) : {}
   const sets = scoreInfo ? setLine(scoreInfo.score, orderedSides) : []
 
   const nameA = sideName(sideA, 'Side A')
@@ -240,9 +279,7 @@ export function MatchCard({
   const winningTeamName = bWon ? nameB : nameA
   const losingTeamName = bWon ? nameA : nameB
 
-  const isLiveSport =
-    match.match_type === 'football' || match.match_type === 'cricket' || match.match_type === 'netball'
-  const isCurrentlyLive = isLiveSport && match.status === 'in_progress'
+  const isCurrentlyLive = isLiveScoredSport(match.match_type) && match.status === 'in_progress'
   // Only fetched while live — a finished match doesn't need it. Football's
   // confirmed/pending `Score.Football` already embeds its goals (see
   // `footballGoalsFromScore`/`FootballScorersBySide` below), and cricket's
@@ -288,12 +325,21 @@ export function MatchCard({
   // `CricketLiveScoringPage`) — a manually-logged result still degrades to
   // the generic totals-only `Score::Simple`.
   const cricketScore = scoreInfo ? cricketScoreFrom(scoreInfo.score) : null
-  // A racket sport's set-by-set score, when there is one — feeds the
-  // tennis/badminton/squash/table_tennis redesigned card bodies below. No
-  // live poll backs this (see `TennisFeedCardBody`'s doc comment on why
-  // `isLiveSport` doesn't include these sports), so this is always the
-  // confirmed/pending score, never a live one.
-  const setsScore = scoreInfo ? setsScoreFrom(scoreInfo.score) : null
+  // A racket sport's running score while it's live, else its result: feeds
+  // the tennis/badminton/squash/table_tennis card bodies below. A match
+  // started without live scoring may still have a typed-in result.
+  const racketScore = (isCurrentlyLive ? scoreQuery.data : null) ?? scoreInfo?.score ?? null
+  const racketSets = setsBySide(racketScore)
+  const racket = racketSport(match.match_type)
+  // A match of one game shows its points as each side's figure.
+  const singleGame = racketScore ? singleGamePoints(match, racketScore) : null
+  // Squash and table tennis show a pill per game. The others show a column per
+  // set or game, unless there are more of those than fit.
+  const racketAsPills =
+    !!singleGame ||
+    match.match_type === 'squash' ||
+    match.match_type === 'table_tennis' ||
+    Math.max(0, ...Object.values(racketSets ?? {}).map((g) => g.length)) > 5
   // Cricket's own state-of-game line ("England won by 4 wickets" / "...need
   // 200 to win" / "...lead by 30 runs") is a strictly better headline than
   // the generic "beat"/"vs" — it carries the margin, not just the winner —
@@ -348,6 +394,7 @@ export function MatchCard({
       }
       {...props}
     >
+      {match.tournament && <TournamentStrip tournament={match.tournament} />}
       {isRedesignedSport ? (
         match.match_type === 'football' ? (
           <FootballFeedCardBody
@@ -401,7 +448,7 @@ export function MatchCard({
             startsAt={match.starts_at}
             onOpen={onOpen}
           />
-        ) : match.match_type === 'tennis' || match.match_type === 'badminton' ? (
+        ) : racket && !racketAsPills ? (
           <TennisFeedCardBody
             match={orderedMatch}
             sideA={sideA}
@@ -409,14 +456,17 @@ export function MatchCard({
             nameA={nameA}
             nameB={nameB}
             sport={match.match_type}
-            score={setsScore}
+            unit={racketFormat(racket, match.format).games_per_set ? 'set' : 'game'}
+            sets={racketSets}
+            decided={decidedSets(racketScore)}
             aWon={aWon}
             bWon={bWon}
-            isLive={false}
+            isLive={isCurrentlyLive}
+            live={racketScore ? racketLiveExtras(racketScore, sideA?.id, sideB?.id, match.format) : undefined}
             startsAt={match.starts_at}
             onOpen={onOpen}
           />
-        ) : match.match_type === 'squash' || match.match_type === 'table_tennis' ? (
+        ) : racket ? (
           <SquashFeedCardBody
             match={orderedMatch}
             sideA={sideA}
@@ -424,10 +474,19 @@ export function MatchCard({
             nameA={nameA}
             nameB={nameB}
             sport={match.match_type}
-            score={setsScore}
-            headline={headline}
+            sets={racketSets}
+            decided={decidedSets(racketScore)}
+            headline={
+              singleGame && isCurrentlyLive
+                ? liveGameLabels(racketFormat(racket, match.format), singleGame, sideA?.id, sideB?.id)
+                : racketScore
+                  ? matchHeadline(match, racketScore)
+                  : {}
+            }
+            singleGame={!!singleGame}
             aWon={aWon}
             bWon={bWon}
+            isLive={isCurrentlyLive}
             startsAt={match.starts_at}
             onOpen={onOpen}
           />
@@ -513,7 +572,11 @@ export function MatchCard({
             >
               <div className="flex items-center justify-between">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <Avatar name={nameA} imageUrl={sideA?.team_logo?.image_url} size="md" ring={aWon ? 'winner' : 'none'} />
+                  {showsPlayerPictures(sideA) ? (
+                    <SidePlayers side={sideA} size={28} />
+                  ) : (
+                    <Avatar name={nameA} imageUrl={sideA?.team_logo?.image_url} size="md" ring={aWon ? 'winner' : 'none'} />
+                  )}
                   <div className="min-w-0">
                     <span className="block truncate text-xs font-medium">{nameA}</span>
                     {sideTeamHint(sideA) && (
@@ -541,7 +604,11 @@ export function MatchCard({
                   <div className="shrink-0 px-3 text-center text-xs text-muted-foreground">vs</div>
                 )}
                 <div className="flex min-w-0 flex-1 flex-row-reverse items-center gap-2 text-right">
-                  <Avatar name={nameB} imageUrl={sideB?.team_logo?.image_url} size="md" ring={bWon ? 'winner' : 'none'} />
+                  {showsPlayerPictures(sideB) ? (
+                    <SidePlayers side={sideB} size={28} />
+                  ) : (
+                    <Avatar name={nameB} imageUrl={sideB?.team_logo?.image_url} size="md" ring={bWon ? 'winner' : 'none'} />
+                  )}
                   <div className="min-w-0">
                     <span className="block truncate text-xs font-medium">{nameB}</span>
                     {sideTeamHint(sideB) && (
@@ -690,4 +757,16 @@ export function MatchCard({
       )}
     </div>
   )
+}
+
+/** A one-game match's live points, read as its format reads them (a game to 4
+ *  points as 15, 30, 40). */
+function liveGameLabels(
+  format: Parameters<typeof gamePointLabel>[2],
+  points: Record<string, number>,
+  sideA = '',
+  sideB = '',
+): Record<string, string> {
+  const [a, b] = [points[sideA] ?? 0, points[sideB] ?? 0]
+  return { [sideA]: gamePointLabel(a, b, format), [sideB]: gamePointLabel(b, a, format) }
 }

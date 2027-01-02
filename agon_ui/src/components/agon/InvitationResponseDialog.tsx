@@ -15,7 +15,7 @@ import {
 import { SportBadge } from '@/components/agon/SportBadge'
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
 import { confirmationState } from '@/lib/confirmation'
-import { displayScore, headlineBySide, headlineLabel } from '@/lib/score'
+import { displayScore, matchHeadline, headlineLabel } from '@/lib/score'
 import { cricketScoreFrom, formatOvers, sideNameFor } from '@/lib/cricketScore'
 import { RosterConflictError, offersWaitlist } from '@/lib/waitlist'
 import { sideDisplayName } from '@/lib/members'
@@ -194,9 +194,9 @@ export function InvitationResponseDialog({
             </div>
             <div className="text-right">
               <div className="text-lg font-medium tracking-tight">
-                {headlineBySide(preview.score)[match.sides[0]?.id ?? ''] ?? 0}
+                {matchHeadline(match, preview.score)[match.sides[0]?.id ?? ''] ?? 0}
                 <span className="text-muted-foreground">–</span>
-                {headlineBySide(preview.score)[match.sides[1]?.id ?? ''] ?? 0}
+                {matchHeadline(match, preview.score)[match.sides[1]?.id ?? ''] ?? 0}
               </div>
               <div className="text-[10px] uppercase tracking-widest text-muted-foreground">
                 {preview.confirmed ? headlineLabel(preview.score) : 'pending'}

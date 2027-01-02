@@ -14,13 +14,19 @@ const DEVICE_AUTH_STORAGE_KEY_ACCESS_TOKEN = "device_access_token";
 //! `POST /devices/pair` hands back once someone confirms this watch's
 //! pairing code (see PairingView, agon_service's `PairDeviceOutput`).
 //! Once this exists, `agonApp.getInitialView()` skips straight past
-//! PairingView to the sport picker on every future launch. There's no
-//! "log out"/re-pair path yet — see docs/garmin-live-scoring.md's
-//! "what's left to build".
+//! PairingView to the sport picker on every future launch. When the server
+//! stops accepting the token (revoked, or minted by another deployment),
+//! MatchPickerView clears it and the watch goes back to PairingView.
 class DeviceAuth {
 
     static function getAccessToken() as String or Null {
         return Application.Storage.getValue(DEVICE_AUTH_STORAGE_KEY_ACCESS_TOKEN);
+    }
+
+    //! Forgets the stored token so the next launch (or `agonApp.onUnpaired`)
+    //! shows PairingView again.
+    static function clearAccessToken() as Void {
+        Application.Storage.deleteValue(DEVICE_AUTH_STORAGE_KEY_ACCESS_TOKEN);
     }
 
     static function setAccessToken(token as String) as Void {

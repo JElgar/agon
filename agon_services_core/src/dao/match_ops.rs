@@ -123,6 +123,76 @@ impl MatchAggregate {
     pub fn effective_max_players(&self) -> Option<u32> {
         effective_max_players(&self.sides)
     }
+
+    /// A copy of this match as a fresh, scheduled one, ready for
+    /// [`Dao::create_match`]: new match id, new side ids, the same details,
+    /// format, location, authority and joined players, and none of the
+    /// original's result, likes, comments, live events, series or tournament
+    /// membership. The caller sets whatever differs for its use (status,
+    /// tournament, who is on which side) on the returned records;
+    /// [`MatchCopy::side_ids`] maps each original side id to its copy.
+    pub fn duplicate(&self, id: String, starts_at: String, created_at: String) -> MatchCopy {
+        let side_ids: HashMap<String, String> = self
+            .sides
+            .iter()
+            .map(|s| (s.side_id.clone(), crate::id::new_id()))
+            .collect();
+        let mut match_ = self.match_.clone();
+        match_.id = id;
+        match_.status = "scheduled".to_string();
+        match_.starts_at = starts_at;
+        match_.created_at = created_at;
+        match_.series_id = None;
+        match_.tournament_id = None;
+        match_.tournament_round = None;
+        match_.confirmed_score = None;
+        match_.pending_score = None;
+        match_.like_count = 0;
+        match_.comment_count = 0;
+        match_.live_seq = 0;
+        match_.live_tip_seq = None;
+        match_.open_joined_count = 0;
+        match_.sides = self
+            .sides
+            .iter()
+            .map(|s| {
+                let mut side = s.clone();
+                side.side_id = side_ids[&s.side_id].clone();
+                side.open_joined_count = 0;
+                (side.side_id.clone(), side)
+            })
+            .collect();
+        match_.side_authority = self
+            .match_
+            .side_authority
+            .iter()
+            .filter_map(|(side_id, admins)| Some((side_ids.get(side_id)?.clone(), admins.clone())))
+            .collect();
+        let players = self
+            .players
+            .iter()
+            .filter(|p| p.has_joined())
+            .map(|p| {
+                let mut player = p.clone();
+                player.side_id = p.side_id.as_ref().and_then(|id| side_ids.get(id).cloned());
+                player
+            })
+            .collect();
+        MatchCopy {
+            match_,
+            players,
+            side_ids,
+        }
+    }
+}
+
+/// The result of [`MatchAggregate::duplicate`].
+#[derive(Debug)]
+pub struct MatchCopy {
+    pub match_: MatchRecord,
+    pub players: Vec<MatchPlayerRecord>,
+    /// Original side id -> the copy's side id.
+    pub side_ids: HashMap<String, String>,
 }
 
 /// A match plus its sides, *without* players — for contexts (the feed) that
@@ -152,6 +222,27 @@ impl Dao {
         match_: &MatchRecord,
         players: &[MatchPlayerRecord],
     ) -> DaoResult<()> {
+        let items = self.match_creation_items(match_, players)?;
+        let tx = self
+            .client
+            .transact_write_items()
+            .set_transact_items(Some(items));
+        match tx.send().await {
+            Ok(_) => Ok(()),
+            Err(e) if super::is_transaction_conditional_failure(&e) => Err(DaoError::Conflict(
+                format!("match {} already exists", match_.id),
+            )),
+            Err(e) => Err(DaoError::Dynamo(e.to_string())),
+        }
+    }
+
+    /// Build the same match, roster and feed writes for standalone matches
+    /// and for rounds that also need to update the tournament atomically.
+    pub(super) fn match_creation_items(
+        &self,
+        match_: &MatchRecord,
+        players: &[MatchPlayerRecord],
+    ) -> DaoResult<Vec<TransactWriteItem>> {
         let mut match_ = match_.clone();
         for side in match_.sides.values_mut() {
             let (player_count, roster_preview) = side_roster(&side.side_id, players);
@@ -201,18 +292,14 @@ impl Dao {
             .build()
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
 
-        let mut tx = self
-            .client
-            .transact_write_items()
-            .transact_items(TransactWriteItem::builder().put(put_meta).build());
-
+        let mut items = vec![TransactWriteItem::builder().put(put_meta).build()];
         for player in players {
             let put = Put::builder()
                 .table_name(self.table())
                 .set_item(Some(self.match_player_item(&match_.id, player)?))
                 .build()
                 .map_err(|e| DaoError::Dynamo(e.to_string()))?;
-            tx = tx.transact_items(TransactWriteItem::builder().put(put).build());
+            items.push(TransactWriteItem::builder().put(put).build());
 
             // Write the participant's *own* feed row synchronously so a match
             // they're playing in shows on their feed the moment it's created.
@@ -225,6 +312,7 @@ impl Dao {
             if let (Some(uid), true) = (&player.user_id, joined) {
                 let feed_item = self.feed_item(
                     uid,
+                    super::feed::REF_MATCH,
                     &match_.id,
                     &match_.starts_at,
                     &match_.created_at,
@@ -239,17 +327,11 @@ impl Dao {
                     .set_item(Some(feed_item))
                     .build()
                     .map_err(|e| DaoError::Dynamo(e.to_string()))?;
-                tx = tx.transact_items(TransactWriteItem::builder().put(feed_put).build());
+                items.push(TransactWriteItem::builder().put(feed_put).build());
             }
         }
 
-        match tx.send().await {
-            Ok(_) => Ok(()),
-            Err(e) if super::is_transaction_conditional_failure(&e) => Err(DaoError::Conflict(
-                format!("match {} already exists", match_.id),
-            )),
-            Err(e) => Err(DaoError::Dynamo(e.to_string())),
-        }
+        Ok(items)
     }
 
     /// Fetch the match aggregate (meta + sides + players). `None` if the meta
@@ -863,6 +945,7 @@ impl Dao {
         if let Some(uid) = &player.user_id {
             let feed_item = self.feed_item(
                 uid,
+                super::feed::REF_MATCH,
                 match_id,
                 starts_at,
                 now,
@@ -948,9 +1031,16 @@ impl Dao {
     ) -> DaoResult<()> {
         let put_player = Put::builder()
             .table_name(self.table())
-            .set_item(Some(self.match_player_item(match_id, updated)?))
-            .build()
-            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+            .set_item(Some(self.match_player_item(match_id, updated)?));
+        let put_player = match old_side_id {
+            Some(id) => put_player
+                .condition_expression("side_id = :old")
+                .expression_attribute_values(":old", s(id)),
+            None => put_player
+                .condition_expression("attribute_exists(PK) AND attribute_not_exists(side_id)"),
+        }
+        .build()
+        .map_err(|e| DaoError::Dynamo(e.to_string()))?;
 
         let mut side_deltas = Vec::new();
         if updated.occupies_slot() {
@@ -963,7 +1053,17 @@ impl Dao {
         }
 
         let mut items = vec![TransactWriteItem::builder().put(put_player).build()];
-        if let Some(update) = headcount_delta_update(self.table(), match_id, 0, &side_deltas)? {
+        let open_sides = if matches!(
+            updated.joined_via,
+            Some(super::records::JoinSourceRecord::Open)
+        ) {
+            side_deltas.as_slice()
+        } else {
+            &[]
+        };
+        if let Some(update) =
+            roster_delta_update(self.table(), match_id, 0, &side_deltas, 0, open_sides)?
+        {
             items.push(TransactWriteItem::builder().update(update).build());
         }
         self.send_transact_items(items).await
@@ -994,13 +1094,31 @@ impl Dao {
         let mut total_delta = 0i64;
         let mut side_deltas: Vec<(String, i64)> = Vec::new();
         let mut items = Vec::with_capacity(removed.len() + 1);
+        let mut open_total = 0;
+        let mut open_sides = Vec::new();
         for player in removed {
+            if matches!(
+                player.joined_via,
+                Some(super::records::JoinSourceRecord::Open)
+            ) {
+                open_total -= 1;
+                if let Some(id) = &player.side_id {
+                    open_sides.push((id.clone(), -1));
+                }
+            }
             let delete = Delete::builder()
                 .table_name(self.table())
                 .key(ATTR_PK, s(Pk::Match(match_id.into()).to_string()))
-                .key(ATTR_SK, s(Sk::Player(player.player_id.clone()).to_string()))
-                .build()
-                .map_err(|e| DaoError::Dynamo(e.to_string()))?;
+                .key(ATTR_SK, s(Sk::Player(player.player_id.clone()).to_string()));
+            let delete = match player.side_id.as_deref() {
+                Some(id) => delete
+                    .condition_expression("side_id = :old")
+                    .expression_attribute_values(":old", s(id)),
+                None => delete
+                    .condition_expression("attribute_exists(PK) AND attribute_not_exists(side_id)"),
+            }
+            .build()
+            .map_err(|e| DaoError::Dynamo(e.to_string()))?;
             items.push(TransactWriteItem::builder().delete(delete).build());
 
             if player.occupies_slot() {
@@ -1010,9 +1128,14 @@ impl Dao {
                 }
             }
         }
-        if let Some(update) =
-            headcount_delta_update(self.table(), match_id, total_delta, &side_deltas)?
-        {
+        if let Some(update) = roster_delta_update(
+            self.table(),
+            match_id,
+            total_delta,
+            &side_deltas,
+            open_total,
+            &open_sides,
+        )? {
             items.push(TransactWriteItem::builder().update(update).build());
         }
         self.send_transact_items(items).await
@@ -1133,12 +1256,7 @@ impl Dao {
         match_id: &str,
         record: &MatchScoreRecord,
     ) -> DaoResult<()> {
-        let item = to_item(
-            &Pk::Match(match_id.into()),
-            &Sk::Score(record.sport.clone()),
-            TYPE_MATCH_SCORE,
-            record,
-        )?;
+        let item = self.match_score_item(match_id, record)?;
         self.client
             .put_item()
             .table_name(self.table())
@@ -1147,6 +1265,20 @@ impl Dao {
             .await
             .map_err(|e| DaoError::Dynamo(e.to_string()))?;
         Ok(())
+    }
+
+    /// The score record's item, for writing alone or inside a transaction.
+    pub(super) fn match_score_item(
+        &self,
+        match_id: &str,
+        record: &MatchScoreRecord,
+    ) -> DaoResult<std::collections::HashMap<String, AttributeValue>> {
+        to_item(
+            &Pk::Match(match_id.into()),
+            &Sk::Score(record.sport.clone()),
+            TYPE_MATCH_SCORE,
+            record,
+        )
     }
 
     /// Build a match-player item, projecting players with a linked user into GSI1
@@ -1389,35 +1521,60 @@ pub(super) fn headcount_delta_update(
     total_delta: i64,
     side_deltas: &[(String, i64)],
 ) -> DaoResult<Option<Update>> {
+    roster_delta_update(table, match_id, total_delta, side_deltas, 0, &[])
+}
+
+/// Open arrivals take both an ordinary place and a public one. A single
+/// transaction may also remove invitees, so aggregate the two independently.
+fn roster_delta_update(
+    table: &str,
+    match_id: &str,
+    total_delta: i64,
+    side_deltas: &[(String, i64)],
+    open_total: i64,
+    open_sides: &[(String, i64)],
+) -> DaoResult<Option<Update>> {
     let mut merged: HashMap<String, i64> = HashMap::new();
     for (side_id, delta) in side_deltas {
         *merged.entry(side_id.clone()).or_insert(0) += delta;
     }
     merged.retain(|_, delta| *delta != 0);
 
-    if total_delta == 0 && merged.is_empty() {
-        return Ok(None);
+    let mut open = std::collections::BTreeMap::new();
+    for (sid, delta) in open_sides {
+        *open.entry(sid).or_insert(0i64) += delta;
     }
-
     let mut names: HashMap<String, String> = HashMap::new();
-    let mut values: HashMap<String, AttributeValue> = HashMap::new();
+    let mut values = HashMap::new();
     let mut add_clauses = Vec::new();
-    if total_delta != 0 {
-        add_clauses.push("total_player_count :total".to_string());
-        values.insert(":total".into(), AttributeValue::N(total_delta.to_string()));
-    }
-    // Sorted so the expression (and so the test asserting it) is deterministic
-    // — a `HashMap`'s iteration order isn't.
-    let mut side_ids: Vec<&String> = merged.keys().collect();
+    let mut add = |path: String, key: String, amount: i64| {
+        if amount != 0 {
+            add_clauses.push(format!("{path} {key}"));
+            values.insert(key, AttributeValue::N(amount.to_string()));
+        }
+    };
+    add("total_player_count".into(), ":total".into(), total_delta);
+    add("open_joined_count".into(), ":open".into(), open_total);
+    let mut side_ids: Vec<_> = merged.keys().collect();
     side_ids.sort();
-    for (i, side_id) in side_ids.into_iter().enumerate() {
-        let alias = format!("#s{i}");
-        add_clauses.push(format!("sides.{alias}.player_count :d{i}"));
-        names.insert(alias, side_id.clone());
-        values.insert(
+    for (i, id) in side_ids.into_iter().enumerate() {
+        names.insert(format!("#s{i}"), id.clone());
+        add(
+            format!("sides.#s{i}.player_count"),
             format!(":d{i}"),
-            AttributeValue::N(merged[side_id].to_string()),
+            merged[id],
         );
+    }
+    for (i, (id, delta)) in open.into_iter().filter(|(_, d)| *d != 0).enumerate() {
+        names.insert(format!("#o{i}"), id.clone());
+        add(
+            format!("sides.#o{i}.open_joined_count"),
+            format!(":o{i}"),
+            delta,
+        );
+    }
+    if add_clauses.is_empty() {
+        return Ok(None);
     }
     names.insert("#pk".into(), ATTR_PK.into());
 

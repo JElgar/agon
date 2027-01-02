@@ -33,7 +33,15 @@ export interface AvatarProps
   name: string
   /** Optional profile image; falls back to initials when not provided. */
   imageUrl?: string
+  /**
+   * CSS pixels the avatar is drawn at, for picking the image variant. Defaults
+   * to the `size` variant's width; pass it when `className` overrides the size.
+   */
+  imagePx?: number
 }
+
+/** Width in CSS px of each `size` variant (keep in step with `avatarVariants`). */
+const SIZE_PX = { sm: 20, md: 28, lg: 36, xl: 64 } as const
 
 /**
  * Circular avatar showing a profile image, or the person's initials on a tinted
@@ -43,6 +51,7 @@ export interface AvatarProps
 export function Avatar({
   name,
   imageUrl,
+  imagePx,
   size,
   ring,
   className,
@@ -56,9 +65,11 @@ export function Avatar({
     >
       {imageUrl ? (
         <img
-          // Every avatar size (and the className overrides, up to size-16) is
-          // at most 64px across.
-          src={sizedImageUrl(imageUrl, 64)}
+          // Variants fit the whole upload within size × size, and object-cover
+          // then crops it to a square, so a non-square photo's short side is
+          // what fills the circle: ask for twice the width to stay sharp for
+          // uploads up to 2:1.
+          src={sizedImageUrl(imageUrl, 2 * (imagePx ?? SIZE_PX[size ?? 'md']))}
           alt={name}
           className="size-full object-cover"
           loading="lazy"

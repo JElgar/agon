@@ -297,8 +297,7 @@ export interface GoalContributionEntry {
 
 /** Every player who scored or assisted at least one goal, tallied across the
  *  whole match. Mirrors the backend's own "goal contributions" accounting
- *  (`agon_worker`'s per-match stat contribution, and
- *  `FootballStatsRecord::best_goal_contributions`): an own goal counts for
+ *  (`Football::match_stats` and the goal contributions best): an own goal counts for
  *  the scoring side on the board but is never credited to the player who
  *  put it in their own net, so it's excluded here too — only
  *  `assist_player_id`, which an own goal never carries anyway, would still
@@ -655,6 +654,34 @@ export function currentMinute(state: FootballScore, now: Date = new Date()): num
     case 'other':
       return null
   }
+}
+
+/**
+ * The seconds past `currentMinute` while a half is running, e.g. the "12" in
+ * "37:12". Each half's minutes are counted from its own kickoff (see
+ * `clockBaselines`), so the seconds come from the same kickoff. 0 while the
+ * clock is stopped (half-time, full-time) or unclocked.
+ */
+export function currentSecond(state: FootballScore, now: Date = new Date()): number {
+  const { kickoffAt, secondHalfKickoffAt, etKickoffAt, etSecondHalfKickoffAt } = clockBaselines(
+    state.period_times,
+  )
+  const since = (() => {
+    switch (phaseFromState(state)) {
+      case 'first_half':
+        return kickoffAt
+      case 'second_half':
+        return secondHalfKickoffAt
+      case 'extra_time_first_half':
+        return etKickoffAt
+      case 'extra_time_second_half':
+        return etSecondHalfKickoffAt
+      default:
+        return undefined
+    }
+  })()
+  if (!since) return 0
+  return Math.max(0, Math.floor((now.getTime() - new Date(since).getTime()) / 1000)) % 60
 }
 
 /** The match minute a past instant (`occurredAt`) fell in — the same

@@ -47,7 +47,7 @@ function patchLiked(matchId: string, liked: boolean) {
         ...inf,
         pages: inf.pages.map((page) => ({
           ...page,
-          items: page.items.map((item) => applyToMatch(item)),
+          items: page.items.map((item) => ('social' in item ? applyToMatch(item) : item)),
         })),
       }
     }

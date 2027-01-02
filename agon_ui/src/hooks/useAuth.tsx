@@ -1,11 +1,14 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { detachPush } from '@/lib/pushRegistration'
+import { setHasProfileCache } from '@/lib/profileGateCache'
 import { createContext, useContext, useEffect, useState } from 'react'
-import { supabase } from '@/lib/supabase'
+import { auth, type AuthSession, type AuthUser } from '@/lib/auth'
+import { TransientApiError } from '@/lib/api-client'
 import { resetPosthogUser } from '@/lib/posthog'
-import type { Session, User } from '@supabase/supabase-js'
 
 interface AuthContextType {
-  user: User,
-  session: Session, 
+  user: AuthUser,
+  session: AuthSession,
   loading: boolean
   /** True after the user opens a password-recovery email link, until they set a new password. */
   recovering: boolean
@@ -16,49 +19,51 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null)
-  const [session, setSession] = useState<Session | null>(null)
+  const [user, setUser] = useState<AuthUser | null>(null)
+  const [session, setSession] = useState<AuthSession | null>(null)
   const [loading, setLoading] = useState(true)
   const [recovering, setRecovering] = useState(false)
 
   useEffect(() => {
-    // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      setUser(session?.user ?? null)
-      setLoading(false)
-    }).catch(() => {
-      // Supabase not configured, continue without auth
+    // The provider reports the current session on subscribe too. Avoid
+    // racing a second session lookup against a sign-out or account switch
+    // from another tab.
+    let previous: AuthSession | null = null
+    return auth.onAuthStateChange((event, next) => {
+      // A reset link opened while signed out carries no session.
+      if (event === 'PASSWORD_RECOVERY' && !next) {
+        setRecovering(true)
+        setLoading(false)
+        return
+      }
+      if (previous && previous.user.id !== next?.user.id) {
+        const outgoing = previous
+        clearLocalState(outgoing.user.id)
+        // The originating tab normally detached before signing out. This
+        // also handles session expiry without calling the provider in its callback.
+        void detachPush(outgoing.user.id, outgoing.access_token)
+        setRecovering(false)
+      }
+      previous = next
+      if (event === 'PASSWORD_RECOVERY') setRecovering(true)
+      setSession(next)
+      setUser(next?.user ?? null)
       setLoading(false)
     })
-
-    // Listen for auth changes
-    try {
-      const {
-        data: { subscription },
-      } = supabase.auth.onAuthStateChange((event, session) => {
-        if (event === 'PASSWORD_RECOVERY') setRecovering(true)
-        setSession(session)
-        setUser(session?.user ?? null)
-        setLoading(false)
-      })
-
-      return () => subscription.unsubscribe()
-    } catch {
-      // Supabase not configured, continue without auth
-      setLoading(false)
-    }
   }, [])
 
   const signOut = async () => {
-    await supabase.auth.signOut()
-    resetPosthogUser()
+    if (session) {
+      await detachPush(session.user.id, session.access_token)
+      clearLocalState(session.user.id)
+    }
+    await auth.signOut()
   }
 
   // TODO Do we want ! here?
   return (
     <AuthContext.Provider value={{ user: user!, session: session!, loading, recovering, finishRecovery: () => setRecovering(false), signOut }}>
-      {children}
+      <AccountQueries key={user?.id ?? "guest"}>{children}</AccountQueries>
     </AuthContext.Provider>
   )
 }
@@ -69,4 +74,34 @@ export function useAuth() {
     throw new Error('useAuth must be used within an AuthProvider')
   }
   return context
+}
+
+function clearLocalState(account: string) {
+  resetPosthogUser()
+  setHasProfileCache(account, false)
+  if ('caches' in window) void caches.delete('api-cache').catch(() => {})
+}
+
+// An old mutation may finish after sign-out. It only holds the previous
+// client, so it cannot repopulate the next account's cache.
+function AccountQueries({ children }: { children: React.ReactNode }) {
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            // Retry with backoff when there was no usable answer (no network,
+            // timeout, gateway error). A normal API error is final.
+            retry: (failures, error) =>
+              failures < 4 &&
+              (error instanceof TypeError ||
+                error instanceof TransientApiError ||
+                (error instanceof DOMException && error.name === 'TimeoutError')),
+            retryDelay: (failures) => 1000 * 2 ** failures,
+          },
+        },
+      }),
+  )
+  useEffect(() => () => client.clear(), [client])
+  return <QueryClientProvider client={client}>{children}</QueryClientProvider>
 }

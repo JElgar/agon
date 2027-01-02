@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import {
   BrowserRouter,
   Routes,
@@ -17,6 +17,7 @@ import { CreateProfileForm } from '@/components/auth/CreateProfileForm'
 import { InvitePreviewBanner } from '@/components/auth/InvitePreviewBanner'
 import { IosInstallBanner } from '@/components/IosInstallBanner'
 import { OfflineBanner } from '@/components/OfflineBanner'
+import { PullToRefresh } from '@/components/PullToRefresh'
 import { MobileBottomNav } from '@/components/MobileBottomNav'
 import { DesktopNav } from '@/components/DesktopNav'
 import { TabletHeader, TabletFloatingNav } from '@/components/TabletNav'
@@ -41,15 +42,22 @@ import { FollowListPage } from '@/pages/FollowListPage'
 import { SportStatsPage } from '@/pages/SportStatsPage'
 import { AcceptInvitePage } from '@/pages/AcceptInvitePage'
 import { JoinMatchPage } from '@/pages/JoinMatchPage'
+import { OAuthConsentPage } from '@/pages/OAuthConsentPage'
+import { JoinTournamentPage } from '@/pages/JoinTournamentPage'
 import { PairDevicePage } from '@/pages/PairDevicePage'
 import { PairedDevicesPage } from '@/pages/PairedDevicesPage'
+import { MatchRecordingPage } from '@/pages/MatchRecordingPage'
 import { YoutubeConnectionPage } from '@/pages/YoutubeConnectionPage'
 import { TeamsPage } from '@/pages/TeamsPage'
 import { TeamPage } from '@/pages/TeamPage'
-import { AdminLayout } from '@/pages/admin/AdminLayout'
-import { AdminUsersPage } from '@/pages/admin/AdminUsersPage'
-import { AdminMatchesPage } from '@/pages/admin/AdminMatchesPage'
-import { AdminOpenSearchPage } from '@/pages/admin/AdminOpenSearchPage'
+import { TeamMatchesPage } from '@/pages/TeamMatchesPage'
+import { TeamLeaderboardPage } from '@/pages/TeamLeaderboardPage'
+import { TeamLeaguePage } from '@/pages/TeamLeaguePage'
+import { TeamFriendliesPage } from '@/pages/TeamFriendliesPage'
+import { TeamSquadPage } from '@/pages/TeamSquadPage'
+import { TeamSettingsPage } from '@/pages/TeamSettingsPage'
+import { CreateTeamPage } from '@/pages/CreateTeamPage'
+import { FindTeamPage } from '@/pages/FindTeamPage'
 import { useIsAdmin } from '@/hooks/useIsAdmin'
 import { currentUserQuery } from '@/hooks/useCurrentUser'
 import { CreatePage } from '@/pages/CreatePage'
@@ -62,16 +70,45 @@ import {
   type PendingInvite,
 } from '@/lib/pendingInvite'
 import { getHasProfileCache, setHasProfileCache } from '@/lib/profileGateCache'
+import { useLiveContext } from '@/hooks/useLiveScore'
+import { startLiveUploads } from '@/lib/liveQueue'
 import { useOnlineStatus } from '@/hooks/useOnlineStatus'
 import { identifyPosthogUser } from '@/lib/posthog'
-import { PrivacyPolicyPage } from '@/pages/legal/PrivacyPolicyPage'
-import { TermsOfServicePage } from '@/pages/legal/TermsOfServicePage'
+
+// Loaded on demand: only admins ever open the admin panel, and the legal
+// pages are mostly reached from outside links, so neither belongs in the
+// bundle every user downloads on startup.
+const AdminLayout = lazy(() =>
+  import('@/pages/admin/AdminLayout').then((m) => ({ default: m.AdminLayout })),
+)
+const AdminUsersPage = lazy(() =>
+  import('@/pages/admin/AdminUsersPage').then((m) => ({ default: m.AdminUsersPage })),
+)
+const AdminMatchesPage = lazy(() =>
+  import('@/pages/admin/AdminMatchesPage').then((m) => ({ default: m.AdminMatchesPage })),
+)
+const AdminOpenSearchPage = lazy(() =>
+  import('@/pages/admin/AdminOpenSearchPage').then((m) => ({ default: m.AdminOpenSearchPage })),
+)
+const PrivacyPolicyPage = lazy(() =>
+  import('@/pages/legal/PrivacyPolicyPage').then((m) => ({ default: m.PrivacyPolicyPage })),
+)
+const TermsOfServicePage = lazy(() =>
+  import('@/pages/legal/TermsOfServicePage').then((m) => ({ default: m.TermsOfServicePage })),
+)
 
 /** Full-screen centered content, used for the loading / error / auth gates. */
 function CenteredMessage({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen flex items-center justify-center">{children}</div>
   )
+}
+
+/** Uploads live scoring left on this device, whichever page is open. */
+function LiveQueueUploads() {
+  const { account, queryClient } = useLiveContext()
+  useEffect(() => startLiveUploads({ account, queryClient }), [account, queryClient])
+  return null
 }
 
 /** Gates an `/admin/...` route on `useIsAdmin`. Purely a UX nicety — the
@@ -106,7 +143,10 @@ function ComingSoon({ title }: { title: string }) {
  *  `/matches/:matchId`, but not `/matches/search` or `/matches/scheduled`,
  *  which have no pinned bar of their own). */
 function hasPinnedActionBar(pathname: string): boolean {
-  return /^\/matches\/(?!search$|scheduled$)[^/]+$/.test(pathname)
+  return (
+    /^\/matches\/(?!search$|scheduled$)[^/]+$/.test(pathname) ||
+    /^\/tournaments\/(?!new$)[^/]+$/.test(pathname)
+  )
 }
 
 function AppShell({ onSignOut }: { onSignOut: () => void }) {
@@ -114,9 +154,11 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
   const isAdmin = useIsAdmin()
   const location = useLocation()
   const showMobileBottomNav = !hasPinnedActionBar(location.pathname)
+  const isLiveScoring = /\/live(\/|$)/.test(location.pathname)
 
   return (
     <div className="min-h-screen bg-background">
+      <PullToRefresh disabled={isLiveScoring} />
       <DesktopNav unread={unread} onSignOut={onSignOut} />
       <div className="min-h-screen xl:pl-[248px]">
         {/* Mobile top bar: brand + quick links to the two nav destinations
@@ -166,16 +208,27 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/matches/new" element={<LogMatchPage />} />
           <Route
             path="/matches/scheduled"
-            element={<Navigate to="/matches/search?tab=scheduled" replace />}
+            element={<Navigate to="/matches" replace />}
           />
+          <Route path="/matches" element={<BrowseMatchesPage />} />
           <Route path="/matches/search" element={<BrowseMatchesPage />} />
           <Route path="/matches/:matchId" element={<MatchDetailPage />} />
           <Route path="/matches/:matchId/edit" element={<EditMatchPage />} />
           <Route path="/match-series/:seriesId" element={<MatchSeriesPage />} />
           <Route path="/matches/:matchId/live/setup" element={<LiveScoringSetupPage />} />
           <Route path="/matches/:matchId/live" element={<LiveScoringPage />} />
+          <Route path="/matches/:matchId/record" element={<MatchRecordingPage />} />
           <Route path="/teams" element={<TeamsPage />} />
+          <Route path="/teams/new" element={<CreateTeamPage />} />
+          <Route path="/teams/find" element={<FindTeamPage />} />
           <Route path="/teams/:teamId" element={<TeamPage />} />
+          <Route path="/teams/:teamId/squad" element={<TeamSquadPage />} />
+          <Route path="/teams/:teamId/settings" element={<TeamSettingsPage />} />
+          <Route path="/teams/:teamId/matches" element={<TeamMatchesPage />} />
+          <Route path="/teams/:teamId/leaderboard" element={<TeamLeaderboardPage />} />
+          <Route path="/teams/:teamId/league/:tournamentId" element={<TeamLeaguePage />} />
+          <Route path="/teams/:teamId/friendlies" element={<TeamFriendliesPage kind="friendly" />} />
+          <Route path="/teams/:teamId/squad-games" element={<TeamFriendliesPage kind="squad" />} />
           <Route path="/tournaments/new" element={<CreateTournamentPage />} />
           <Route path="/tournaments/:tournamentId" element={<TournamentPage />} />
           <Route path="/tournaments/:tournamentId/entries" element={<TournamentEntriesPage />} />
@@ -183,7 +236,9 @@ function AppShell({ onSignOut }: { onSignOut: () => void }) {
           <Route path="/invitations" element={<ComingSoon title="Invitations" />} />
           <Route path="/invite/:token" element={<AcceptInvitePage />} />
           <Route path="/join/:token" element={<JoinMatchPage />} />
+          <Route path="/join-tournament/:token" element={<JoinTournamentPage />} />
           <Route path="/pair" element={<PairDevicePage />} />
+          <Route path="/oauth/consent" element={<OAuthConsentPage />} />
           <Route path="/search" element={<UserSearchPage />} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/devices" element={<PairedDevicesPage />} />
@@ -238,7 +293,7 @@ function pendingLinkPath(pending: PendingInvite): string {
  *  `/join/:token` pathname, or a pairing code from `/pair?code=...` — else
  *  null. */
 function pendingLinkFromPath(pathname: string, search: string): PendingInvite | null {
-  const linkMatch = pathname.match(/^\/(invite|join)\/([^/]+)/)
+  const linkMatch = pathname.match(/^\/(invite|join|join-tournament)\/([^/]+)/)
   if (linkMatch) {
     return { kind: linkMatch[1] as PendingInvite['kind'], token: decodeURIComponent(linkMatch[2]) }
   }
@@ -268,7 +323,7 @@ function usePendingLinkCapture(): PendingInvite | null {
   return pending
 }
 
-/** Whether the signed-in Supabase account has completed Agon signup. */
+/** Whether the signed-in account has completed Agon signup. */
 type ProfileGate = 'has-profile' | 'needs-profile'
 
 function AuthenticatedApp() {
@@ -301,23 +356,23 @@ function AuthenticatedApp() {
   const gate = useQuery({
     queryKey: ['profile-gate'],
     enabled: !!session,
-    retry: false,
-    queryFn: async (): Promise<ProfileGate> => {
+    queryFn: async ({ signal }): Promise<ProfileGate> => {
       try {
-        const { data, response } = await fetchClient.GET('/users/me')
+        const { data, response } = await fetchClient.GET('/users/me', { signal })
+        signal.throwIfAborted()
         if (data) {
           queryClient.setQueryData(currentUserQuery.queryKey, data)
-          setHasProfileCache(true)
+          setHasProfileCache(user.id, true)
           identifyPosthogUser(data.profile.id)
           return 'has-profile'
         }
         if (response.status === 404) {
-          setHasProfileCache(false)
+          setHasProfileCache(user.id, false)
           return 'needs-profile'
         }
         throw new Error(`Failed to load profile (${response.status})`)
       } catch (err) {
-        if (!isOnline && getHasProfileCache()) return 'has-profile'
+        if (!isOnline && getHasProfileCache(user.id)) return 'has-profile'
         throw err
       }
     },
@@ -327,7 +382,7 @@ function AuthenticatedApp() {
     return <CenteredMessage>Loading…</CenteredMessage>
   }
 
-  if (user && recovering) {
+  if (recovering) {
     return (
       <CenteredMessage>
         <div className="w-full max-w-md">
@@ -400,20 +455,23 @@ function AuthenticatedApp() {
   if (location.pathname.startsWith('/admin')) {
     return (
       <AdminRoute>
-        <Routes>
-          <Route path="/admin" element={<AdminLayout />}>
-            <Route index element={<Navigate to="/admin/users" replace />} />
-            <Route path="users" element={<AdminUsersPage />} />
-            <Route path="matches" element={<AdminMatchesPage />} />
-            <Route path="opensearch" element={<AdminOpenSearchPage />} />
-          </Route>
-        </Routes>
+        <Suspense fallback={<CenteredMessage>Loading…</CenteredMessage>}>
+          <Routes>
+            <Route path="/admin" element={<AdminLayout />}>
+              <Route index element={<Navigate to="/admin/users" replace />} />
+              <Route path="users" element={<AdminUsersPage />} />
+              <Route path="matches" element={<AdminMatchesPage />} />
+              <Route path="opensearch" element={<AdminOpenSearchPage />} />
+            </Route>
+          </Routes>
+        </Suspense>
       </AdminRoute>
     )
   }
 
   return (
-    <PushNotificationsProvider>
+    <PushNotificationsProvider account={user.id}>
+      <LiveQueueUploads />
       <AppShell onSignOut={signOut} />
     </PushNotificationsProvider>
   )
@@ -430,8 +488,22 @@ function App() {
       <BrowserRouter>
         <OfflineBanner />
         <Routes>
-          <Route path="/privacy" element={<PrivacyPolicyPage />} />
-          <Route path="/terms" element={<TermsOfServicePage />} />
+          <Route
+            path="/privacy"
+            element={
+              <Suspense fallback={<CenteredMessage>Loading…</CenteredMessage>}>
+                <PrivacyPolicyPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/terms"
+            element={
+              <Suspense fallback={<CenteredMessage>Loading…</CenteredMessage>}>
+                <TermsOfServicePage />
+              </Suspense>
+            }
+          />
           <Route
             path="*"
             element={

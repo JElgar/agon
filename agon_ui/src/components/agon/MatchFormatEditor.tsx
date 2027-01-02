@@ -12,6 +12,8 @@ import {
   type MatchFormat,
   type NetballFormat,
 } from '@/lib/matchFormat'
+import { hasSets, type RacketFormat } from '@/lib/racket'
+import { cn } from '@/lib/utils'
 
 /**
  * A labelled number field, small enough to sit a few to a row.
@@ -23,7 +25,7 @@ import {
  * replacement. The buffer lets the field sit empty while being edited and
  * only reconciles with the caller (defaulting if still empty) on blur.
  */
-function NumberField({
+export function NumberField({
   label,
   value,
   onChange,
@@ -76,7 +78,7 @@ function ToggleRow({
   return (
     <div className="flex items-center justify-between py-1">
       <Label className="text-sm">{label}</Label>
-      <Switch checked={checked} onCheckedChange={onChange} />
+      <Switch aria-label={label} checked={checked} onCheckedChange={onChange} />
     </div>
   )
 }
@@ -224,6 +226,134 @@ export function NetballFields({
   )
 }
 
+const chip = (selected: boolean) =>
+  cn(
+    'h-9 rounded-full border px-3 text-sm transition-colors',
+    selected ? 'border-foreground bg-foreground font-bold text-background' : 'border-input bg-card font-semibold',
+  )
+
+/** The fields of a racket sport's format: games, and the sets they may make
+ *  up. */
+export function RacketFields({
+  value,
+  onChange,
+}: {
+  value: RacketFormat
+  onChange: (value: RacketFormat) => void
+}) {
+  const inSets = hasSets(value)
+  const tennisGame = value.points_per_game === 4
+  const deuce = [
+    { label: 'Advantage', cap: undefined },
+    { label: 'Golden point', cap: 4 },
+    { label: 'Star point', cap: 6 },
+  ]
+
+  const setSets = (on: boolean) =>
+    onChange(
+      on
+        ? { ...value, points_per_game: 4, point_cap: undefined, games_to_win: undefined, games_per_set: 6, sets_to_win: 2 }
+        : { ...value, points_per_game: 7, point_cap: undefined, games_to_win: 1, games_per_set: undefined, sets_to_win: undefined },
+    )
+
+  return (
+    <div className="flex flex-col gap-3">
+      <ToggleRow label="Games make up sets" checked={inSets} onChange={setSets} />
+      <div className="grid grid-cols-2 gap-2">
+        <NumberField
+          label="Points per game"
+          value={value.points_per_game}
+          min={1}
+          onChange={(v) => onChange(withPoints(value, v || (inSets ? 4 : 7)))}
+        />
+        {!tennisGame && (
+          <NumberField
+            label="Points cap"
+            value={value.point_cap}
+            min={value.points_per_game}
+            placeholder="Win by 2"
+            onChange={(v) => onChange({ ...value, point_cap: v ? Math.max(v, value.points_per_game) : undefined })}
+          />
+        )}
+        {!inSets && (
+          <NumberField
+            label="Games to win"
+            value={value.games_to_win}
+            min={1}
+            placeholder="No limit"
+            onChange={(v) => onChange({ ...value, games_to_win: v || undefined })}
+          />
+        )}
+      </div>
+      {tennisGame && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs text-muted-foreground">At deuce (4 points reads 15, 30, 40)</span>
+          <div role="radiogroup" aria-label="At deuce" className="flex flex-wrap gap-2">
+            {deuce.map(({ label, cap }) => (
+              <button
+                key={label}
+                type="button"
+                role="radio"
+                aria-checked={value.point_cap === cap}
+                className={chip(value.point_cap === cap)}
+                onClick={() => onChange({ ...value, point_cap: cap })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {inSets && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <NumberField
+              label="Sets to win"
+              value={value.sets_to_win}
+              min={1}
+              placeholder="No limit"
+              onChange={(v) => onChange({ ...value, sets_to_win: v || undefined })}
+            />
+            <NumberField
+              label="Games per set"
+              value={value.games_per_set}
+              min={1}
+              onChange={(v) => onChange({ ...value, games_per_set: v || 6 })}
+            />
+            <NumberField
+              label="Tiebreak points"
+              value={value.tiebreak_points}
+              min={1}
+              onChange={(v) => onChange({ ...value, tiebreak_points: v || 7 })}
+            />
+            {value.final_set_match_tiebreak && (
+              <NumberField
+                label="Match tiebreak points"
+                value={value.match_tiebreak_points}
+                min={1}
+                onChange={(v) => onChange({ ...value, match_tiebreak_points: v || 10 })}
+              />
+            )}
+          </div>
+          <ToggleRow
+            label="Match tiebreak for the deciding set"
+            checked={value.final_set_match_tiebreak}
+            onChange={(on) => onChange({ ...value, final_set_match_tiebreak: on })}
+          />
+        </>
+      )}
+    </div>
+  )
+}
+
+/** `format` with a new points target. A tennis game's golden or star point,
+ *  and a cap under the new target, make no sense afterwards. */
+function withPoints(format: RacketFormat, points: number): RacketFormat {
+  const cap = format.point_cap
+  const keep = cap !== undefined && format.points_per_game !== 4 && points !== 4
+  return { ...format, points_per_game: points, point_cap: keep ? Math.max(cap, points) : undefined }
+}
+
 /**
  * Sport-specific match format settings (half length, overs limit, penalty
  * runs, ...) — `null` while unset, in which case the app just falls back to
@@ -283,12 +413,12 @@ export function MatchFormatEditor({
               value={value}
               onChange={(v) => onChange({ sport: 'Netball', ...v })}
             />
-          ) : (
+          ) : value.sport === 'Football' ? (
             <FootballFields
               value={value}
               onChange={(v) => onChange({ sport: 'Football', ...v })}
             />
-          )}
+          ) : null}
         </div>
       )}
     </div>

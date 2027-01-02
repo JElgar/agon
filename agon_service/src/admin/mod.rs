@@ -1,8 +1,4 @@
-//! Admin panel: its own `OpenApi`-bearing type (`AdminApi`), combined with
-//! the rest of the service's `Api` via `OpenApiService::new((Api,
-//! AdminApi), ...)` in `main.rs` — the first endpoint group pulled out of
-//! that file's one big `impl Api` block, as a first step toward splitting
-//! more of it into its own modules.
+//! Admin routes are registered alongside the other endpoint groups in `api::routes`.
 //!
 //! Types live in [`models`] — see that module's doc comment for why they're
 //! referenced qualified (`models::User`, not a bare `User`).
@@ -18,9 +14,10 @@ use poem_openapi::param::{Path, Query};
 use poem_openapi::payload::{Json, PlainText};
 use poem_openapi::{ApiResponse, OpenApi};
 
+use crate::access::require_uid;
 use crate::auth::JwtClaims;
 use crate::mapping::{dao_internal, parse_ts};
-use crate::{opensearch_internal, page_limit, require_uid, search_cursor, search_offset};
+use crate::pagination::{opensearch_internal, page_limit, search_cursor, search_offset};
 
 pub use backfill::BackfillClient;
 
@@ -80,7 +77,7 @@ pub struct AdminApi;
 
 /// Like `require_uid`, but also requires the caller's account to have
 /// `is_admin` set. Called once per request by `admin_auth_middleware`
-/// (`main.rs`, wrapping every `/admin/...` route) rather than by each
+/// (`middleware.rs`, wrapping every `/admin/...` route) rather than by each
 /// handler below — a real but non-admin account gets a 403, the same signal
 /// a stranger would get probing an endpoint they have no business calling.
 pub(crate) async fn require_admin(dao: &dao::Dao, jwt: &JwtClaims) -> Result<String> {
@@ -227,8 +224,8 @@ impl AdminApi {
         /// Free-text search over the match name. Omit or empty to list everyone.
         #[oai(name = "q")]
         Query(query): Query<Option<String>>,
-        Query(sport): Query<Option<crate::MatchType>>,
-        Query(status): Query<Option<crate::MatchStatus>>,
+        Query(sport): Query<Option<crate::models::MatchType>>,
+        Query(status): Query<Option<crate::models::MatchStatus>>,
         /// Only matches starting at or after this time.
         Query(from): Query<Option<chrono::DateTime<chrono::Utc>>>,
         /// Only matches starting at or before this time.

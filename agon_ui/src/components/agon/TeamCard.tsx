@@ -42,6 +42,7 @@ export function TeamCard({ team }: TeamCardProps) {
         imageUrl={team.logo?.image_url}
         size="lg"
         className="size-12 rounded-2xl text-base"
+        imagePx={48}
       />
       <div className="min-w-0 flex-1">
         <div className="truncate text-base font-bold">{team.name}</div>

@@ -29,13 +29,12 @@ use poem_openapi::payload::{Json, PlainText};
 use poem_openapi::{ApiResponse, Enum, Object, OpenApi};
 use tracing::error;
 
+use crate::access::{AuthSchema, require_uid};
 use crate::mapping::{
     confirmed_score_from_record, dao_internal, match_stats_from_record, match_type_tag, parse_ts,
     side_result_from_record,
 };
-use crate::{
-    AuthSchema, ConfirmedScore, MatchType, Photo, SportMatchStats, SportSideResult, require_uid,
-};
+use crate::models::{ConfirmedScore, MatchType, Photo, SportMatchStats, SportSideResult};
 
 /// The OpenSearch client the search, stats and admin endpoints read. The
 /// service refuses to start without `OPENSEARCH_URL`.
@@ -408,7 +407,7 @@ fn layout(ext_last_12_months: u64) -> TeamOverviewLayout {
 }
 
 fn win_rate(played: u64, won: u64) -> Option<f64> {
-    (played >= WIN_RATE_MIN_APPS).then(|| won as f64 / played as f64)
+    (played >= WIN_RATE_MIN_APPS).then_some(won as f64 / played as f64)
 }
 
 fn scope_of(scope: TeamLeaderboardScope, tournament_id: Option<&str>) -> LeaderboardScope {

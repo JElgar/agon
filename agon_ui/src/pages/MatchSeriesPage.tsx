@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, ChevronRight, MoreHorizontal, Play, Square } from 'lucide-react'
@@ -19,12 +19,9 @@ import { RankedBadge } from '@/components/agon/RankedBadge'
 import { scheduledDateTime } from '@/lib/datetime'
 import { seriesCadenceLabel, seriesEndLabel, seriesGeneratingLabel, seriesStatusLabel } from '@/lib/matchSeries'
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
+import { canManageSeries, SERIES_GENERATING_POLL_MS, useMatchSeries } from '@/hooks/useMatchSeries'
 
 type SeriesAction = 'stop' | 'resume' | 'end'
-
-/** A series' cadence hasn't finished generating occurrences while its
- *  `status` is `generating` — poll until it flips to `active`. */
-const GENERATING_POLL_MS = 3000
 
 /**
  * A recurring match series: its cadence plus every occurrence it's
@@ -34,23 +31,12 @@ export function MatchSeriesPage() {
   const { seriesId } = useParams<{ seriesId: string }>()
   const navigate = useNavigate()
 
-  const seriesQuery = useQuery({
-    queryKey: ['match-series', seriesId],
-    enabled: !!seriesId,
-    refetchInterval: (query) => (query.state.data?.status === 'generating' ? GENERATING_POLL_MS : false),
-    queryFn: async () => {
-      const { data, error } = await fetchClient.GET('/match-series/{series_id}', {
-        params: { path: { series_id: seriesId! } },
-      })
-      if (error || !data) throw new Error('Failed to load this series')
-      return data
-    },
-  })
+  const seriesQuery = useMatchSeries(seriesId)
 
   const occurrencesQuery = useQuery({
     queryKey: ['match-series', seriesId, 'occurrences'],
     enabled: !!seriesId,
-    refetchInterval: () => (seriesQuery.data?.status === 'generating' ? GENERATING_POLL_MS : false),
+    refetchInterval: () => (seriesQuery.data?.status === 'generating' ? SERIES_GENERATING_POLL_MS : false),
     queryFn: async () => {
       const items: components['schemas']['MatchSeriesOccurrence'][] = []
       let cursor: string | undefined
@@ -68,10 +54,7 @@ export function MatchSeriesPage() {
 
   const series = seriesQuery.data
   const currentUserId = useCurrentUserId()
-  const canManageSeries =
-    !!series &&
-    !!currentUserId &&
-    (series.created_by_user_id === currentUserId || series.admin_user_ids.includes(currentUserId))
+  const canManage = canManageSeries(series, currentUserId)
 
   const queryClient = useQueryClient()
   const [pendingAction, setPendingAction] = useState<SeriesAction | null>(null)
@@ -97,7 +80,7 @@ export function MatchSeriesPage() {
           <ChevronLeft className="size-5" />
         </Button>
         <h1 className="font-display text-xl font-extrabold md:text-2xl">Recurring match</h1>
-        {series && canManageSeries && series.status !== 'ended' && (
+        {series && canManage && series.status !== 'ended' && (
           <SeriesMenu
             isStopped={series.status === 'paused'}
             onSelect={(action) => setPendingAction(action)}
@@ -152,14 +135,27 @@ export function MatchSeriesPage() {
                 <button
                   key={occurrence.match_id}
                   type="button"
-                  onClick={() => navigate(`/matches/${occurrence.match_id}`)}
+                  onClick={() =>
+                    navigate(
+                      occurrence.tournament_id
+                        ? `/tournaments/${occurrence.tournament_id}`
+                        : `/matches/${occurrence.match_id}`,
+                    )
+                  }
                   className="flex items-center gap-3 rounded-2xl border bg-card p-3.5 text-left transition-colors hover:bg-accent/50"
                 >
                   <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-bold text-muted-foreground">
                     {occurrence.index + 1}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-                    {scheduledDateTime(occurrence.starts_at)}
+                  <span className="flex min-w-0 flex-1 flex-col">
+                    <span className="truncate text-sm font-semibold">
+                      {scheduledDateTime(occurrence.starts_at)}
+                    </span>
+                    {occurrence.tournament_name && (
+                      <span className="truncate text-xs text-muted-foreground">
+                        Tournament · {occurrence.tournament_name}
+                      </span>
+                    )}
                   </span>
                   <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                 </button>
@@ -271,7 +267,11 @@ function SeriesActionDialog({
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
 }) {
-  const copy = action ? ACTION_COPY[action] : null
+  // Keep the last action's copy while the dialog animates out, so its content
+  // doesn't vanish mid-close.
+  const lastAction = useRef(action)
+  if (action) lastAction.current = action
+  const copy = lastAction.current ? ACTION_COPY[lastAction.current] : null
   return (
     <Dialog open={!!action} onOpenChange={(open) => !pending && onOpenChange(open)}>
       <DialogContent className="max-w-sm">

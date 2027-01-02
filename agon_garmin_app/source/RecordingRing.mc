@@ -26,7 +26,11 @@ function drawNotRecordingRing(dc as Dc) as Void {
     var height = dc.getHeight();
     var inset = RECORDING_RING_WIDTH / 2;
 
-    dc.setAntiAlias(true);
+    // Watches without anti-aliasing (the Instinct 2's two-colour display)
+    // have no such method.
+    if (dc has :setAntiAlias) {
+        dc.setAntiAlias(true);
+    }
     dc.setPenWidth(RECORDING_RING_WIDTH);
     dc.setColor(Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
     if (System.getDeviceSettings().screenShape == System.SCREEN_SHAPE_RECTANGLE) {

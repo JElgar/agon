@@ -4,23 +4,25 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
   CalendarPlus,
   ChevronLeft,
-  Link2,
   MailOpen,
   MoreHorizontal,
   Navigation,
   Pencil,
   Radio,
+  Video,
   Repeat,
   Share,
   Trophy,
   UserPlus,
 } from 'lucide-react'
+import { isLiveScoredSport, isSetsSport, liveScoringPath } from '@/lib/sports'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import { cn } from '@/lib/utils'
 import { scheduledDateTime } from '@/lib/datetime'
 import { directionsUrl } from '@/lib/location'
 import { MatchLocation } from '@/components/agon/MatchLocation'
+import { MatchVideoCard } from '@/components/agon/MatchVideoCard'
 import { addMatchToCalendar } from '@/lib/calendar'
 import { Button } from '@/components/ui/button'
 import { WaitlistSection } from '@/components/agon/WaitlistSection'
@@ -28,7 +30,7 @@ import { MatchHeaderCarousel } from '@/components/agon/MatchHeaderCarousel'
 import { RankedBadge } from '@/components/agon/RankedBadge'
 import { EloBadge } from '@/components/agon/StatusBadge'
 import { ScoreConfirmationBar } from '@/components/agon/ScoreConfirmationBar'
-import { useLiveEvents } from '@/hooks/useLiveScore'
+import { useLiveEvents, usePointsTimeline } from '@/hooks/useLiveScore'
 import { useMatchScore } from '@/hooks/useMatchScore'
 import { useIsDesktop } from '@/hooks/useMediaQuery'
 import {
@@ -42,7 +44,9 @@ import { cricketInningsFor, cricketScoreFrom, inningsDeliveriesFromEvents } from
 import { useCurrentUserId } from '@/hooks/useCurrentUserId'
 import {
   displayScore,
-  headlineBySide,
+  matchHeadline,
+  setsBySide,
+  singleGamePoints,
 } from '@/lib/score'
 import {
   canManageMatch,
@@ -54,6 +58,7 @@ import {
   mySideAdminSideId,
   mySideId,
   orderSidesForViewer,
+  shareLink,
   sideDisplayName,
   withInvitationStatus,
 } from '@/lib/members'
@@ -63,7 +68,7 @@ import { MatchFormatCard } from '@/components/agon/MatchFormatCard'
 import { MatchJoinSettingsEditor } from '@/components/agon/MatchJoinSettingsEditor'
 import { MatchOpenJoinEditor } from '@/components/agon/MatchOpenJoinEditor'
 import { JoinRequestsCard } from '@/components/agon/JoinRequestsCard'
-import { MatchJoinLinksDialog } from '@/components/agon/MatchJoinLinksDialog'
+import { ShareMatchSheet } from '@/components/agon/ShareJoinSheet'
 import { TeamJoinBanner } from '@/components/agon/TeamJoinBanner'
 import { JoinLinkBanner } from '@/components/agon/JoinLinkBanner'
 import { OpenJoinAction } from '@/components/agon/OpenJoinAction'
@@ -120,6 +125,7 @@ import {
 } from '@/components/agon/netball/NetballMatchView'
 import { netballLiveLabel, netballRulesSummary } from '@/components/agon/netball/netballMeta'
 import { RosterTab, SetsCard } from '@/components/agon/sets/SetsMatchView'
+import { PointsTimeline } from '@/components/agon/sets/PointsTimeline'
 import { singlesPlayers } from '@/components/agon/sets/singles'
 
 type Match = components['schemas']['Match']
@@ -137,7 +143,7 @@ const BASIC_TABS: { id: MatchTab; label: string }[] = [
   { id: 'summary', label: 'Summary' },
   { id: 'players', label: 'Players' },
 ]
-const FOOTBALL_TABS: { id: MatchTab; label: string }[] = [
+const TIMELINE_TABS: { id: MatchTab; label: string }[] = [
   { id: 'summary', label: 'Summary' },
   { id: 'timeline', label: 'Timeline' },
   { id: 'players', label: 'Players' },
@@ -157,20 +163,7 @@ function footballRulesSummary(match: Match): string {
 
 /** Native share sheet, else copy the link (else show it to copy by hand). */
 async function shareMatch(match: Match) {
-  const url = `${window.location.origin}/matches/${match.id}`
-  if (navigator.share) {
-    try {
-      await navigator.share({ title: match.name, url })
-      return
-    } catch {
-      // Dismissed or failed; fall through to copying.
-    }
-  }
-  try {
-    await navigator.clipboard.writeText(url)
-  } catch {
-    window.prompt('Copy this match link:', url)
-  }
+  await shareLink(`${window.location.origin}/matches/${match.id}`, match.name)
 }
 
 export function MatchDetailPage() {
@@ -242,7 +235,15 @@ function MatchDetail({
   const iAmOwner = isMatchOwner(match, currentUserId)
   const iAmParticipant = isParticipant(match, currentUserId)
   const cancelled = match.status === 'cancelled'
-  const isLiveSport =
+  // Admins of a match that can still be joined share through the sheet that
+  // picks who can join with the link; everyone else shares the plain page link.
+  const [shareOpen, setShareOpen] = useState(false)
+  const share = () =>
+    canEdit && !cancelled && match.status !== 'completed' ? setShareOpen(true) : shareMatch(match)
+  // Sports whose score has the events for a timeline, per-player detail and
+  // rules. A racket sport's score is just its sets, and its timeline comes
+  // from the event log: see `showPoints`.
+  const hasTimeline =
     match.match_type === 'football' || match.match_type === 'cricket' || match.match_type === 'netball'
 
   // The viewer's own side, when they're playing, reads first in the
@@ -254,7 +255,7 @@ function MatchDetail({
   const nameA = sideName(sideA, 'Side A')
   const nameB = sideName(sideB, 'Side B')
   const scoreInfo = displayScore(match)
-  const headline = scoreInfo ? headlineBySide(scoreInfo.score) : {}
+  const headline = scoreInfo ? matchHeadline(match, scoreInfo.score) : {}
 
   // Live, in-progress score only — a completed match reads its scorecard
   // straight off `confirmed_score`/`pending_score` instead (see
@@ -265,14 +266,15 @@ function MatchDetail({
   // button becomes "Continue scoring") while a match is actually in
   // progress — see `footballState`/`cricketState`.
   const scoreQuery = useMatchScore(match.id, {
-    enabled: isLiveSport && match.status === 'in_progress',
+    enabled: isLiveScoredSport(match.match_type) && match.status === 'in_progress',
     refetchInterval: match.status === 'in_progress' ? 15000 : undefined,
   })
-  const isCurrentlyLive = isLiveSport && match.status === 'in_progress'
+  const isCurrentlyLive = isLiveScoredSport(match.match_type) && match.status === 'in_progress'
   const footballState = isCurrentlyLive ? footballScoreFrom(scoreQuery.data) : null
   const cricketState = isCurrentlyLive ? cricketScoreFrom(scoreQuery.data) : null
   const netballState = isCurrentlyLive ? netballScoreFrom(scoreQuery.data) : null
-  const hasLiveState = !!footballState || !!cricketState || !!netballState
+  const racketSets = setsBySide(isCurrentlyLive ? scoreQuery.data : null)
+  const hasLiveState = !!footballState || !!cricketState || !!netballState || !!racketSets
   // Same "live while in progress, else confirmed/pending" source as
   // `cricketScoreInnings` below — the hero card and the score's resolved
   // player names.
@@ -290,15 +292,7 @@ function MatchDetail({
   // netball's two live-scoring methods produced the score — shown even for a
   // quarter-only-scored match with no goal-by-goal detail at all.
   const netballQuarterScore = isCurrentlyLive ? netballState : netballScoreFrom(scoreInfo?.score ?? null)
-  // Football's and netball's setup screens also gate starting the clock;
-  // cricket has no equivalent preferences step, so it goes straight into
-  // scoring. Netball's "which live-scoring method" choice lives inline on
-  // its own live page instead of a separate setup route (see
-  // `NetballLiveScoringPage`).
-  const liveEntryPath =
-    match.match_type === 'cricket' || match.match_type === 'netball'
-      ? `/matches/${match.id}/live`
-      : `/matches/${match.id}/live/setup`
+  const liveEntryPath = liveScoringPath(match)
 
   // Each cricket innings' deliveries, folded in from the raw live event log
   // by matching innings order, for the run-rate graph — the score's own
@@ -313,6 +307,16 @@ function MatchDetail({
     ...inn,
     deliveries: liveInningsDeliveries?.[i]?.deliveries ?? [],
   }))
+
+  // A racket sport's timeline. A live one follows the score, so it is only
+  // read while it is on screen. A finished one says whether there is a
+  // timeline to show at all: a result typed in has no points.
+  const racketFinished = isSetsSport(match.match_type) && !isCurrentlyLive && !!scoreInfo
+  const points = usePointsTimeline(match, {
+    enabled: racketFinished || (!!racketSets && (isDesktop || matchTab === 'timeline')),
+    score: isCurrentlyLive ? scoreQuery.data : undefined,
+  })
+  const showPoints = !!racketSets || (racketFinished && !!points.games?.length)
 
   const isCricket = match.match_type === 'cricket'
   const isNetball = match.match_type === 'netball'
@@ -332,17 +336,23 @@ function MatchDetail({
   // Football keeps the sides in their stored order (not viewer-first) so each
   // side's kit colour stays the same for everyone looking at the match.
   const [kitSideA, kitSideB] = match.sides
-  // Goals for the hero card: football's or netball's live tally, else the result.
-  const liveTally = footballState?.score ?? netballState?.score
+  // The hero card's figures: the live tally (goals, or sets won), else the result.
+  const liveTally =
+    footballState?.score ??
+    netballState?.score ??
+    (racketSets && scoreQuery.data ? matchHeadline(match, scoreQuery.data) : undefined)
   const footballGoalsA = (liveTally ?? headline)[kitSideA?.id ?? ''] ?? 0
   const footballGoalsB = (liveTally ?? headline)[kitSideB?.id ?? ''] ?? 0
-  // Sports without live scoring (racket sports, other) have just a result:
-  // sets or points, entered by hand.
+  // Racket sports and other have just a result: sets or points.
   const singles = singlesPlayers(match)
   const setsResult = (() => {
-    if (!scoreInfo || scoreInfo.score.type !== 'Sets' || !kitSideA || !kitSideB) return undefined
+    if (racketSets || !scoreInfo || !setsBySide(scoreInfo.score) || !kitSideA || !kitSideB) return undefined
     const a = headline[kitSideA.id] ?? 0
     const b = headline[kitSideB.id] ?? 0
+    // A match of one game is described by its points, not by sets.
+    if (singleGamePoints(match, scoreInfo.score)) {
+      return a === b ? 'Level' : `${sideName(a > b ? kitSideA : kitSideB, 'Winner')} won ${Math.max(a, b)}–${Math.min(a, b)}`
+    }
     if (a === b) return 'Level on sets'
     const [w, hi, lo] = a > b ? [kitSideA, a, b] : [kitSideB, b, a]
     return `${sideName(w, 'Winner')} won ${hi}–${lo}`
@@ -399,9 +409,14 @@ function MatchDetail({
             <Pencil className="size-4" /> Edit match details
           </DropdownMenuItem>
         )}
-        {canEdit && isLiveSport && !cancelled && match.status !== 'completed' && (
+        {canEdit && isLiveScoredSport(match.match_type) && !cancelled && match.status !== 'completed' && (
           <DropdownMenuItem onSelect={() => navigate(liveEntryPath)}>
             <Radio className="size-4" /> {hasLiveState ? 'Continue scoring' : 'Score live'}
+          </DropdownMenuItem>
+        )}
+        {canEdit && !cancelled && match.status !== 'completed' && (
+          <DropdownMenuItem onSelect={() => navigate(`/matches/${match.id}/record`)}>
+            <Video className="size-4" /> Record video
           </DropdownMenuItem>
         )}
         {canEdit && !cancelled && !hasLiveState && (
@@ -444,13 +459,6 @@ function MatchDetail({
               <UserPlus className="size-4" /> Invite players
             </Button>
           )}
-          {canEdit && (
-            <MatchJoinLinksDialog match={match}>
-              <Button variant="outline" className="gap-1.5 rounded-full">
-                <Link2 className="size-4" /> Join links
-              </Button>
-            </MatchJoinLinksDialog>
-          )}
         </div>
       )}
       {canInvite && !cancelled && inviting && (
@@ -474,9 +482,10 @@ function MatchDetail({
           currentUserId={currentUserId}
           canEdit={canEdit}
           onBack={onBack}
-          onShare={() => shareMatch(match)}
+          onShare={share}
           onEdit={() => navigate(`/matches/${match.id}/edit`)}
         />
+        <ShareMatchSheet match={match} open={shareOpen} onOpenChange={setShareOpen} />
       </div>
     )
   }
@@ -545,8 +554,8 @@ function MatchDetail({
         match={match}
         goalsA={footballGoalsA}
         goalsB={footballGoalsB}
-        state={!isLiveSport && matchView === 'live' ? (scoreInfo ? 'finished' : 'scheduled') : matchView}
-        finishedLabel={isCricket ? 'Result' : isLiveSport ? undefined : 'Final'}
+        state={!hasTimeline && !racketSets && matchView === 'live' ? (scoreInfo ? 'finished' : 'scheduled') : matchView}
+        finishedLabel={isCricket ? 'Result' : hasTimeline ? undefined : 'Final'}
         resultText={setsResult}
         avatars={
           singles
@@ -590,7 +599,11 @@ function MatchDetail({
       {isCricket && cricketInnings && (
         <RunsOverTimeCard match={match} innings={cricketInnings} format={cricketFmt} live={matchView === 'live'} />
       )}
-      {scoreInfo && !isLiveSport && <SetsCard match={match} score={scoreInfo.score} />}
+      {racketSets && scoreQuery.data ? (
+        <SetsCard match={match} score={scoreQuery.data} />
+      ) : (
+        scoreInfo && !hasTimeline && <SetsCard match={match} score={scoreInfo.score} />
+      )}
       {isNetball && netballQuarterScore && (
         <QuarterScoresCard match={match} score={netballQuarterScore} live={matchView === 'live'} />
       )}
@@ -622,7 +635,7 @@ function MatchDetail({
     />
   )
   const rulesCard =
-    !isLiveSport ? null : rulesOpen ? (
+    !hasTimeline ? null : rulesOpen ? (
       <MatchFormatCard match={match} canEdit={canEdit && !cancelled} />
     ) : (
       <MatchRulesRow
@@ -672,7 +685,9 @@ function MatchDetail({
     />
   )
   const timelineView =
-    (isCricket ? (
+    (showPoints ? (
+      <PointsTimeline match={match} games={points.games} failed={points.failed} live={!!racketSets} />
+    ) : isCricket ? (
       <CricketTimeline
         match={match}
         innings={cricketInnings ?? []}
@@ -708,7 +723,7 @@ function MatchDetail({
   const playersView = (layout: PlayersLayout = 'stack') =>
     (editingRoster ? (
       <MatchRosterEditor match={match} onDone={() => setEditingRoster(false)} />
-    ) : !isLiveSport ? (
+    ) : !hasTimeline ? (
       <RosterTab match={match} currentUserId={currentUserId} result={sideResults} footer={playersFooter} layout={layout} canManage={canEdit} />
     ) : isNetball ? (
       <NetballPlayersTab
@@ -747,7 +762,11 @@ function MatchDetail({
       />
     ))
   const primaryAction =
-    canEdit && !cancelled && !isLiveSport && !scoreInfo ? (
+    canEdit && !cancelled && racketSets ? (
+      <Link to={liveEntryPath} className={primaryActionClass}>
+        Update score
+      </Link>
+    ) : canEdit && !cancelled && !hasTimeline && !scoreInfo ? (
       <button
         type="button"
         className={primaryActionClass}
@@ -760,7 +779,7 @@ function MatchDetail({
       </button>
     ) : !cancelled && matchView !== 'finished' && openJoinEligible(match, currentUserId) ? (
       <OpenJoinAction match={match} />
-    ) : !isLiveSport ? (
+    ) : !hasTimeline ? (
       <KudosButton liked={match.social.i_liked} onToggle={() => toggleLike.mutate(!match.social.i_liked)} />
     ) : canEdit && !cancelled && !isCricket && matchTab === 'timeline' && match.status === 'in_progress' ? (
       <AddEventButton to={liveEntryPath} />
@@ -808,7 +827,7 @@ function MatchDetail({
           <button
             type="button"
             aria-label="Share"
-            onClick={() => shareMatch(match)}
+            onClick={share}
             className="flex size-11 items-center justify-center rounded-full border border-edge bg-card text-foreground hover:bg-muted"
           >
             <Share className="size-[18px]" />
@@ -832,22 +851,24 @@ function MatchDetail({
             {heroCard}
             {banners}
             {yourGameCard}
-            {!editingRoster && isLiveSport && matchView === 'finished' && playersView('top')}
+            {!editingRoster && hasTimeline && matchView === 'finished' && playersView('top')}
             {statCards}
+            <MatchVideoCard matchId={match.id} canManage={canEdit} />
             {rulesCard}
             {adminFooter}
           </div>
           <div className="flex min-w-0 flex-col gap-4">
-            {isLiveSport && (
+            {(hasTimeline || showPoints) && (
               <>
                 <div className="flex items-baseline justify-between px-1">
                   <h2 className="font-display text-[22px] font-bold">Timeline</h2>
                   {isCricket && <span className="text-sm text-muted-foreground">Ball by ball</span>}
+                  {showPoints && <span className="text-sm text-muted-foreground">Point by point</span>}
                 </div>
                 {timelineView}
               </>
             )}
-            {!isLiveSport && !singles && (
+            {!hasTimeline && !singles && (
               <WhoPlayedCard match={match} title="Who played" onClick={() => setMatchTab('players')} />
             )}
             {commentsCard}
@@ -921,7 +942,19 @@ function MatchDetail({
         />
       )}
 
-      <MatchTabBar tabs={isCricket ? CRICKET_TABS : isLiveSport ? FOOTBALL_TABS : BASIC_TABS} value={matchTab} onChange={setMatchTab} />
+      {/* A finished singles match is already shown as its two players on the
+          hero, so a separate roster tab would only repeat them. */}
+      {singles && !hasTimeline && matchView === 'finished' ? (
+        showPoints && (
+          <MatchTabBar tabs={TIMELINE_TABS.filter((t) => t.id !== 'players')} value={matchTab} onChange={setMatchTab} />
+        )
+      ) : (
+        <MatchTabBar
+          tabs={isCricket ? CRICKET_TABS : hasTimeline || showPoints ? TIMELINE_TABS : BASIC_TABS}
+          value={matchTab}
+          onChange={setMatchTab}
+        />
+      )}
 
       {matchTab === 'summary' && (
         <>
@@ -929,6 +962,7 @@ function MatchDetail({
           {yourGameCard}
           {statCards}
           {!singles && <WhoPlayedCard match={match} title="Who played" onClick={() => setMatchTab('players')} />}
+          <MatchVideoCard matchId={match.id} canManage={canEdit} />
           {commentsCard}
           {rulesCard}
           {adminFooter}
@@ -943,10 +977,11 @@ function MatchDetail({
         primary={primaryAction}
         commentCount={match.social.comment_count}
         onComments={() => setCommentsOpen(true)}
-        onShare={() => shareMatch(match)}
+        onShare={share}
       />
 
       {commentsSheet}
+      <ShareMatchSheet match={match} open={shareOpen} onOpenChange={setShareOpen} />
     </div>
   )
 }

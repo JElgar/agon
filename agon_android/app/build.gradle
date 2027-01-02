@@ -1,0 +1,64 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+android {
+    namespace 'app.agon'
+    compileSdk 35
+    ndkVersion '27.2.12479018'
+    buildToolsVersion '35.0.1'
+
+    defaultConfig {
+        applicationId 'app.agon'
+        minSdk 29
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+    buildFeatures { compose true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets {
+        main {
+            java.srcDir '../generated/kotlin'
+            jniLibs.srcDir '../generated/jniLibs'
+            res.srcDir '../../agon_design/res'
+            assets.srcDir '../../agon_mobile_tests/input'
+            assets.srcDir '../../agon_design/licenses'
+        }
+        androidTest.assets.srcDir '../../agon_mobile_tests/expected'
+    }
+}
+
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+
+// A bindings-only generation leaves valid Kotlin but no loadable library.
+tasks.named('preBuild') {
+    doFirst {
+        for (abi in android.defaultConfig.ndk.abiFilters) {
+            if (!file("../generated/jniLibs/$abi/libagon_core_mobile.so").isFile()) {
+                throw new GradleException("Missing Rust library for $abi. Run agon_android/prepare.sh from the repository root.")
+            }
+        }
+    }
+}
+
+dependencies {
+    def compose = platform('androidx.compose:compose-bom:2025.05.01')
+    implementation compose
+    androidTestImplementation compose
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'net.java.dev.jna:jna:5.17.0@aar'
+
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest'
+}

@@ -110,6 +110,13 @@ pub struct InvitationDetail {
 pub enum InvitationContext {
     Match(InvitationMatchContext),
     Team(InvitationTeamContext),
+    Tournament(InvitationTournamentContext),
+}
+
+#[derive(Object)]
+pub struct InvitationTournamentContext {
+    pub tournament_id: String,
+    pub tournament_name: String,
 }
 
 #[derive(Object)]

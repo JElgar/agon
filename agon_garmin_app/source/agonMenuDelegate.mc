@@ -62,6 +62,15 @@ function buildMainMenu() as WatchUi.Menu2 {
     // alongside the score.
     menu.addItem(new WatchUi.MenuItem("Refresh players", null, :refresh_roster, {}));
 
+    // A tournament's matches: move to another one by hand, and choose
+    // whether the activity pauses while waiting for the next. See
+    // TournamentFollower.
+    if (getApp().tournamentFollower.isActive()) {
+        menu.addItem(new WatchUi.MenuItem("Switch match", null, :switch_match, {}));
+        var pauseLabel = getApp().tournamentFollower.pausesBetweenMatches() ? "On" : "Off";
+        menu.addItem(new WatchUi.MenuItem("Auto-pause", "In between: " + pauseLabel, :toggle_pause_between, {}));
+    }
+
     // Only offered once LiveApiClient actually has a real seq to send —
     // see its own canUndo()/doc comment. Absent rather than disabled
     // while that's still being derived (e.g. right after picking this
@@ -73,7 +82,10 @@ function buildMainMenu() as WatchUi.Menu2 {
 
     // Always available, regardless of period — whatever state the match
     // is in, the wearer can finish their activity (see EndMatchFlow.mc).
-    menu.addItem(new WatchUi.MenuItem("End match", null, :end_match, {}));
+    // In a tournament a match ends with Full-time and the next one picks up
+    // the same activity, so this is what finishes the whole thing.
+    var endLabel = getApp().tournamentFollower.isActive() ? "End activity" : "End match";
+    menu.addItem(new WatchUi.MenuItem(endLabel, null, :end_match, {}));
     return menu;
 }
 
@@ -165,6 +177,9 @@ class agonMenuDelegate extends WatchUi.Menu2InputDelegate {
             // picked next, or later).
             app.activityRecorder.markLap();
             app.score.setPeriod(FootballScore.PERIOD_FULL_TIME);
+            // Full-time is the end of the match: mark it finished too, so it
+            // doesn't stay in progress until someone does that from the app.
+            app.liveApiClient.finishMatch();
         } else if (item == :end_match) {
             if (app.activityRecorder.hasSession()) {
                 // Save/Discard choice, pushed on top of this menu (same
@@ -182,6 +197,13 @@ class agonMenuDelegate extends WatchUi.Menu2InputDelegate {
             // LiveApiClient.undoLast's own doc comment on why this has
             // no confirmation step and no retry on failure.
             app.liveApiClient.undoLast();
+        } else if (item == :switch_match) {
+            WatchUi.popView(WatchUi.SLIDE_DOWN);
+            app.tournamentFollower.openChooser(false);
+            return;
+        } else if (item == :toggle_pause_between) {
+            var follower = app.tournamentFollower;
+            follower.setPausesBetweenMatches(!follower.pausesBetweenMatches());
         } else if (item == :refresh_roster) {
             // Fire-and-forget too — a buzz on success (LiveApiClient.
             // onRoster) is the only feedback; there's no on-watch error

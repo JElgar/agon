@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Swords, Users, Watch } from 'lucide-react'
+import { Swords, Trophy, Users, Watch } from 'lucide-react'
 import { fetchClient } from '@/lib/api-client'
 import type { components } from '@/types/api'
 import type { PendingInviteKind } from '@/lib/pendingInvite'
@@ -26,6 +26,7 @@ export function InvitePreviewBanner({
   token: string
 }) {
   if (kind === 'pair') return <PairPreview />
+  if (kind === 'join-tournament') return <TournamentJoinPreview token={token} />
   return kind === 'join' ? <JoinPreview token={token} /> : <InvitationPreview token={token} />
 }
 
@@ -53,10 +54,12 @@ function InvitationPreview({ token }: { token: string }) {
   const name =
     context.type === 'Match'
       ? context.match_name || 'a match'
-      : context.team_name || 'a team'
+      : context.type === 'Tournament'
+        ? context.tournament_name || 'a tournament'
+        : context.team_name || 'a team'
 
   return (
-    <Banner icon={context.type === 'Match' ? Swords : Users}>
+    <Banner icon={context.type === 'Match' ? Swords : context.type === 'Tournament' ? Trophy : Users}>
       You've been invited to join {name}
     </Banner>
   )
@@ -80,6 +83,28 @@ function JoinPreview({ token }: { token: string }) {
   return (
     <Banner icon={Swords}>
       You've been invited to join {preview.data.match_name || 'a match'}
+    </Banner>
+  )
+}
+
+function TournamentJoinPreview({ token }: { token: string }) {
+  const preview = useQuery({
+    queryKey: ['tournament-join-link-by-token', token],
+    retry: false,
+    queryFn: async () => {
+      const { data, error } = await fetchClient.GET('/tournament-join-links/by-token/{token}', {
+        params: { path: { token } },
+      })
+      if (error || !data) throw new Error('join-link-not-found')
+      return data
+    },
+  })
+
+  if (!preview.data) return null
+
+  return (
+    <Banner icon={Trophy}>
+      You've been invited to join {preview.data.tournament_name || 'a tournament'}
     </Banner>
   )
 }

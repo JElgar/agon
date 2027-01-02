@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { requireEnv } from '../support/env'
 import { logFootballMatch, uniqueSuffix } from '../support/logMatch'
 import { signInSecondAccount, signedOut } from '../support/secondAccount'
@@ -17,6 +17,20 @@ import { signInSecondAccount, signedOut } from '../support/secondAccount'
  * links" dialog, then land on it as a *different*, real signed-in account and
  * confirm joining unassigned actually works.
  */
+/** Opens the match's share sheet and returns the join link's token it gets for
+ *  the default settings; closing and reopening it returns the same token. */
+async function shareJoinToken(page: Page): Promise<string> {
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (res) => res.request().method() === 'POST' && res.url().includes('/join-links'),
+    ),
+    page.getByRole('button', { name: /^Share/ }).first().click(),
+  ])
+  const { token } = await response.json()
+  await page.keyboard.press('Escape')
+  return token
+}
+
 test.describe('match join links', () => {
   test('joining unassigned via a general join link', async ({ page, browser }) => {
     const opponentName = `E2E Away ${uniqueSuffix()}`
@@ -25,20 +39,11 @@ test.describe('match join links', () => {
     await page.getByText(name, { exact: true }).first().click()
     await expect(page).toHaveURL(/\/matches\/[^/]+$/)
 
-    // Open "Join links" (on the Teams tab) and mint one with the default scope — "Any side, or
-    // unassigned" (`sidesChoice: 'any'`, `allowUnassigned: true`) — the exact
-    // shape that triggered the bug.
-    await page.getByRole('tab', { name: 'Teams' }).click()
-    await page.getByRole('button', { name: 'Join links' }).click()
-    const [createResponse] = await Promise.all([
-      page.waitForResponse(
-        (res) => res.request().method() === 'POST' && res.url().includes('/join-links'),
-      ),
-      page.getByRole('button', { name: 'Create link', exact: true }).click(),
-    ])
-    const { token } = await createResponse.json()
+    // Open the share sheet, which gets a link with the default settings —
+    // "Any team", also joining unassigned — the exact shape that triggered
+    // the bug.
+    const token = await shareJoinToken(page)
     expect(token).toBeTruthy()
-    await page.getByRole('button', { name: 'Done', exact: true }).click()
 
     // A second, independent signed-in account lands on the link itself — its
     // own throwaway context, never touching the primary account's saved
@@ -93,17 +98,8 @@ test.describe('match join links', () => {
     await expect(page).toHaveURL(/\/matches\/[^/]+$/)
     const matchUrl = page.url()
 
-    await page.getByRole('tab', { name: 'Teams' }).click()
-    await page.getByRole('button', { name: 'Join links' }).click()
-    const [createResponse] = await Promise.all([
-      page.waitForResponse(
-        (res) => res.request().method() === 'POST' && res.url().includes('/join-links'),
-      ),
-      page.getByRole('button', { name: 'Create link', exact: true }).click(),
-    ])
-    const { token } = await createResponse.json()
+    const token = await shareJoinToken(page)
     expect(token).toBeTruthy()
-    await page.getByRole('button', { name: 'Done', exact: true }).click()
 
     const joinerContext = await browser.newContext({
       ...signedOut,

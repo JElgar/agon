@@ -132,8 +132,8 @@ verifying a device token needed no new code path either — see
 full, undifferentiated account credential — `JwtClaims` carried no
 scope/device marker, so a paired watch could call *any* endpoint the
 account owner could. `JwtClaims` now carries `device_scope` (`None` for
-every real login; `"live_scoring"` for a device token —
-`DeviceTokenSigner::mint`), and `main.rs::check_scope` enforces it:
+every real login; `"live_scoring"` (or a list also holding `"matches:read"`) for a device token —
+`DeviceTokenSigner::mint`), and `access::check_scope` enforces it:
 `require_uid` (the default nearly every handler already calls) rejects any
 scoped token outright, and only the handful of endpoints a paired watch
 actually needs (`GET /users/me`, `GET /matches`, `GET /matches/:id`,
@@ -391,7 +391,7 @@ state for next time instead).
 `API_BASE_URL` (`ApiConfig.mc`, shared by `PairingApiClient`/
 `MatchApiClient`/`LiveApiClient` — file-scope, not a per-class constant,
 so there's exactly one place to change it) is a hardcoded constant
-(`https://agon.staging.get-agon.com/api` — the `/api` matters: that's
+(`https://get-agon.com/api` — the `/api` matters: that's
 `agon-api-ingress` publishing `agon_service`'s own `/`-mounted routes, same
 convention `agon_ui`'s dev proxy and `make test-staging` both use, not a
 path `agon_service` itself knows about) rather than a real App Setting
@@ -587,3 +587,57 @@ Still to do, roughly in order:
     unchanged, deliberately out of scope here. `markLap`'s own propagation
     (item 13) is also unchanged — this is the recording start/pause state
     only, not the FIT lap boundaries.
+
+## Finishing a match from the watch
+
+Full-time on the watch also finishes the match: it posts the full-time event
+and then `POST /matches/:id/finish`, which is `PATCH /matches/:id` with
+`status: completed` for a client that can't send a PATCH. A paired device may
+call it, and the update endpoint refuses a device any other change to the
+match. A device sends no score; the server uses the one the live events add up
+to (any other caller must still supply one).
+
+## Tournaments
+
+A tournament's matches are ordinary matches whose `tournament` field names
+the tournament, so the watch needs no tournament endpoint (a paired device
+can't call them). It reads `GET /matches?tournament_id=..&status=..`, which
+is already scoped for devices, filtered to the wearer with `participant`.
+
+`TournamentFollower` runs while a tournament match is open on the score
+screen, for a wearer who plays in it:
+
+- Every 10 seconds it lists the wearer's in-progress matches of the
+  tournament. While the open match is among them, nothing changes.
+- When the open match is missing for two polls in a row (it ended, or was
+  converted into the next round of a rotating tournament), one other
+  in-progress match is switched to automatically with a buzz; several are
+  offered as a menu; none shows "Match ended / Waiting for next match" and
+  keeps polling.
+- Switching loads the match, flushes the metric batch to the match that
+  ended, closes a lap, resets the score and points `LiveApiClient` at the
+  new match. Requests still queued for the old match are dropped. The
+  recording is never stopped, and is named after the tournament.
+- "Switch match" in the menu lists the wearer's matches first (in progress,
+  then scheduled), plus "All tournament matches" for ones they aren't in.
+  Each list holds at most 3 matches per status, because larger responses
+  fail on the watch.
+
+By default the activity pauses when a match ends and resumes once the next
+match's half is running, like half-time. "Auto-pause" in the menu turns this
+off for a timer that runs straight through; the choice is kept in
+`Application.Storage`.
+
+An organiser scoring a match they aren't playing in is not moved
+automatically and uses "Switch match".
+
+Converting a standalone match into a tournament while it is open is noticed
+too: `agonView` re-reads the match every 10 seconds (every 30 once it is in a
+tournament, which also picks up roster changes) and `MatchContext` takes the
+`tournament` field from it, which starts the follower.
+
+Ending a match in a tournament is Full-time. The watch then treats the match
+as over straight away (the finish request, below, may not have reached the
+search index yet), pauses the activity and moves on as above. "End activity" (the menu's last item, "End match" outside a
+tournament) is the Save/Discard flow that finishes the whole recording and
+exits.

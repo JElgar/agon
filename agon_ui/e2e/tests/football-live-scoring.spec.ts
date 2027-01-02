@@ -63,6 +63,8 @@ test.describe('football live scoring', () => {
     await expect(page).toHaveURL(/\/matches\/[^/]+$/)
     await expect(page.getByText(teammateName).first()).toBeVisible()
     await expect(page.getByText(awayPlayerName).first()).toBeVisible()
-    await expect(page.getByText(/Confirmed|Unconfirmed|Awaiting confirmation/).first()).toBeVisible()
+    // The scorer is the match's admin, so the result is settled outright — no
+    // confirmation from the other side is requested.
+    await expect(page.getByText('Awaiting confirmation from the other side')).toHaveCount(0)
   })
 })

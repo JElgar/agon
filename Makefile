@@ -87,9 +87,9 @@ test:
 # test signing key from the Pulumi stack (Pulumi is the single source of truth);
 # the deployed service trusts its matching public JWK via `agonStaticJwks`, so
 # tokens the tests mint are accepted. Override the target env:
-#   make test-staging STAGING_URL=https://agon.staging.get-agon.com/api STACK=staging
+#   make test-staging STAGING_URL=https://staging.get-agon.com/api STACK=staging
 STACK ?= staging
-STAGING_URL ?= https://agon.staging.get-agon.com/api
+STAGING_URL ?= https://staging.get-agon.com/api
 
 test-staging:
 	AGON_SERVICE_URL=$(STAGING_URL) \
@@ -144,7 +144,7 @@ test-ui-e2e:
 # Same, against the deployed staging UI, fetching the fixed test account from
 # Pulumi config (single source of truth — see e2eTestEmail/e2eTestPassword in
 # agon_infra/index.ts, same pattern as test-staging's signing key above).
-UI_STAGING_URL ?= https://agon.staging.get-agon.com
+UI_STAGING_URL ?= https://staging.get-agon.com
 
 test-ui-e2e-staging:
 	E2E_BASE_URL=$(UI_STAGING_URL) \

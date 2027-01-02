@@ -72,6 +72,12 @@ export function joinLink(token: string): string {
   return `${window.location.origin}/join/${encodeURIComponent(token)}`
 }
 
+/** Absolute URL for a tournament join link's token, matching the
+ *  `/join-tournament/:token` route. */
+export function tournamentJoinLink(token: string): string {
+  return `${window.location.origin}/join-tournament/${encodeURIComponent(token)}`
+}
+
 /**
  * Share `url` via the native share sheet where available, else copy it to
  * the clipboard, else fall back to a `prompt` so the user can copy it by
@@ -369,23 +375,32 @@ export function rosterIdentityName(names: string[]): string | undefined {
   return undefined
 }
 
+/** Whether a cap is small enough for a side with no team to be shown by its
+ *  players' names (what the forms go by, before there's a match to ask). */
+export function isSmallSide(maxPlayers: number | null | undefined): boolean {
+  return maxPlayers != null && maxPlayers <= ROSTER_IDENTITY_MAX_PLAYERS
+}
+
 /**
  * A side's display name. The API only returns the name the creator gave the
- * side, so the rest of the chain lives here: that name, else its team's
- * name ("Deleted team" if the team has gone), else, for a side capped at one
- * or two players, its players' names. `undefined` when none apply, which
- * the API's validation makes impossible for new matches; callers pick their
- * own fallback for older ones.
+ * side, so the rest of the chain lives here. A side the server marks
+ * `identified_by_players` shows its players' names. Otherwise: the custom name,
+ * else the team's name ("Deleted team" if the team has gone). `undefined`
+ * when none apply (a small side nobody has joined yet, say); callers pick
+ * their own fallback.
  */
 export function sideDisplayName(side: MatchSide | undefined): string | undefined {
   if (!side) return undefined
+  if (side.identified_by_players) {
+    const players = rosterIdentityName((side.roster_preview ?? []).map((p) => p.name))
+    if (players) return players
+  }
   const custom = side.name?.trim()
   if (custom) return custom
   const team = side.team_name?.trim()
   if (team) return team
   if (side.team_id) return 'Deleted team'
-  if (side.max_players == null || side.max_players > ROSTER_IDENTITY_MAX_PLAYERS) return undefined
-  return rosterIdentityName((side.roster_preview ?? []).map((p) => p.name))
+  return undefined
 }
 
 /**
@@ -413,6 +428,14 @@ export function sidePlayerCountLabel(side: MatchSide | undefined): string {
   const cap = side?.max_players
   if (cap != null) return `${count}/${cap} players`
   return `${count} ${count === 1 ? 'player' : 'players'}`
+}
+
+/** A match capped at two players overall (squash, singles tennis, ...):
+ *  everyone is on a side by definition, so there is nothing to choose
+ *  between sides and nothing to rotate into a tournament. */
+export function isHeadToHead(match: Match): boolean {
+  const caps = match.sides.map((s) => s.max_players)
+  return caps.length > 0 && caps.every((c) => c != null) && caps.reduce<number>((sum, c) => sum + (c ?? 0), 0) <= 2
 }
 
 /** "12/20 players" (capped) or "12 players" (uncapped) — the match's overall
@@ -519,4 +542,21 @@ export function playerId(player: MatchPlayer): string {
  */
 export function pendingInvitees(match: Match): MatchPlayer[] {
   return match.players.filter((p) => p.member.invitation?.status === 'pending')
+}
+
+/** Native share sheet titled `title`, else copy the link (else show it to copy by hand). */
+export async function shareLink(url: string, title: string): Promise<void> {
+  if (navigator.share) {
+    try {
+      await navigator.share({ title, url })
+      return
+    } catch {
+      // Dismissed or failed; fall through to copying.
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url)
+  } catch {
+    window.prompt('Copy this link:', url)
+  }
 }

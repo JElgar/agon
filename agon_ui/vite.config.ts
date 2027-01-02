@@ -1,8 +1,31 @@
-import { defineConfig, loadEnv } from 'vite'
+import { defineConfig, loadEnv, type Rollup } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
 import tailwindcss from "@tailwindcss/vite"
+
+/** Whether `id` is reachable from an entry module through static imports
+ *  alone, i.e. it's loaded at startup. Results are memoized per build. */
+const staticReach = new Map<string, boolean>()
+function staticallyImportedByEntry(
+  id: string,
+  getModuleInfo: Rollup.GetModuleInfo,
+  stack: string[] = [],
+): boolean {
+  const cached = staticReach.get(id)
+  if (cached !== undefined) return cached
+  // A cycle back to a module already on the stack adds no new path.
+  if (stack.includes(id)) return false
+  const info = getModuleInfo(id)
+  const result =
+    !!info &&
+    (info.isEntry ||
+      info.importers.some((importer) =>
+        staticallyImportedByEntry(importer, getModuleInfo, [...stack, id]),
+      ))
+  staticReach.set(id, result)
+  return result
+}
 
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
@@ -12,7 +35,7 @@ export default defineConfig(({ mode }) => {
   // process.env) is what actually reads .env for a config-time value like
   // this — Vite only auto-loads .env into process.env for client code.
   const env = loadEnv(mode, __dirname, '')
-  const apiProxyTarget = env.AGON_API_PROXY_TARGET || 'https://agon.staging.get-agon.com'
+  const apiProxyTarget = env.AGON_API_PROXY_TARGET || 'https://staging.get-agon.com'
 
   return {
   plugins: [
@@ -61,13 +84,14 @@ export default defineConfig(({ mode }) => {
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+        // `wasm` is the shared scoring code, which offline live scoring runs.
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,wasm}'],
         // `runtime-env-*.js` holds the Supabase URL/key placeholders that the
         // container's entrypoint rewrites at startup (envsubst). It must NOT be
         // precached: workbox would otherwise serve the stale build-time copy from
         // Cache Storage and ignore the runtime-substituted file nginx serves —
         // which is exactly how an old Supabase project URL survived a redeploy.
-        // Exclude it from the precache and never let the SW serve a cached copy.
+        // Exclude it from the precache; the runtime route below only uses a cached copy when the network fails.
         globIgnores: ['**/runtime-env*.js'],
         // Also exclude /api/* from the SPA navigation fallback: without this,
         // a direct browser navigation to e.g. /api/docs (not in the precache)
@@ -79,7 +103,14 @@ export default defineConfig(({ mode }) => {
         runtimeCaching: [
           {
             urlPattern: /\/assets\/runtime-env.*\.js$/,
-            handler: 'NetworkOnly',
+            // The whole app imports this file, so if it can't be fetched
+            // (flaky connection on a cold open) nothing renders at all. Always
+            // prefer the live copy, and fall back to the last one fetched.
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'runtime-env-cache',
+              networkTimeoutSeconds: 5,
+            },
           },
           // Cache API reads so a page that already fetched something once
           // can still show it offline (e.g. a cold reload with no
@@ -146,9 +177,26 @@ export default defineConfig(({ mode }) => {
           react: 'React',
           'react-dom': 'ReactDOM',
         },
-        manualChunks(id) {
+        manualChunks(id, { getModuleInfo }) {
           if (/runtime-env.ts/.test(id)) {
             return 'runtime-env'
+          }
+          // Third-party code the app needs at startup goes in its own chunk
+          // so its content hash (and the browser's cached copy) survives
+          // deploys that only touch app code. Rollup's virtual helpers
+          // (`\0commonjsHelpers.js` etc.) go with it: they're shared by CJS
+          // deps, and leaving them in `index` would make `vendor` import
+          // `index`, tying its hash to every app change.
+          if (id.startsWith('\0')) {
+            return 'vendor'
+          }
+          // Only deps the entry reaches through static imports, though: a
+          // dep used only behind an `import()` (the lazy admin and legal pages)
+          // is left to Rollup so it loads with the code that needs it rather
+          // than at startup. Same check as Vite's deprecated
+          // splitVendorChunkPlugin.
+          if (id.includes('/node_modules/') && staticallyImportedByEntry(id, getModuleInfo)) {
+            return 'vendor'
           }
         },
       },

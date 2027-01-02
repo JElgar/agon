@@ -1,6 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Bell, Home, LogOut, Plus, Search, Shield, User } from 'lucide-react'
+import { Bell, CalendarDays, Home, LogOut, Plus, Search, Shield, User, Users } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { isMatchesTab } from '@/lib/navTabs'
 import { Avatar } from '@/components/agon/Avatar'
 import { Logo } from '@/components/agon/Logo'
 import { ThemeToggle } from '@/components/ThemeToggle'
@@ -12,6 +13,8 @@ import { useUserSummary } from '@/hooks/useUserSummary'
 
 const NAV_ITEMS = [
   { to: '/feed', label: 'Home', icon: Home },
+  { to: '/teams', label: 'Teams', icon: Users },
+  { to: '/matches', label: 'Matches', icon: CalendarDays },
   { to: '/search', label: 'Search', icon: Search },
   { to: '/notifications', label: 'Notifications', icon: Bell },
   { to: '/profile', label: 'Profile', icon: User },
@@ -42,7 +45,9 @@ export function DesktopNav({
   const isAdmin = useIsAdmin()
 
   const isActive = (to: string) =>
-    location.pathname === to || (to !== '/' && location.pathname.startsWith(to))
+    to === '/matches'
+      ? isMatchesTab(location.pathname)
+      : location.pathname === to || (to !== '/' && location.pathname.startsWith(to))
 
   const navItems = isAdmin
     ? [...NAV_ITEMS, { to: '/admin', label: 'Admin', icon: Shield }]

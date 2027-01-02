@@ -1,5 +1,6 @@
 import { memo, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from 'react-router-dom'
 import {
   DndContext,
   DragOverlay,
@@ -66,6 +67,7 @@ export function MatchRosterEditor({
   onDone: () => void
 }) {
   const queryClient = useQueryClient()
+  const navigate = useNavigate()
 
   // player_id -> side_id (or undefined for unassigned). Seeded from the
   // match's current roster; only local edits (drag / remove) touch it from
@@ -76,6 +78,7 @@ export function MatchRosterEditor({
   const [removedIds, setRemovedIds] = useState<Set<string>>(new Set())
   const [activeId, setActiveId] = useState<string | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [roundOpen, setRoundOpen] = useState(false)
 
   const playersById = useMemo(
     () => new Map(match.players.map((p) => [playerId(p), p])),
@@ -161,6 +164,41 @@ export function MatchRosterEditor({
     },
   })
 
+  // Moving players between sides while a match is under way: the match can
+  // carry on with the new sides (wins go to the final teams, `save` above),
+  // or end here as one round of a rotating tournament and carry on in a new
+  // round with the new sides.
+  const convertToTournament = useMutation({
+    mutationFn: async () => {
+      if (removedIdsBody.length > 0) {
+        const { error: removeError } = await fetchClient.PATCH('/matches/{match_id}', {
+          params: { path: { match_id: match.id } },
+          body: { removed_player_ids: removedIdsBody },
+        })
+        if (removeError) throw new Error('Failed to save the roster')
+      }
+      const { data, error } = await fetchClient.POST('/matches/{match_id}/convert-to-tournament', {
+        params: { path: { match_id: match.id } },
+        body: { side_assignments: sideAssignmentsBody },
+      })
+      if (error || !data)
+        throw new Error(typeof error === 'string' ? error : 'Could not convert this match to a tournament')
+      return data
+    },
+    onSuccess: (next) => {
+      queryClient.invalidateQueries({ queryKey: ['match'] })
+      queryClient.invalidateQueries({ queryKey: ['feed'] })
+      navigate(`/matches/${next.id}`)
+    },
+  })
+  const sidesMoved = sideAssignmentsBody.length > 0
+  const busy = save.isPending || convertToTournament.isPending
+  const canConvertToTournament =
+    match.status === 'in_progress' &&
+    sidesMoved &&
+    (!match.tournament || match.tournament.format === 'rotating') &&
+    (match.viewer_role === 'owner' || match.viewer_role === 'admin')
+
   // Removing someone is destructive (no undo once saved), so saving with any
   // pending removals detours through a confirmation naming who's being cut,
   // rather than applying silently. A save with only side moves — reversible,
@@ -170,7 +208,9 @@ export function MatchRosterEditor({
     .filter((p): p is MatchPlayer => !!p)
     .map((p) => memberName(p.member))
   const handleSaveClick = () => {
-    if (removedIds.size > 0) {
+    if (canConvertToTournament) {
+      setRoundOpen(true)
+    } else if (removedIds.size > 0) {
       setConfirmOpen(true)
     } else {
       save.mutate()
@@ -335,6 +375,40 @@ export function MatchRosterEditor({
           Cancel
         </Button>
       </div>
+
+      <Dialog open={roundOpen} onOpenChange={(open) => !busy && setRoundOpen(open)}>
+        <DialogContent className="max-w-sm text-center sm:text-center">
+          <DialogHeader className="text-center sm:text-center">
+            <DialogTitle>Players are changing teams</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">
+            You can carry on with this match, or convert it to a tournament. Converting ends this
+            match with its score so far and begins another with the new teams, so each round has
+            its own result. The rounds are grouped in a tournament that counts wins per player.
+          </p>
+          {(save.isError || convertToTournament.isError) && (
+            <p className="text-xs text-destructive">
+              {convertToTournament.error?.message ?? 'Something went wrong. Please try again.'}
+            </p>
+          )}
+          <div className="mt-2 flex flex-col gap-2">
+            <Button type="button" disabled={busy} onClick={() => convertToTournament.mutate()}>
+              {convertToTournament.isPending ? 'Converting…' : match.tournament ? 'Start the next round' : 'Convert to tournament'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={() => (removedIds.size > 0 ? (setRoundOpen(false), setConfirmOpen(true)) : save.mutate())}
+            >
+              {save.isPending ? 'Saving…' : 'Keep this match'}
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              Keeping this match credits wins by the final teams.
+            </p>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={confirmOpen} onOpenChange={(open) => !save.isPending && setConfirmOpen(open)}>
         <DialogContent className="max-w-sm text-center sm:text-center">

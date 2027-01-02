@@ -18,7 +18,7 @@ use agon_services_core::dao::Dao;
 use agon_services_core::dao::keys::{Pk, Sk};
 use agon_services_core::dao::records::{
     InvitationContextRecord, InvitationRecord, MatchRecord, NotificationKindRecord,
-    NotificationRecord, ScoreSubmissionRecord,
+    NotificationRecord, ScoreSubmissionRecord, TeamInviteRecord,
 };
 
 use crate::error::{WorkerError, WorkerResult};
@@ -75,6 +75,9 @@ pub async fn handle(dao: &Dao, ev: &ChangeEvent, now: &str) -> WorkerResult<()> 
         // A reply to a comment: notify the parent comment's author and the match
         // participants.
         (Pk::Match(match_id), Sk::Reply(reply_id)) => notify_reply(dao, match_id, reply_id).await,
+        // A team was invited to a match side or a tournament: notify the
+        // team's owner and admins.
+        (Pk::TeamInvite(_), Sk::Meta) => notify_team_invite(dao, ev, now).await,
         _ => Ok(()),
     }
 }
@@ -207,6 +210,51 @@ async fn notify_invitation(
         kind,
     };
     dao.create_notification(&notif).await?;
+    Ok(())
+}
+
+/// A new team invite: every accepted owner/admin of the invited team gets a
+/// notification they can accept or decline from, except the inviter.
+async fn notify_team_invite(dao: &Dao, ev: &ChangeEvent, now: &str) -> WorkerResult<()> {
+    let Some(inv) = ev.new_record::<TeamInviteRecord>() else {
+        return Ok(());
+    };
+    if inv.status != "pending" {
+        return Ok(());
+    }
+    let Some(team_agg) = dao.get_team(&inv.team_id).await? else {
+        return Ok(());
+    };
+    for member in &team_agg.members {
+        let Some(user_id) = &member.user_id else {
+            continue;
+        };
+        let accepted = member
+            .invitation
+            .as_ref()
+            .is_none_or(|i| i.status == "accepted");
+        if !accepted || !matches!(member.role.as_str(), "owner" | "admin") {
+            continue;
+        }
+        if user_id == &inv.invited_by_user_id {
+            continue;
+        }
+        let notif = NotificationRecord {
+            // Deterministic per (invite, recipient) → idempotent under redelivery.
+            id: format!("notif-teaminvite-{}-{user_id}", inv.id),
+            user_id: user_id.clone(),
+            is_read: false,
+            created_at: now.to_string(),
+            kind: NotificationKindRecord::TeamEntryInvitation {
+                actor_user_id: inv.invited_by_user_id.clone(),
+                team_invite_id: inv.id.clone(),
+                team_id: inv.team_id.clone(),
+                team_name: inv.team_name.clone(),
+                target: inv.target.clone(),
+            },
+        };
+        dao.create_notification(&notif).await?;
+    }
     Ok(())
 }
 

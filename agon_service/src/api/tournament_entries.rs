@@ -6,7 +6,7 @@ use crate::models::{
     TournamentEntry, TournamentEntryPage,
 };
 use crate::pagination::page_limit;
-use crate::permissions::caller_is_tournament_admin;
+use crate::permissions::{caller_can_manage_team, caller_is_tournament_admin};
 use crate::util::now_iso;
 use agon_services_core::dao;
 use poem::Result;
@@ -143,7 +143,9 @@ impl TournamentEntriesApi {
 
     /// An admin adds an entrant directly: a team, a player, or (players
     /// tournaments) a guest by name. Only while the tournament is still
-    /// `"open"`, or for a rotating tournament's pool, while it runs.
+    /// `"open"`, or for a rotating tournament's pool, while it runs. Only a
+    /// team the caller owns or admins: invite any other team with
+    /// `POST /tournaments/{id}/teams`.
     #[oai(path = "/tournaments/:tournament_id/entries", method = "post")]
     async fn add_tournament_entry(
         &self,
@@ -220,23 +222,26 @@ impl TournamentEntriesApi {
             )));
         }
         if tournament.entry_audience == dao::records::TournamentEntryAudienceRecord::Teams {
-            match dao
-                .get_team_meta(&input.entrant_id)
+            let Some(team) = dao
+                .get_team(&input.entrant_id)
                 .await
                 .map_err(dao_internal)?
-            {
-                None => {
-                    return Ok(AddTournamentEntryResponse::NotFound(PlainText(
-                        "team not found".into(),
-                    )));
-                }
-                // A squad's team only plays in the tournament that made it.
-                Some(team) if team.is_tournament_team() => {
-                    return Ok(AddTournamentEntryResponse::ValidationError(PlainText(
-                        "a tournament squad's team can't enter another tournament".into(),
-                    )));
-                }
-                Some(_) => {}
+            else {
+                return Ok(AddTournamentEntryResponse::NotFound(PlainText(
+                    "team not found".into(),
+                )));
+            };
+            // A squad's team only plays in the tournament that made it.
+            if team.team.is_tournament_team() {
+                return Ok(AddTournamentEntryResponse::ValidationError(PlainText(
+                    "a tournament squad's team can't enter another tournament".into(),
+                )));
+            }
+            if !caller_can_manage_team(&team, &uid) {
+                return Ok(AddTournamentEntryResponse::Forbidden(PlainText(
+                    "you don't own or admin that team: invite it with POST /tournaments/{id}/teams"
+                        .into(),
+                )));
             }
         }
 

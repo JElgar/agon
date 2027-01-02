@@ -44,7 +44,15 @@ pub(crate) fn caller_is_team_owner(agg: &dao::team::TeamAggregate, uid: &str) ->
 
 /// Owners and admins can edit the team and manage its roster.
 pub(crate) fn caller_can_manage_team(agg: &dao::team::TeamAggregate, uid: &str) -> bool {
-    matches!(caller_team_role(agg, uid), Some("owner") | Some("admin"))
+    // Any of the caller's accepted rows counts: an owner who also accepted an
+    // invite to their own team has two.
+    agg.members.iter().any(|m| {
+        m.user_id.as_deref() == Some(uid)
+            && m.invitation
+                .as_ref()
+                .is_none_or(|inv| inv.status == "accepted")
+            && matches!(m.role.as_str(), "owner" | "admin")
+    })
 }
 
 /// Returns the caller’s roster entry if added directly or invited and accepted.

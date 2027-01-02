@@ -56,6 +56,9 @@ pub enum NotificationKind {
     /// A match you're involved with (directly, or through a team on one of
     /// its sides) is coming up soon.
     MatchReminder(MatchReminderNotification),
+    /// A team you own or admin was invited to play as a match side or to
+    /// enter a tournament. Accept/Decline act on the referenced team invite.
+    TeamEntryInvitation(TeamEntryInvitationNotification),
 }
 
 #[derive(Object)]
@@ -185,6 +188,20 @@ pub struct MatchReminderNotification {
     /// Display label so the row renders without fetching the match.
     pub match_name: String,
     pub starts_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Object)]
+pub struct TeamEntryInvitationNotification {
+    /// The user who sent the invite.
+    pub inviter: UserProfile,
+    /// The team invite to act on (`POST /team-invites/{id}/accept` or
+    /// `/decline`).
+    pub team_invite_id: String,
+    pub team_id: String,
+    /// Display label so the row renders without fetching the team.
+    pub team_name: String,
+    /// What the team was invited to.
+    pub target: crate::models::TeamInviteTarget,
 }
 
 /// One page of notifications. `next_cursor` absent => end.

@@ -322,7 +322,11 @@ impl Dao {
         }
     }
 
-    fn tournament_entry_count_counter(&self, tournament_id: &str, delta: i64) -> DaoResult<Update> {
+    pub(super) fn tournament_entry_count_counter(
+        &self,
+        tournament_id: &str,
+        delta: i64,
+    ) -> DaoResult<Update> {
         let mut counter = Update::builder()
             .table_name(self.table())
             .key(ATTR_PK, s(Pk::Tournament(tournament_id.into()).to_string()))

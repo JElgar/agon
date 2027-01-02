@@ -34,6 +34,7 @@ mod search;
 mod series;
 mod support;
 mod team_join;
+mod team_invites;
 mod team_roles;
 mod teams;
 mod tournament_cancel;

@@ -86,6 +86,18 @@ export function TeamPicker({ team, onChange, placeholder = 'Link a team…' }: T
     },
   })
 
+  // The combobox sets `term` to a stringified form of the picked team on
+  // select (no `itemToStringValue`: the input's hidden while a team's
+  // linked). Clear it whenever the team is cleared, by the chip's X or by the
+  // parent once it has used the pick, or the search box reappears pre-filled
+  // with that stringified team instead of empty.
+  useEffect(() => {
+    if (!team) {
+      setTerm('')
+      setDebounced('')
+    }
+  }, [team])
+
   const searching = debounced.length >= 2
   const search = useQuery({
     queryKey: ['teams-search', debounced],
@@ -135,16 +147,7 @@ export function TeamPicker({ team, onChange, placeholder = 'Link a team…' }: T
         <span className="flex-1 truncate text-sm font-medium">{team.name}</span>
         <button
           type="button"
-          onClick={() => {
-            onChange(null)
-            // The combobox sets `term` to a stringified form of the picked
-            // team on select (no `itemToStringValue` — the input's hidden
-            // while a team's linked, so it's never been worth wiring one
-            // up). Clear it here too, or the search box reappears pre-filled
-            // with that stringified team instead of empty.
-            setTerm('')
-            setDebounced('')
-          }}
+          onClick={() => onChange(null)}
           className="text-muted-foreground transition-colors hover:text-foreground"
           aria-label={`Unlink ${team.name}`}
         >

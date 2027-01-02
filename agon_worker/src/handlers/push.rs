@@ -18,7 +18,7 @@ use agon_services_core::dao::Dao;
 use agon_services_core::dao::error::DaoError;
 use agon_services_core::dao::keys::{Pk, Sk};
 use agon_services_core::dao::records::{
-    InvitationContextRecord, NotificationKindRecord, NotificationRecord,
+    InvitationContextRecord, NotificationKindRecord, NotificationRecord, TeamInviteTargetRecord,
 };
 use agon_services_core::push::{PushClient, PushOutcome};
 
@@ -98,6 +98,9 @@ fn push_link(ui_base_url: &str, kind: &NotificationKindRecord) -> String {
         NotificationKindRecord::MatchReminder { match_id, .. } => {
             format!("/matches/{match_id}")
         }
+        NotificationKindRecord::TeamEntryInvitation { team_id, .. } => {
+            format!("/teams/{team_id}/invites")
+        }
     };
     // Config::from_env already strips any trailing slash from AGON_UI_URL.
     format!("{ui_base_url}{path}")
@@ -161,6 +164,19 @@ fn push_text(kind: &NotificationKindRecord) -> (String, String) {
             "Match coming up".to_string(),
             format!("{match_name} is coming up soon"),
         ),
+        NotificationKindRecord::TeamEntryInvitation {
+            team_name, target, ..
+        } => {
+            let body = match target {
+                TeamInviteTargetRecord::MatchSide { match_name, .. } => {
+                    format!("{team_name} has been invited to play in {match_name}")
+                }
+                TeamInviteTargetRecord::Tournament {
+                    tournament_name, ..
+                } => format!("{team_name} has been invited to enter {tournament_name}"),
+            };
+            ("Team invitation".to_string(), body)
+        }
     }
 }
 
@@ -248,6 +264,17 @@ mod tests {
                 match_id: "m1".into(),
                 match_name: "Sunday Tennis".into(),
                 starts_at: "2026-07-01T10:00:00Z".into(),
+            },
+            NotificationKindRecord::TeamEntryInvitation {
+                actor_user_id: "u1".into(),
+                team_invite_id: "ti1".into(),
+                team_id: "t1".into(),
+                team_name: "The Aces".into(),
+                target: TeamInviteTargetRecord::Tournament {
+                    tournament_id: "tr1".into(),
+                    tournament_name: "Summer Cup".into(),
+                    seed: None,
+                },
             },
         ]
     }

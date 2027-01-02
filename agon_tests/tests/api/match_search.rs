@@ -128,6 +128,17 @@ async fn list_matches_filters_by_team() {
     let created = matches_post(&owner_config, input)
         .await
         .expect("create match");
+    // The opponent's team was invited rather than linked: its owner accepts.
+    let invite = teams_team_id_invites_get(&opponent_config, &team_b.id, Some(true), None, None)
+        .await
+        .expect("team invites")
+        .items
+        .into_iter()
+        .next()
+        .expect("invite to the opponent's team");
+    team_invites_invite_id_accept_post(&opponent_config, &invite.id)
+        .await
+        .expect("accept team invite");
 
     // Indexing is async (stream -> SQS -> worker -> OpenSearch), so poll a
     // single-team lookup until the doc lands before asserting on the

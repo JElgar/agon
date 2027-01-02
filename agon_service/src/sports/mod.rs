@@ -62,6 +62,19 @@ pub(crate) trait Sport: SportRecord {
         format: Option<&Self::Format>,
     );
 
+    /// Takes the log's last event back off `score`. `false` when that can't
+    /// be done, leaving the log to be folded again: see
+    /// `agon_core::sport::Sport::revert_event`.
+    fn revert_event(
+        _score: &mut Self::Score,
+        _event: &Self::LiveEvent,
+        _previous: Option<&Self::LiveEvent>,
+        _format: Option<&Self::Format>,
+        _side_ids: &[String],
+    ) -> bool {
+        false
+    }
+
     /// Folds a whole ordered event log into a score. Appends use
     /// [`Sport::apply_event`] directly, so both paths share one fold.
     fn from_events(

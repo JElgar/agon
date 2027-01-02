@@ -43,6 +43,22 @@ impl Sport for Netball {
         <scoring::Netball as CoreSport>::apply_event(&mut score.inner, occurred_at, event, format);
     }
 
+    fn revert_event(
+        score: &mut NetballScore,
+        event: &NetballLiveEvent,
+        previous: Option<&NetballLiveEvent>,
+        format: Option<&NetballFormat>,
+        side_ids: &[String],
+    ) -> bool {
+        <scoring::Netball as CoreSport>::revert_event(
+            &mut score.inner,
+            event,
+            previous,
+            format,
+            side_ids,
+        )
+    }
+
     fn winner(score: &NetballScore, side_ids: &[String]) -> Option<String> {
         <scoring::Netball as CoreSport>::winner(&score.inner, side_ids)
     }

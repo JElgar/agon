@@ -44,6 +44,23 @@ pub trait Sport {
         score
     }
 
+    /// Takes `event`, the last in the log, back off `score`, leaving what
+    /// folding the log without it would give. `previous` is the event before
+    /// it, if there is one.
+    ///
+    /// Returns `false` when that can't be worked out from these alone. `score`
+    /// is then left as it was, and the caller folds the remaining log instead.
+    /// A sport that doesn't reverse events always returns `false`.
+    fn revert_event(
+        _score: &mut Self::Score,
+        _event: &Self::LiveEvent,
+        _previous: Option<&Self::LiveEvent>,
+        _format: Option<&Self::Format>,
+        _side_ids: &[String],
+    ) -> bool {
+        false
+    }
+
     /// The winning side, when the score decides one. `side_ids` is the
     /// match's own sides, since a side with nothing scored may be absent
     /// from the score.
@@ -62,5 +79,62 @@ pub fn two_side_winner(side_ids: &[String], score_for: impl Fn(&str) -> i64) -> 
         Some(a_id.clone())
     } else {
         Some(b_id.clone())
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    /// A small seeded random number generator, so a failing match can be
+    /// played again.
+    pub struct Rng(u64);
+
+    impl Rng {
+        pub fn new(seed: u64) -> Self {
+            // Never zero, which the generator can't leave.
+            Self(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+        }
+
+        /// A number below `n`.
+        pub fn below(&mut self, n: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % n
+        }
+
+        pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+            &items[self.below(items.len() as u64) as usize]
+        }
+    }
+
+    /// Plays `events` and, after each one, checks that reverting it gives
+    /// exactly the score from before it. Returns how many were reverted and
+    /// how many were left to a full fold.
+    pub fn check_reverts<S: Sport>(
+        events: &[TimedEvent<S::LiveEvent>],
+        format: Option<&S::Format>,
+        side_ids: &[String],
+    ) -> (usize, usize)
+    where
+        S::Score: Clone + PartialEq + std::fmt::Debug,
+    {
+        let (mut reverted, mut refused) = (0, 0);
+        let mut score = S::new_score(side_ids);
+        for (i, (occurred_at, event)) in events.iter().enumerate() {
+            let before = score.clone();
+            S::apply_event(&mut score, *occurred_at, event, format);
+            let previous = i.checked_sub(1).map(|p| &events[p].1);
+            let mut undone = score.clone();
+            if S::revert_event(&mut undone, event, previous, format, side_ids) {
+                assert_eq!(undone, before, "reverting event {i}");
+                reverted += 1;
+            } else {
+                assert_eq!(undone, score, "refusing event {i} changed the score");
+                refused += 1;
+            }
+        }
+        (reverted, refused)
     }
 }

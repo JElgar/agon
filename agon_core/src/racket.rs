@@ -240,12 +240,21 @@ pub struct RacketPlayerStats {
 
 impl RacketPlayerStats {
     fn add(&mut self, kind: RacketPointKind) {
-        *match kind {
+        *self.count_mut(kind) += 1;
+    }
+
+    fn remove(&mut self, kind: RacketPointKind) {
+        let count = self.count_mut(kind);
+        *count = count.saturating_sub(1);
+    }
+
+    fn count_mut(&mut self, kind: RacketPointKind) -> &mut u32 {
+        match kind {
             RacketPointKind::Ace => &mut self.aces,
             RacketPointKind::DoubleFault => &mut self.double_faults,
             RacketPointKind::Winner => &mut self.winners,
             RacketPointKind::UnforcedError => &mut self.unforced_errors,
-        } += 1;
+        }
     }
 }
 
@@ -435,19 +444,110 @@ fn apply_point<S: RacketSport>(
         Some(games_per_set) => apply_set_point(score, point, games_per_set, format),
         None => {
             apply_game_point(score, point, format);
-            let (None, Some(server)) = (&score.winner_side_id, &point.server_side_id) else {
-                return;
-            };
-            score.server_side_id =
-                S::serve_changes(score, point, server, format).and_then(|changes| {
-                    if changes {
-                        score.games.keys().find(|id| *id != server).cloned()
-                    } else {
-                        Some(server.clone())
-                    }
-                });
+            score.server_side_id = next_server::<S>(score, point, format);
         }
     }
+}
+
+/// The side expected to serve after `point`, which `score` already counts, in
+/// a match without sets. `None` once the match is decided, or in a sport that
+/// doesn't track the server.
+fn next_server<S: RacketSport>(
+    score: &RacketScore,
+    point: &RacketPointEvent,
+    format: &RacketFormat,
+) -> Option<String> {
+    let (None, Some(server)) = (&score.winner_side_id, &point.server_side_id) else {
+        return None;
+    };
+    S::serve_changes(score, point, server, format).and_then(|changes| {
+        if changes {
+            score.games.keys().find(|id| *id != server).cloned()
+        } else {
+            Some(server.clone())
+        }
+    })
+}
+
+/// Takes `event`, the last in the log, back off the score of a match without
+/// sets. See [`Sport::revert_event`].
+///
+/// Refuses a match with sets, where winning a game throws away its points,
+/// and a match that is decided: events after that are ignored, so the score
+/// doesn't say whether `event` was one of them.
+fn revert<S: RacketSport>(
+    score: &mut RacketScore,
+    event: &RacketLiveEvent,
+    previous: Option<&RacketLiveEvent>,
+    format: &RacketFormat,
+    side_ids: &[String],
+) -> bool {
+    let Some(previous) = previous else {
+        *score = RacketScore::new(side_ids);
+        return true;
+    };
+    if score.winner_side_id.is_some() || score.has_sets() || format.games_per_set.is_some() {
+        return false;
+    }
+    match (event, previous) {
+        // A second fault in a row changed nothing.
+        (RacketLiveEvent::Fault(_), RacketLiveEvent::Fault(_)) => true,
+        (RacketLiveEvent::Fault(_), RacketLiveEvent::Point(previous)) => {
+            score.second_serve = false;
+            score.server_side_id = next_server::<S>(score, previous, format);
+            true
+        }
+        (RacketLiveEvent::Point(point), RacketLiveEvent::Point(previous)) => {
+            if !side_ids.contains(&point.side_id) || !revert_game_point(score, point) {
+                return false;
+            }
+            score.server_side_id = next_server::<S>(score, previous, format);
+            true
+        }
+        // The fault before may itself have been ignored, so who was on a
+        // second serve takes the events before it to tell.
+        (RacketLiveEvent::Point(_), RacketLiveEvent::Fault(_)) => false,
+    }
+}
+
+/// Takes `point` off the games and the counts. `false`, changing nothing, if
+/// the score doesn't have it.
+fn revert_game_point(score: &mut RacketScore, point: &RacketPointEvent) -> bool {
+    // A game at nil-nil was opened by `point` winning the one before.
+    let won_a_game = score.games.values().all(|g| g.last() == Some(&0));
+    let index = score
+        .games_finished()
+        .saturating_sub(usize::from(won_a_game));
+    let has_the_point = score
+        .games
+        .get(&point.side_id)
+        .and_then(|g| g.get(index))
+        .is_some_and(|points| *points > 0);
+    if !has_the_point || count(&score.points_won, &point.side_id) == 0 {
+        return false;
+    }
+    for (side, games) in &mut score.games {
+        games.truncate(index + 1);
+        if *side == point.side_id {
+            games[index] -= 1;
+        }
+    }
+    // The counts only list sides and players with something to count.
+    if let Some(won) = score.points_won.get_mut(&point.side_id) {
+        *won -= 1;
+        if *won == 0 {
+            score.points_won.remove(&point.side_id);
+        }
+    }
+    if let (Some(player), Some(kind)) = (&point.player_id, point.point_kind)
+        && let Some(stats) = score.player_stats.get_mut(player)
+    {
+        stats.remove(kind);
+        if *stats == RacketPlayerStats::default() {
+            score.player_stats.remove(player);
+        }
+    }
+    true
 }
 
 /// A point in a match without sets, where the games are the match.
@@ -625,6 +725,17 @@ impl<S: RacketSport> Sport for S {
         }
     }
 
+    fn revert_event(
+        score: &mut RacketScore,
+        event: &RacketLiveEvent,
+        previous: Option<&RacketLiveEvent>,
+        format: Option<&RacketFormat>,
+        side_ids: &[String],
+    ) -> bool {
+        let format = format.cloned().unwrap_or_else(S::default_format);
+        revert::<S>(score, event, previous, &format, side_ids)
+    }
+
     fn winner(score: &RacketScore, side_ids: &[String]) -> Option<String> {
         winner(score, side_ids)
     }
@@ -635,7 +746,11 @@ mod tests {
     use chrono::TimeZone;
 
     use super::*;
+    use crate::badminton::Badminton;
     use crate::padel::Padel;
+    use crate::sport::test_support::{Rng, check_reverts};
+    use crate::squash::Squash;
+    use crate::table_tennis::TableTennis;
     use crate::tennis::Tennis;
 
     fn at() -> DateTime<Utc> {
@@ -656,6 +771,95 @@ mod tests {
             side_id: side.into(),
             player_id: None,
         })
+    }
+
+    /// Random matches of one sport, reverting every event. The scorer picks
+    /// the server for a game's first point, and now and then names one the
+    /// score didn't expect. Returns how many events were reverted and how
+    /// many were left to a full fold.
+    fn play_and_revert<S: RacketSport>(format: &RacketFormat) -> (usize, usize) {
+        let sides = ["a".to_string(), "b".to_string()];
+        let players = ["p".to_string(), "q".to_string()];
+        let kinds = [
+            RacketPointKind::Ace,
+            RacketPointKind::Winner,
+            RacketPointKind::UnforcedError,
+        ];
+        let (mut reverted, mut refused) = (0, 0);
+        for seed in 0..300 {
+            let mut rng = Rng::new(seed);
+            let mut score = S::new_score(&sides);
+            let mut events = Vec::new();
+            // A couple of events are still sent once a match is decided.
+            let mut after_the_end = 2;
+            for _ in 0..rng.below(120) {
+                if score.winner_side_id.is_some() {
+                    if after_the_end == 0 {
+                        break;
+                    }
+                    after_the_end -= 1;
+                }
+                let event = if rng.below(10) == 0 {
+                    RacketLiveEvent::Fault(RacketFaultEvent {
+                        side_id: rng.pick(&sides).clone(),
+                        player_id: None,
+                    })
+                } else {
+                    let server_side_id = match score.server_side_id.clone() {
+                        Some(server) if rng.below(10) > 0 => server,
+                        _ => rng.pick(&sides).clone(),
+                    };
+                    RacketLiveEvent::Point(RacketPointEvent {
+                        side_id: rng.pick(&sides).clone(),
+                        server_side_id: Some(server_side_id),
+                        player_id: (rng.below(2) == 0).then(|| rng.pick(&players).clone()),
+                        point_kind: (rng.below(2) == 0).then(|| *rng.pick(&kinds)),
+                    })
+                };
+                S::apply_event(&mut score, at(), &event, Some(format));
+                events.push((at(), event));
+            }
+            let (yes, no) = check_reverts::<S>(&events, Some(format), &sides);
+            reverted += yes;
+            refused += no;
+        }
+        (reverted, refused)
+    }
+
+    #[test]
+    fn reverting_an_event_matches_folding_without_it() {
+        fn check<S: RacketSport>() {
+            for games_to_win in [Some(2), None] {
+                let format = RacketFormat {
+                    points_per_game: 5,
+                    point_cap: S::default_format().point_cap.map(|_| 7),
+                    games_to_win,
+                    games_per_set: None,
+                    sets_to_win: None,
+                    ..S::default_format()
+                };
+                let (reverted, refused) = play_and_revert::<S>(&format);
+                assert!(
+                    reverted > refused * 3,
+                    "{reverted} reverted, {refused} refused"
+                );
+            }
+        }
+        check::<Badminton>();
+        check::<Squash>();
+        check::<TableTennis>();
+        check::<Tennis>();
+        check::<Padel>();
+    }
+
+    #[test]
+    fn a_match_with_sets_is_left_to_a_full_fold() {
+        // Only a log's first event is reverted, to the new score.
+        let (reverted, refused) = play_and_revert::<Tennis>(&RacketFormat::tennis());
+        assert!(
+            refused > reverted * 10,
+            "{reverted} reverted, {refused} refused"
+        );
     }
 
     #[test]

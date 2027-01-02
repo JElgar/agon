@@ -49,6 +49,22 @@ impl Sport for Football {
         <scoring::Football as CoreSport>::apply_event(&mut score.inner, occurred_at, event, format);
     }
 
+    fn revert_event(
+        score: &mut FootballScore,
+        event: &scoring::LiveEvent,
+        previous: Option<&scoring::LiveEvent>,
+        format: Option<&scoring::Format>,
+        side_ids: &[String],
+    ) -> bool {
+        <scoring::Football as CoreSport>::revert_event(
+            &mut score.inner,
+            event,
+            previous,
+            format,
+            side_ids,
+        )
+    }
+
     fn winner(score: &FootballScore, side_ids: &[String]) -> Option<String> {
         <scoring::Football as CoreSport>::winner(&score.inner, side_ids)
     }

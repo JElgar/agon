@@ -177,6 +177,22 @@ macro_rules! racket_sport {
                 );
             }
 
+            fn revert_event(
+                score: &mut $score,
+                event: &$event,
+                previous: Option<&$event>,
+                format: Option<&$format>,
+                side_ids: &[String],
+            ) -> bool {
+                <$core as agon_core::sport::Sport>::revert_event(
+                    &mut score.inner,
+                    &event.into(),
+                    previous.map(Into::into).as_ref(),
+                    format.map(|f| &f.inner),
+                    side_ids,
+                )
+            }
+
             fn winner(score: &$score, side_ids: &[String]) -> Option<String> {
                 <$core as agon_core::sport::Sport>::winner(&score.inner, side_ids)
             }

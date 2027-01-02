@@ -64,6 +64,7 @@ import {
   playerId,
   sideDisplayName,
   shareOrCopyLink,
+  showCopiedNotice,
   withInvitationStatus,
 } from '@/lib/members'
 import { PendingInvitesDialog } from '@/components/agon/PendingInvitesDialog'
@@ -533,7 +534,9 @@ export function ScheduledMatchInvite({
                             <DropdownMenuContent>
                               {userId && <ViewProfileMenuItem userId={userId} />}
                               {inviteToken && showAdminActions && (
-                                <DropdownMenuItem onSelect={() => shareOrCopyLink(inviteLink(inviteToken))}>
+                                <DropdownMenuItem onSelect={async () => {
+                                  if (await shareOrCopyLink(inviteLink(inviteToken))) showCopiedNotice()
+                                }}>
                                   <Link2 /> Copy invite link
                                 </DropdownMenuItem>
                               )}
